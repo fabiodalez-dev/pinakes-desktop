@@ -30,7 +30,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 }
 
 fn schema(c: &Connection) -> Res<Vec<String>> {
-    let mut st = c.prepare("SELECT type || ' ' || name || ' ' || tbl_name || ' ' || replace(coalesce(sql, ''), char(13), '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_stat%' ORDER BY 1")?;
+    let mut st = c.prepare("SELECT type || ' ' || name || ' ' || tbl_name || ' ' || replace(coalesce(sql, ''), char(13), '') FROM sqlite_master WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat4')) ORDER BY 1")?;
     let all = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(all)
 }

@@ -277,6 +277,8 @@ fn a_backup_with_another_schema_is_refused() {
     for sql in [
         "DROP TABLE impostazioni; CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT, altro TEXT GENERATED ALWAYS AS (valore));",
         "CREATE TRIGGER t AFTER INSERT ON impostazioni BEGIN DELETE FROM libri; END;",
+        "CREATE TRIGGER sqliteXstat1 AFTER INSERT ON impostazioni BEGIN DELETE FROM libri; END;",
+        "CREATE VIEW sqliteXstat4 AS SELECT 1;",
         "CREATE VIEW v AS SELECT 1;",
         "CREATE TABLE x (a);",
     ] {
