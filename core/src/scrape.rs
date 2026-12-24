@@ -15,6 +15,10 @@ pub type Key<'a> = Option<(&'a str, &'a str)>;
 pub trait Fetch: Send + Sync {
     /// `key` is a header (name, value) for services that want one.
     fn get(&self, url: &str, key: Key) -> Result<Page, String>;
+    /// The same, waiting for as many seconds as said: a server of one's own may be slow.
+    fn get_within(&self, url: &str, key: Key, _secs: u64) -> Result<Page, String> {
+        self.get(url, key)
+    }
 }
 
 pub const UA: &str = concat!("PinakesDesktop/", env!("CARGO_PKG_VERSION"), " (https://github.com/fabiodalez-dev/Pinakes)");
@@ -33,6 +37,45 @@ impl Web {
             .user_agent(UA)
             .build();
         Web(ureq::Agent::with_parts(c, DefaultConnector::default(), PublicOnly(DefaultResolver::default())), Mutex::default())
+    }
+
+    fn fetch(&self, target: &str, key: Key, secs: Option<u64>) -> Result<Page, String> {
+        let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
+        let origin = u.host_str().map(String::from);
+        for turn in 0..5 {
+            allowed(&u)?;
+            self.wait_turn(u.host_str().unwrap_or(""));
+            let mut rq = self.0.get(u.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
+            if let Some(n) = secs {
+                rq = rq.config().timeout_global(Some(Duration::from_secs(n))).build();
+            }
+            // The key goes in a header, and never follows a redirect to another host.
+            if let Some((n, k)) = key {
+                if u.host_str().map(String::from) != origin || u.scheme() != "https" {
+                    return Err("redirect not allowed".into());
+                }
+                rq = rq.header(n, k);
+            }
+            let mut r = rq.call().map_err(|e| e.to_string())?;
+            let status = r.status().as_u16();
+            // MusicBrainz says "busy" now and then, and is not a moment later
+            if status == 503 && turn < 2 && u.host_str() == Some("musicbrainz.org") {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+            if (300..400).contains(&status) {
+                let l = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?;
+                u = u.join(l).map_err(|e| e.to_string())?;
+                continue;
+            }
+            let mut bytes = vec![];
+            r.body_mut().as_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() as u64 > MAX {
+                return Err("too large".into());
+            }
+            return Ok(Page { status, bytes });
+        }
+        Err("too many redirects".into())
     }
 
     /// The services that ask for one request a second get one a second, however many books are waiting.
@@ -101,39 +144,10 @@ pub fn allowed(u: &url::Url) -> Result<(), String> {
 
 impl Fetch for Web {
     fn get(&self, target: &str, key: Key) -> Result<Page, String> {
-        let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
-        let origin = u.host_str().map(String::from);
-        for turn in 0..5 {
-            allowed(&u)?;
-            self.wait_turn(u.host_str().unwrap_or(""));
-            let mut rq = self.0.get(u.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
-            // The key goes in a header, and never follows a redirect to another host.
-            if let Some((n, k)) = key {
-                if u.host_str().map(String::from) != origin || u.scheme() != "https" {
-                    return Err("redirect not allowed".into());
-                }
-                rq = rq.header(n, k);
-            }
-            let mut r = rq.call().map_err(|e| e.to_string())?;
-            let status = r.status().as_u16();
-            // MusicBrainz says "busy" now and then, and is not a moment later
-            if status == 503 && turn < 2 && u.host_str() == Some("musicbrainz.org") {
-                std::thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-            if (300..400).contains(&status) {
-                let l = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?;
-                u = u.join(l).map_err(|e| e.to_string())?;
-                continue;
-            }
-            let mut bytes = vec![];
-            r.body_mut().as_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            if bytes.len() as u64 > MAX {
-                return Err("too large".into());
-            }
-            return Ok(Page { status, bytes });
-        }
-        Err("too many redirects".into())
+        self.fetch(target, key, None)
+    }
+    fn get_within(&self, target: &str, key: Key, secs: u64) -> Result<Page, String> {
+        self.fetch(target, key, Some(secs))
     }
 }
 
@@ -628,42 +642,87 @@ pub struct Keys {
     pub google: Option<String>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
+    /// Seconds the server is waited for.
+    pub custom_timeout: Option<u64>,
 }
 
 pub fn custom_url_ok(u: &str) -> bool {
     url::Url::parse(&u.replace("{isbn}", "9780000000000")).is_ok_and(|u| u.scheme() == "https" && allowed(&u).is_ok())
 }
 
-/// The JSON contract of Pinakes' "API Book Scraper" plugin, English or Italian names.
-fn custom(web: &dyn Fetch, endpoint: &str, key: &str, i: &str) -> Result<Option<Book>, String> {
+fn custom_page(web: &dyn Fetch, k: &Keys, code: &str) -> Result<Page, String> {
+    let endpoint = k.custom_url.as_deref().unwrap_or("");
     if !custom_url_ok(endpoint) {
         return Err("https only".into());
     }
     let e = endpoint.trim_end_matches('/');
-    let url = if e.contains("{isbn}") { e.replace("{isbn}", i) } else { format!("{e}{}isbn={i}", if e.contains('?') { "&" } else { "?" }) };
-    let Some(d) = get_json(web, &url, Some(("X-API-Key", key)))? else { return Ok(None) };
-    if !d["error"].is_null() || d["success"] == false {
-        return Ok(None);
+    let url = if e.contains("{isbn}") { e.replace("{isbn}", code) } else { format!("{e}{}isbn={code}", if e.contains('?') { "&" } else { "?" }) };
+    web.get_within(&url, Some(("X-API-Key", k.custom_key.as_deref().unwrap_or(""))), k.custom_timeout.unwrap_or(10).clamp(5, 60))
+}
+
+/// The JSON contract of Pinakes' "API Book Scraper" plugin, English or Italian names.
+pub(crate) fn custom(web: &dyn Fetch, k: &Keys, code: &str) -> Result<Option<Book>, String> {
+    let p = custom_page(web, k, code)?;
+    match p.status {
+        200 => Ok(custom_book(&serde_json::from_slice(&p.bytes).map_err(|e| e.to_string())?, k.custom_url.as_deref().unwrap_or(""))),
+        404 => Ok(None),
+        s => Err(format!("HTTP {s}")),
     }
-    let d = if d["data"].is_object() { &d["data"] } else { &d };
+}
+
+/// How the server answers for a code, and which of the things one wants from it came.
+pub fn custom_state(web: &dyn Fetch, k: &Keys, code: &str) -> Value {
+    if k.custom_url.is_none() {
+        return json!({ "stato": "assente" });
+    }
+    let (state, b) = match custom_page(web, k, code) {
+        Ok(p) if [401, 403].contains(&p.status) => ("rifiutato", None),
+        Ok(p) if [200, 404].contains(&p.status) => match serde_json::from_slice::<Value>(&p.bytes) {
+            Ok(v) if p.status == 200 => custom_book(&v, k.custom_url.as_deref().unwrap_or("")).map_or(("sconosciuto", None), |b| ("ok", Some(b))),
+            Ok(_) => ("sconosciuto", None),
+            // a web page is no answer: the address is wrong
+            Err(_) => ("strano", None),
+        },
+        _ => ("muto", None),
+    };
+    let has = |f: &str| b.as_ref().is_some_and(|b| b.contains_key(f));
+    json!({ "stato": state, "codice": code, "titolo": has("titolo"), "descrizione": has("descrizione"), "copertina": has("copertina_url") })
+}
+
+/// A picture of one's own server goes first, if it is really there: if not it comes back, to be the last.
+pub(crate) fn own_cover_first(web: &dyn Fetch, covers: &mut Vec<Value>, own: Option<Value>) -> Option<Value> {
+    let u = own?;
+    if cover(web, u.as_str()?).is_err() {
+        return Some(u);
+    }
+    covers.insert(0, u);
+    None
+}
+
+fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
+    if !d["error"].is_null() || d["success"] == false {
+        return None;
+    }
+    let d = if d["data"].is_object() { &d["data"] } else { d };
     let one = |k: &[&str]| k.iter().map(|k| &d[*k]).find(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
     let txt = |k: &[&str]| match one(k) { Value::String(s) => s, Value::Number(n) => n.to_string(), _ => String::new() };
     let list = |k: &[&str]| -> Vec<String> {
         match one(k) {
             Value::String(s) => vec![s],
-            Value::Array(a) => a.iter().filter_map(|x| x.as_str().or(x["name"].as_str()).map(String::from)).collect(),
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str().or(x["name"].as_str()).or(x["nome"].as_str()).map(String::from)).collect(),
             _ => vec![],
         }
     };
     let mut b = Book::new();
     for (k, from) in [
         ("titolo", &["title", "titolo"][..]), ("sottotitolo", &["subtitle", "sottotitolo"]), ("descrizione", &["description", "descrizione"]),
-        ("copertina_url", &["cover_url", "copertina_url", "image"]), ("formato", &["format", "formato"]), ("dimensioni", &["dimensions", "dimensioni"]),
+        ("formato", &["format", "formato"]), ("dimensioni", &["dimensions", "dimensioni"]),
     ] {
         put(&mut b, k, txt(from));
     }
-    if !b.contains_key("titolo") {
-        return Ok(None);
+    // the picture may be given as a path of the server itself
+    if let Some(u) = Some(txt(&["cover_url", "copertina_url", "image"])).filter(|u| !text::trim(u).is_empty()).and_then(|u| url::Url::parse(&endpoint.replace("{isbn}", "0")).ok()?.join(text::trim(&u)).ok()) {
+        put(&mut b, "copertina_url", u.to_string());
     }
     for (k, role) in [(&["authors", "author", "autori", "autore"][..], "principale"), (&["editor", "editors", "curatore", "curatori"], "curatore"), (&["translator", "traduttore"], "traduttore"), (&["illustrator", "illustratore"], "illustratore")] {
         for n in list(k) {
@@ -677,18 +736,31 @@ fn custom(web: &dyn Fetch, endpoint: &str, key: &str, i: &str) -> Result<Option<
     if let Some(y) = year(&txt(&["year", "anno_pubblicazione", "anno", "publish_date", "data_pubblicazione"])) {
         put(&mut b, "anno_pubblicazione", y);
     }
-    if let Some(p) = txt(&["pages", "numero_pagine"]).parse::<i64>().ok().filter(|p| *p > 0) {
+    let p = txt(&["pages", "numero_pagine"]);
+    if let Some(p) = p.trim().parse::<i64>().ok().filter(|p| *p > 0).or_else(|| pages(&p)) {
         put(&mut b, "numero_pagine", p);
     }
     put(&mut b, "lingua", lang::normalize(&txt(&["language", "lingua"])));
     put(&mut b, "edizione", text::clean_edition(&txt(&["edition", "edizione"])));
     put(&mut b, "luogo_pubblicazione", text::clean_place(&txt(&["place", "luogo_pubblicazione", "luogo"])));
-    put(&mut b, "parole_chiave", list(&["subjects", "argomenti"]).join(", "));
+    let mut words: Vec<String> = vec![];
+    for w in list(&["subjects", "argomenti"]).into_iter().chain(list(&["genres", "generi"])).map(|w| text::collapse(&w)) {
+        if !w.is_empty() && !words.iter().any(|x| text::fold(x) == text::fold(&w)) {
+            words.push(w);
+        }
+    }
+    put(&mut b, "parole_chiave", words.join(", "));
     series(&mut b, &txt(&["series", "collana"]));
+    if b.contains_key("collana") {
+        put(&mut b, "numero_serie", txt(&["series_number", "numero_serie"]));
+    }
+    if let Some(m) = crate::media::normalize(&txt(&["tipo_media", "media_type"])) {
+        put(&mut b, "tipo_media", m);
+    }
     if let Ok(Some(p)) = crate::catalog::price(&txt(&["price", "prezzo"])) {
         put(&mut b, "prezzo", p);
     }
-    Ok(Some(b))
+    (!b.is_empty()).then_some(b)
 }
 
 /// Catalogues that know an ISBN, best first: the country's own library leads.
@@ -706,14 +778,14 @@ pub fn sources(i13: &str) -> Vec<&'static str> {
     v
 }
 
-const CUSTOM: &str = "Fonte personale";
+pub(crate) const CUSTOM: &str = "Fonte personale";
 
 fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Book>, String> {
     match name {
         "SBN" => sbn(web, i13),
         "Open Library" => open_library(web, i13),
         "Google Books" => google(web, i13, k.google.as_deref()),
-        CUSTOM => custom(web, k.custom_url.as_deref().unwrap_or(""), k.custom_key.as_deref().unwrap_or(""), i13),
+        CUSTOM => custom(web, k, i13),
         n => {
             let c = SRU.iter().find(|c| c.name == n).ok_or("unknown catalogue")?;
             Ok(c.ask(web, &(c.isbn)(i13), 1)?.into_iter().next().map(|x| x.0))
@@ -740,21 +812,21 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
         })
     };
     let mut found = round(&names);
-    // nobody knows it: the other great libraries are asked too, at the price of some more seconds
-    if !found.iter().any(|(_, r)| matches!(r, Ok(Some(_)))) {
+    // nobody knows it, or only one's own server without a title: the other great libraries are asked too, at the price of some more seconds
+    if !found.iter().any(|(_, r)| matches!(r, Ok(Some(b)) if b.contains_key("titolo"))) {
         let rest: Vec<&'static str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
         found.extend(round(&rest));
         names.extend(rest);
     }
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();
-    let (mut out, mut used, mut covers) = (Book::new(), vec![], vec![]);
+    let (mut out, mut used, mut covers, mut own) = (Book::new(), vec![], vec![], None);
     for (n, r) in found {
         let Ok(Some(b)) = r else { continue };
         used.push(n);
         for (k, v) in b {
             if k == "copertina_url" {
                 // Open Library covers are larger than Google's thumbnails
-                if n == "Open Library" { covers.insert(0, v) } else { covers.push(v) }
+                if n == CUSTOM { own = Some(v) } else if n == "Open Library" { covers.insert(0, v) } else { covers.push(v) }
             } else if k == "autori" {
                 let have = out.entry("autori").or_insert(json!([])).as_array_mut().unwrap();
                 let roles: Vec<Value> = have.iter().map(|a| a["ruolo"].clone()).collect();
@@ -771,9 +843,11 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     }
     out.insert("isbn10".into(), json!(ten));
     out.insert("isbn13".into(), json!(thirteen));
+    let late = own_cover_first(web, &mut covers, own);
     if covers.is_empty() {
         covers.extend(goodreads_cover(web, &i13).or_else(|| shop_cover(web, ten.as_deref()?)).map(Value::from));
     }
+    covers.extend(late);
     if let Some(c) = covers.first() {
         out.insert("copertina_url".into(), c.clone());
     }

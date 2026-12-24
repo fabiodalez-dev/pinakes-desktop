@@ -218,3 +218,31 @@ test('the services of import are named, and each says how it stands', async ({ a
     await expect(card.locator('.stato')).toHaveText('Da collegare');
   }
 });
+
+test('a server of one’s own is set, tried, and says what it gave', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  const card = app.locator('.servizio', { has: app.getByRole('heading', { name: 'Server API personale' }) }), go = () => card.getByRole('button', { name: 'Salva e prova' }).click();
+  await card.getByLabel('Indirizzo del server').fill('https://libri.example.org:8443/{isbn}'); await go();
+  await expect(card.locator('.err')).toHaveText('Serve un indirizzo pubblico, senza porta né password.');
+  await card.getByLabel('Indirizzo del server').fill('https://libri.example.org/{isbn}'); await card.getByLabel('Chiave del server').fill('segreta'); await card.getByLabel('Attesa massima, in secondi').fill('30');
+  const c = '9788807900389';
+  for (const [r, word, said] of [[{ stato: 'rifiutato' }, 'Chiave rifiutata', null], [{ stato: 'muto' }, 'Non risponde', null], [{ stato: 'strano' }, 'Risposta non valida', 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.'], [{ stato: 'sconosciuto' }, 'Collegato', `Risponde, ma non conosce ${c}, il libro che ho usato per la prova.`], [{ stato: 'ok', titolo: true, copertina: true }, 'Collegato', `Per ${c} ha dato: titolo, copertina.`]]) {
+    await app.route('**/api/settings/custom', x => x.fulfill({ json: { codice: c, ...r } }));
+    await go(); await expect(card.locator('.stato')).toHaveText(word);
+    if (said) await expect(card.locator('.esito')).toHaveText(said); else await expect(card.locator('.esito')).toBeHidden();
+    await app.unroute('**/api/settings/custom');
+  }
+  expect(await lib.api('GET', '/settings')).toMatchObject({ custom_url: 'https://libri.example.org/{isbn}', custom_key: 'segreta', custom_timeout: '30' });
+  await lib.api('PUT', '/settings', { custom_url: '', custom_key: '', custom_timeout: '' });
+});
+
+test('a book found without its title is completed by hand, not added nameless', async ({ app }) => {
+  await app.route('**/api/lookup?*', r => r.fulfill({ json: { libro: { isbn13: '9780306406157', descrizione: 'Solo il testo' }, fonti: ['Fonte personale'], copertine: [], errori: [], posseduto: null } }));
+  await app.open('/aggiungi');
+  await app.getByLabel('ISBN, titolo o autore').fill('9780306406157'); await app.keyboard.press('Enter');
+  await expect(app.locator('#ris')).toContainText('Ho trovato altri dati, ma non il titolo.');
+  await expect(app.getByRole('button', { name: 'Aggiungi alla biblioteca' })).toHaveCount(0);
+  await app.getByRole('button', { name: 'Scrivi il titolo' }).click();
+  await expect(app.getByLabel('Descrizione')).toHaveValue('Solo il testo');
+  await expect(app.getByLabel('ISBN-13')).toHaveValue('9780306406157');
+});

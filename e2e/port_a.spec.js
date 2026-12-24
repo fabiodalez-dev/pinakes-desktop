@@ -238,7 +238,7 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   await expect(app.locator('[data-off=genere]')).toContainText('ParentB');
   await expect(app.locator('[data-off=genere]')).not.toContainText(String(b));
   await app.open(`/libro/${id}/modifica`);
-  await expect(box(app, 'Genere').locator('option:checked')).toHaveText('ParentB › ChildY');
+  await expect(box(app, 'Genere')).toHaveValue('ParentB › ChildY');
 });
 
 // dewey-cascade-404.spec.js

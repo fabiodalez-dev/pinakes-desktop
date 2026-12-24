@@ -95,7 +95,8 @@ export function toast(msg, bad, action) {
   $('#toasts').append(el);
   setTimeout(() => el.remove(), bad || action ? 9000 : 4000);
 }
-export const fail = e => { console.error(e); toast(e.message || String(e), true); };
+// a field filled in wrong is no fault of the program
+export const fail = e => { if (!e.data?.field) console.error(e); toast(e.message || String(e), true); };
 
 /** Opens a dialog with a form. `submit` receives the values; an error it throws stays in the dialog. */
 export function ask({ title, body, ok = t('Salva'), danger, submit, ready }) {
@@ -186,14 +187,19 @@ export function genreSearch(list) {
   const all = genreTree(list).flat.map(g => ({ id: g.id, label: g.path.join(' › '), name: plain(g.nome), text: plain(g.path.join(' › ')) }));
   // every word somewhere in the path; the genres whose own name begins so come first
   const find = q => { const p = plain(q), w = p.split(/[\s›]+/).filter(Boolean), late = x => +!x.name.startsWith(p); return all.filter(x => w.every(k => x.text.includes(k))).sort((a, b) => late(a) - late(b)); };
+  // two genres may be called the same: the one that was there, or was picked, stays
+  let now = null;
   return {
     source: async q => find(q),
-    label: id => all.find(x => x.id === id)?.label ?? '',
+    label: id => (now = all.find(x => x.id === id))?.label ?? '',
+    /** Suggestions under the field, which is selected as one enters it: writing replaces what was there. */
+    wire(input) { suggest(input, q => this.source(q), x => { now = x; }); input.addEventListener('focus', () => input.select()); if (document.activeElement === input) input.select(); },
     id(q) {
       const p = plain(q); if (!p) return null;
+      if (now?.text === p) return now.id;
       const same = all.filter(x => x.text === p), named = all.filter(x => x.name === p), near = find(q);
       const hit = [same, named, near].find(l => l.length === 1);
-      if (!hit) throw new Error(t('Scegli un genere dall’elenco.'));
+      if (!hit) throw Object.assign(new Error(t('Scegli un genere dall’elenco.')), { data: { field: 'genere' } });
       return hit[0].id;
     },
   };

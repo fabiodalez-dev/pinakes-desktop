@@ -47,7 +47,7 @@ test('3.1-3.5 6.1-6.4 a book by hand, kept to the letter, then changed', async (
   const F = { Titolo: 'E2E Manual Book', Sottotitolo: 'Undertitel: Ærø & Ødegård — "Spëcîal" Chars', Edizione: 'Prima edizione', Anno: '2024', Lingua: 'Italiano', Editore: 'Publisher E2E', Collana: 'TestSeries E2E', 'Parole chiave': 'e2e, test, playwright', Pagine: '350', Copie: '2', Descrizione: '<p>E2E test book description with <strong>formatting</strong>.</p>', Note: 'E2E test notes' };
   for (const [l, v] of Object.entries(F)) await box(app, l).fill(v);
   await box(app, 'Nome').fill('Author E2E');
-  await box(app, 'Genere').selectOption({ label: 'Radice A › Ramo A › Foglia A' });
+  await box(app, 'Genere').fill('Radice A › Ramo A › Foglia A');
   await add(app);
   await expect(app.locator('main h1')).toHaveText('E2E Manual Book');
   const b = await only(lib, 'E2E Manual Book');
@@ -56,9 +56,9 @@ test('3.1-3.5 6.1-6.4 a book by hand, kept to the letter, then changed', async (
   // 6: every field comes back in the form, the whole branch of the genre changes at once
   await app.getByRole('link', { name: 'Modifica' }).click();
   for (const l of ['Titolo', 'Sottotitolo', 'Edizione', 'Anno', 'Lingua', 'Editore', 'Collana', 'Parole chiave', 'Pagine', 'Copie', 'Note']) await expect(box(app, l), l).toHaveValue(F[l]);
-  await expect(box(app, 'Genere')).toHaveValue(String(three));
+  await expect(box(app, 'Genere')).toHaveValue('Radice A › Ramo A › Foglia A');
   await box(app, 'Titolo').fill('E2E Edited Book'); await box(app, 'Lingua').fill('English');
-  await box(app, 'Genere').selectOption({ label: 'Radice B' });
+  await box(app, 'Genere').fill('Radice B');
   await box(app, 'Descrizione').fill('Updated description for E2E test.'); await box(app, 'Parole chiave').fill('updated, keywords, e2e');
   await btn(app, 'Salva').click();
   await expect(app.locator('main h1')).toHaveText('E2E Edited Book');
@@ -545,7 +545,7 @@ test('a genre without a name is refused, one with a name is there for the books'
   await box(dlg(app), 'Nome').fill('Narrativa di prova'); await btn(dlg(app), 'Salva').click();
   await expect(app.getByRole('link', { name: 'Narrativa di prova' })).toBeVisible();
   await app.open('/nuovo');
-  await box(app, 'Titolo').fill('Con il genere nuovo'); await box(app, 'Genere').selectOption({ label: 'Narrativa di prova' }); await add(app);
+  await box(app, 'Titolo').fill('Con il genere nuovo'); await box(app, 'Genere').fill('Narrativa di prova'); await add(app);
   await expect(row(app, 'Genere')).toHaveText('Narrativa di prova');
 });
 // pr100-media-types, pr100-review-fixes, multisource-scraping: the kinds of things and their words
@@ -611,15 +611,15 @@ test('21.1-21.4 five languages, none mixed', async ({ app, lib }) => {
 // swal-settings-admin-tools, settings-themes-hardening: a key is kept, a bad address is refused beside its field
 test('11.1 settings are kept, or refused where they are wrong', async ({ app, lib }) => {
   await app.open('/impostazioni');
-  await box(app, 'Chiave Google Books').fill('AIza-prova'); await box(app, 'Fonte personale').fill('http://example.org');
+  await box(app, 'Chiave Google Books').fill('AIza-prova'); await box(app, 'Indirizzo del server').fill('http://example.org');
   await btn(app, 'Salva').click();
-  await expect(box(app, 'Fonte personale')).toHaveAttribute('aria-invalid', 'true');
+  await expect(box(app, 'Indirizzo del server')).toHaveAttribute('aria-invalid', 'true');
   expect((await lib.api('GET', '/settings')).google_key ?? '').toBe('');
-  await box(app, 'Fonte personale').fill('https://example.org/{isbn}'); await btn(app, 'Salva').click();
+  await box(app, 'Indirizzo del server').fill('https://example.org/{isbn}'); await btn(app, 'Salva').click();
   await app.toast('Salvato.');
   await app.open('/impostazioni');
   await expect(box(app, 'Chiave Google Books')).toHaveValue('AIza-prova');
-  await expect(box(app, 'Fonte personale')).toHaveValue('https://example.org/{isbn}');
+  await expect(box(app, 'Indirizzo del server')).toHaveValue('https://example.org/{isbn}');
   await lib.api('PUT', '/settings', { google_key: '', custom_url: '' });
 });
 // tinymce-url-prefix-299: an address in the description stays as it was written

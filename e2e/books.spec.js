@@ -41,7 +41,7 @@ test('by hand: special letters, a new author, three levels of genre, Dewey', asy
   await app.getByLabel('Nome', { exact: true }).last().fill('Anna Traduttrice');
   await app.getByLabel('Ruolo').last().selectOption('traduttore');
   await box(app, 'Editore').fill('Gyldendal');
-  await box(app, 'Genere').selectOption({ label: 'Prova uno › Prova due › Prova tre' });
+  await box(app, 'Genere').fill('Prova uno › Prova due › Prova tre');
   await box(app, 'Dewey').fill('641');
   await box(app, 'Pagine').fill('120');
   await box(app, 'Descrizione').fill('Prima riga\nSeconda <script>alert(1)</script>');
@@ -74,7 +74,7 @@ test('edit keeps what is not touched, and suggests known authors', async ({ app 
   await app.open('/libri?q=smorrebrod');
   await app.locator('.volume a').first().click();
   await app.getByRole('link', { name: 'Modifica' }).click();
-  await expect(box(app, 'Genere').locator('option:checked')).toHaveText('Prova uno › Prova due › Prova tre');
+  await expect(box(app, 'Genere')).toHaveValue('Prova uno › Prova due › Prova tre');
   await app.getByRole('button', { name: 'Aggiungi una persona' }).click();
   const n = app.getByLabel('Nome', { exact: true }).last();
   await n.pressSequentially('pirand');

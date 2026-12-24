@@ -936,3 +936,79 @@ fn a_row_with_the_codes_of_two_books_is_refused() {
     assert_eq!((at(&l, x)["titolo"].clone(), at(&l, z)["titolo"].clone()), (json!("Libro X"), json!("Libro Z")), "{r}");
     assert_eq!(r["errori"].as_array().unwrap().len(), 1, "{r}");
 }
+
+// ---- a server of one's own: the plugin "API Book Scraper" ---------------------
+
+/// Covers and descriptions alone are worth having: the title comes from the catalogues.
+#[test]
+fn a_server_may_know_only_the_cover_and_the_text() {
+    let f = |mine: &str| { let mut f = Fake::new(&[("books.example.org/97", 200, mine), ("openlibrary.org/isbn", 200, r#"{"title":"Dal catalogo","covers":[77],"publish_date":"1981"}"#)]); f.0.push(("img.example.org/buona", 200, picture())); f };
+    let mine = r#"{"success":true,"data":{"description":"La mia trama.","cover_url":"https://img.example.org/buona.png"}}"#;
+    let v = scrape::by_isbn(&f(mine), "9780306406157", &own()).unwrap();
+    assert!(v["libro"]["titolo"] == "Dal catalogo" && v["libro"]["descrizione"] == "La mia trama.", "{v}");
+    assert_eq!(v["libro"]["copertina_url"], "https://img.example.org/buona.png", "one's own picture comes before Open Library's");
+    assert_eq!(v["fonti"], json!(["Fonte personale", "Open Library"]));
+    // a picture that is not there leaves the place to the others
+    let v = scrape::by_isbn(&f(r#"{"title":"Mio","cover_url":"https://img.example.org/persa.png"}"#), "9780306406157", &own()).unwrap();
+    assert!(v["libro"]["titolo"] == "Mio" && v["libro"]["copertina_url"].as_str().unwrap().contains("covers.openlibrary.org"), "{v}");
+    // nobody else knows the book: what the server says is kept, without a title
+    let v = scrape::by_isbn(&Fake::new(&[("books.example.org/97", 200, r#"{"descrizione":"Solo testo"}"#)]), "9780306406157", &own()).unwrap();
+    assert!(v["libro"]["descrizione"] == "Solo testo" && v["libro"]["titolo"].is_null(), "{v}");
+}
+
+#[test]
+fn every_field_of_the_contract_arrives() {
+    let mut f = Fake::new(&[("books.example.org/97", 200, r#"{"data":{"titolo":"T","autori":[{"nome":"Primo Levi"}],"pages":"503 pagine","series":"Oscar","series_number":4,"genres":["Giallo"],"subjects":["Medioevo","giallo"],"cover_url":"/covers/a.png","format":"CD audio","tipo_media":"audiobook"}}"#)]);
+    f.0.push(("books.example.org/covers/a.png", 200, picture()));
+    let b = scrape::by_isbn(&f, "9780306406157", &own()).unwrap()["libro"].clone();
+    assert!(b["numero_pagine"] == 503 && b["collana"] == "Oscar" && b["numero_serie"] == "4" && b["parole_chiave"] == "Medioevo, giallo" && b["tipo_media"] == "audiolibro", "{b}");
+    assert!(b["copertina_url"] == "https://books.example.org/covers/a.png" && b["autori"][0]["nome"] == "Primo Levi", "{b}");
+}
+
+/// The plugin sends the barcodes of records too.
+#[test]
+fn a_server_is_asked_for_barcodes() {
+    let mine = Fake::new(&[("books.example.org/720642442524", 200, r#"{"title":"Nevermind","authors":["Nirvana"],"description":"Un disco."}"#)]);
+    let v = pinakes_core::items::by_code(&mine, "720642442524", &own()).unwrap();
+    assert!(v["libro"]["titolo"] == "Nevermind" && v["libro"]["ean"] == "0720642442524" && v["libro"]["tipo_media"].is_null() && v["fonti"] == json!(["Fonte personale"]), "{v}");
+    let both = Fake::new(&[("books.example.org", 200, r#"{"description":"Il mio testo"}"#), ("api.deezer.com/album/upc", 200, r#"{"id":1,"title":"Nevermind","artist":{"name":"Nirvana"},"cover_xl":"https://e-cdns-images.dzcdn.net/a.jpg"}"#)]);
+    let v = pinakes_core::items::by_code(&both, "720642442524", &own()).unwrap();
+    assert!(v["libro"]["titolo"] == "Nevermind" && v["libro"]["descrizione"] == "Il mio testo" && v["libro"]["tipo_media"] == "disco" && v["libro"]["copertina_url"].is_string(), "{v}");
+    assert_eq!(pinakes_core::items::by_code(&Fake::default(), "720642442524", &own()).unwrap_err().status, 404);
+}
+
+#[test]
+fn a_server_is_tried_and_says_what_it_gave() {
+    let st = |s: u16, b: &'static str| { let l = Fake::new(&[("books.example.org", s, b)]).lib(); l.put("/api/settings", json!({ "custom_url": "https://books.example.org/{isbn}", "custom_key": "k" })); l.get("/api/settings/custom") };
+    let v = st(200, r#"{"title":"T","description":"D"}"#);
+    assert!(v["stato"] == "ok" && v["titolo"] == true && v["descrizione"] == true && v["copertina"] == false && v["codice"] == "9788807900389", "{v}");
+    assert_eq!(st(404, r#"{"success":false,"error":{"code":"NOT_FOUND"}}"#)["stato"], "sconosciuto");
+    assert_eq!(st(200, r#"{"success":false,"error":"x"}"#)["stato"], "sconosciuto");
+    for s in [401, 403] { assert_eq!(st(s, "{}")["stato"], "rifiutato"); }
+    for (s, b) in [(404, "<html>"), (200, "<html>")] { assert_eq!(st(s, b)["stato"], "strano", "{s} {b}"); }
+    for s in [0, 500] { assert_eq!(st(s, "")["stato"], "muto"); }
+    // the server need not know the last book one has added
+    let l = Fake::new(&[("books.example.org/9780306406157", 200, r#"{"title":"T"}"#)]).lib();
+    l.put("/api/settings", json!({ "custom_url": "https://books.example.org/{isbn}" }));
+    l.post("/api/books", json!({ "titolo": "Mio", "isbn13": "9788804820246" }));
+    let v = l.get("/api/settings/custom");
+    assert!(v["stato"] == "ok" && v["codice"] == "9780306406157", "{v}");
+    let l = Fake::default().lib();
+    assert_eq!(l.get("/api/settings/custom")["stato"], "assente");
+    for bad in ["4", "61", "abc"] { assert_eq!(l.no("PUT", "/api/settings", json!({ "custom_timeout": bad })).0, 422, "{bad}"); }
+    for good in ["5", "60", ""] { l.put("/api/settings", json!({ "custom_timeout": good })); }
+}
+
+/// Only one's own server is given the time one has chosen.
+#[test]
+fn a_slow_server_has_its_own_time() {
+    struct Slow(Mutex<Vec<(String, u64)>>);
+    impl Fetch for Slow {
+        fn get(&self, url: &str, _: Key) -> Result<Page, String> { assert!(!url.contains("books.example.org"), "{url}"); Ok(Page { status: 404, bytes: vec![] }) }
+        fn get_within(&self, url: &str, _: Key, secs: u64) -> Result<Page, String> { self.0.lock().unwrap().push((url.into(), secs)); Ok(Page { status: 200, bytes: br#"{"title":"T"}"#.to_vec() }) }
+    }
+    let s = Slow(Mutex::default());
+    scrape::by_isbn(&s, "9780306406157", &Keys { custom_timeout: Some(45), ..own() }).unwrap();
+    scrape::by_isbn(&s, "9780306406157", &own()).unwrap();
+    assert_eq!(s.0.lock().unwrap().iter().map(|x| x.1).collect::<Vec<_>>(), [45, 10]);
+}

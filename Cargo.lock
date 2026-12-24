@@ -2954,7 +2954,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinakes-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "barcoders",
  "base64 0.22.1",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "pinakes-desktop"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "pinakes-core",
  "serde",
@@ -2993,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "pinakes-devserver"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "pinakes-core",
 ]

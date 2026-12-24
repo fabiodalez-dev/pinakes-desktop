@@ -1,4 +1,4 @@
-import { $, $$, api, ask, by, checkbox, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, money, names, openLink, put, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { showError, $, $$, api, ask, by, checkbox, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, money, names, openLink, put, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
 import { go, render, restart } from './app.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
 
@@ -188,7 +188,9 @@ export async function files(el) {
 // ---- settings and trash ----------------------------------------------------
 /** One service of import: what it gives, whether it is set, its fields. */
 const service = (id, name, what, on, fields, make) => h`<article class="servizio"><div class="capo"><h4>${name}</h4><span class="stato ${on ? 'in_lettura' : ''}" role="status">${on ? t('Configurato') : t('Da collegare')}</span></div><p>${what}</p>${fields}
-  ${id ? h`<div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div>` : ''}</article>`;
+  <p class="esito" hidden></p><div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div></article>`;
+// what one's own server answered for the book it was tried with
+const SAID = { ok: 'Risponde, ma per {c} non ha dato titolo, descrizione né copertina.', sconosciuto: 'Risponde, ma non conosce {c}, il libro che ho usato per la prova.', strano: 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.' };
 export async function settings(el) {
   const s = await get('/settings');
   put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
@@ -197,23 +199,24 @@ export async function settings(el) {
       <h3>${t('Con una tua chiave')}</h3><div class="servizi">
         ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token lo interrogo per primo.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
         ${service('google', 'Google Books', t('Libri: dati, descrizioni e copertine, anche di edizioni recenti.'), s.google_key, h`${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('È gratuita: si crea nella console di Google Cloud, attivando Books API.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Google'))}
-        ${service('', t('Un altro servizio'), t('Un tuo servizio che risponde in JSON a un ISBN: lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}' })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off" spellcheck="false"' })}`)}</div>
+        ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un tuo server, come il plugin API Book Scraper di Pinakes web. Lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Al posto di {isbn} metto il codice. Se non c’è, lo aggiungo in fondo come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('La mando nell’intestazione X-API-Key. Lasciala vuota se il server non la chiede.'), attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
       <h3>${t('Sempre attivi, senza account')}</h3><dl class="fonti">${[[t('Libri'), 'Servizio Bibliotecario Nazionale (SBN), Open Library, BnF, DNB, Libris, Library of Congress, K10plus, BIBSYS'], [t('Dischi'), 'MusicBrainz, Deezer'], [t('Film'), 'Wikidata, Wikipedia'], [t('Copertine'), 'Open Library, Goodreads, Amazon, Cover Art Archive, Deezer']].map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
-  const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com' };
+  const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
   $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
   $$('[data-prova]', el).forEach(b => b.onclick = async () => {
-    const card = b.closest('.servizio'), input = $('input', card), mark = $('.stato', card), show = (c, w) => { mark.className = 'stato ' + c; mark.textContent = w; };
-    b.disabled = true;
+    const card = b.closest('.servizio'), inputs = $$('input', card), note = $('.esito', card), mark = $('.stato', card), show = (c, w) => { mark.className = 'stato ' + c; mark.textContent = w; };
+    b.disabled = true; note.hidden = true;
     try {
-      s[input.name] = input.value.trim();
-      await api('PUT', '/settings', { [input.name]: input.value });
-      const k = (await get('/settings/' + b.dataset.prova)).stato;
-      show(...{ ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
-    } catch (x) { fail(x); }
+      const v = Object.fromEntries(inputs.map(i => [i.name, i.value.trim()]));
+      await api('PUT', '/settings', v); Object.assign(s, v);
+      const r = await get('/settings/' + b.dataset.prova), k = r.stato, got = [r.titolo && t('titolo'), r.descrizione && t('descrizione'), r.copertina && t('copertina')].filter(Boolean);
+      if (r.codice && k in SAID) { note.hidden = false; note.textContent = k === 'ok' && got.length ? t('Per {c} ha dato: {n}.', { c: r.codice, n: got.join(', ') }) : t(SAID[k], { c: r.codice }); }
+      show(...{ sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
+    } catch (x) { showError(b.form, x); }
     b.disabled = false;
   });
   $('form', el).onsubmit = async e => {
@@ -223,7 +226,7 @@ export async function settings(el) {
       await api('PUT', '/settings', v); await restart(); toast(t('Salvato.'));
       // a wrong token is told here, not at the next record
       if (fresh) { const k = (await get('/settings/discogs')).stato; toast(k === 'ok' ? t('Discogs accetta il token.') : k === 'rifiutato' ? t('Discogs rifiuta il token: controlla di averlo copiato intero.') : t('Il token è salvato, ma Discogs ora non risponde: non ho potuto provarlo.'), k !== 'ok'); }
-    } catch (x) { const { showError } = await import('./lib.js'); showError(e.target, x); }
+    } catch (x) { showError(e.target, x); }
   };
 }
 export async function trash(el) {

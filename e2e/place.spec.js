@@ -71,3 +71,33 @@ test('the genre of a shelf is searched by writing', async ({ app, lib }) => {
   await d.getByRole('button', { name: 'Salva' }).click(); await expect(d).toHaveCount(0);
   expect((await mine()).genere_id).toBeNull();
 });
+test('the genre of an item is searched in its form and on its page', async ({ app, lib }) => {
+  const mk = async (nome, parent_id) => (await lib.api('POST', '/genres', { nome, parent_id })).id;
+  const top = await mk('Scaffalatura'), a = await mk('Città', top), twin = await mk('Vicoli', top), other = await mk('Vicoli', a);
+  await lib.api('POST', '/shelves', { stanza: 'Atrio', scaffale: 'Urbano', genere_id: a });
+  const { id } = await lib.api('POST', '/books', { titolo: 'Da classificare' }), mine = async () => (await lib.api('GET', '/books/' + id)).genere_id;
+  await app.open(`/libro/${id}/modifica`);
+  const g = app.getByLabel('Genere', { exact: true }), save = () => app.getByRole('button', { name: 'Salva', exact: true }).click();
+  await g.pressSequentially('vicoli'); await expect(app.locator('.sugg li')).toHaveCount(2);
+  await save();
+  await expect(g).toHaveAttribute('aria-invalid', 'true');
+  await expect(app).toHaveURL(/modifica$/);
+  await g.fill(''); await g.pressSequentially('citta');
+  await expect(app.locator('.sugg li').first()).toHaveText('Scaffalatura › Città');
+  await app.locator('.sugg li').first().click();
+  await expect(g).toHaveValue('Scaffalatura › Città');
+  await expect(app.locator('#cons')).toHaveText('Metti in Atrio · Urbano');
+  await save(); await expect(app).toHaveURL(new RegExp(`libro/${id}$`));
+  expect(await mine()).toBe(a);
+  // a form saved without touching it leaves the genre where it is
+  await app.open(`/libro/${id}/modifica`); await expect(g).toHaveValue('Scaffalatura › Città'); await save();
+  await expect(app).toHaveURL(new RegExp(`libro/${id}$`)); expect(await mine()).toBe(a);
+  // from the page, without the form
+  const change = app.getByRole('button', { name: 'Cambia genere' }), d = app.getByRole('dialog');
+  await change.click(); await d.getByLabel('Genere').pressSequentially('vicoli');
+  await d.getByRole('option', { name: 'Scaffalatura › Vicoli' }).click();
+  await save(); await expect(d).toHaveCount(0); expect(await mine()).toBe(twin); expect(twin).not.toBe(other);
+  await change.click(); await d.getByLabel('Genere').fill(''); await save();
+  await expect(d).toHaveCount(0); expect(await mine()).toBeNull();
+  await expect(app.getByRole('button', { name: 'Scegli un genere' })).toBeVisible();
+});

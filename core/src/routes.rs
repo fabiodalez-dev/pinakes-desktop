@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
 use crate::{catalog, db, dewey, exchange, isbn, items, labels, lang, media, scrape, App, Error, Reply, Req, Res};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 9] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "giorni_prestito", "ultimo_backup"];
+const SETTINGS: [&str; 10] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup"];
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
@@ -79,7 +79,7 @@ fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
 fn keys(app: &App) -> Res<scrape::Keys> {
     let c = app.db();
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty())) };
-    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")? })
+    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -333,7 +333,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {
-                        return Err(Error::new(422, "L'indirizzo deve iniziare con https://").with(json!({ "field": k })));
+                        return Err(Error::new(422, if v.trim().starts_with("https://") { "Serve un indirizzo pubblico, senza porta né password." } else { "L'indirizzo deve iniziare con https://" }).with(json!({ "field": k })));
+                    }
+                    if k == "custom_timeout" && !v.is_empty() && !v.parse::<u64>().is_ok_and(|n| (5..=60).contains(&n)) {
+                        return Err(Error::new(422, "L'attesa va da 5 a 60 secondi.").with(json!({ "field": k })));
                     }
                     db::set_setting(c, k, v)?;
                     if k == "lingua" {
@@ -353,6 +356,19 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["settings", "google"]) => {
             let k = keys(app)?;
             ok(json!({ "stato": k.google.map_or("assente", |t| scrape::google_state(&*app.web, &t)) }))
+        }
+        // tried with a book one has; if the server does not know it, with well-known ones
+        ("GET", ["settings", "custom"]) => {
+            let mine: Option<String> = app.db().query_row("SELECT coalesce(isbn13, isbn10) FROM libri WHERE deleted_at IS NULL AND coalesce(isbn13, isbn10) IS NOT NULL ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).optional()?;
+            let k = keys(app)?;
+            let mut v = Value::Null;
+            for code in mine.as_deref().into_iter().chain(["9788807900389", "9780306406157"]) {
+                let now = scrape::custom_state(&*app.web, &k, code);
+                let said = now["stato"].as_str().unwrap_or("").to_string();
+                if v.is_null() || said == "ok" { v = now; }
+                if !["sconosciuto", "strano"].contains(&said.as_str()) { break; }
+            }
+            ok(v)
         }
         ("GET", ["options"]) => {
             let c = app.db();

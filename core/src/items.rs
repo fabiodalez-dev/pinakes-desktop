@@ -1,6 +1,6 @@
 //! Records and films. Discogs (with the owner's token) and MusicBrainz know records, Deezer lends
 //! a cover, Wikidata and Wikipedia know films.
-use crate::{isbn, lang, scrape::{enc, get_json, person, put, Fetch, Keys}, text, Error, Res};
+use crate::{isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys}, text, Error, Res};
 use serde_json::{json, Map, Value};
 
 type Book = Map<String, Value>;
@@ -262,8 +262,36 @@ fn down(e: String) -> Error {
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
 }
 
-/// By the barcode on the back, or by the catalogue number of the label.
+/// By the barcode on the back, or by the catalogue number of the label. A server of one's own is asked
+/// for the barcodes too, as the plugin of Pinakes on the web does; the catalogues fill what it leaves out.
 pub fn by_code(web: &dyn Fetch, code: &str, keys: &Keys) -> Res<Value> {
+    let ean = isbn::normalize_ean(code);
+    let digits: String = code.chars().filter(char::is_ascii_digit).collect();
+    let mine = match (&ean, &keys.custom_url) { (Some(_), Some(_)) => scrape::custom(web, keys, &digits), _ => Ok(None) };
+    let (mut mine, wrong) = match mine { Ok(b) => (b, None), Err(e) => (None, Some(json!([{ "nome": scrape::CUSTOM, "errore": e }]))) };
+    let known = catalogues_by_code(web, code, keys);
+    let Some(mut b) = mine.take() else {
+        return known.map(|mut v| { if let Some(w) = wrong { v["errori"] = w; } v });
+    };
+    let mut v = match known {
+        Ok(v) => v,
+        Err(_) => json!({ "libro": {}, "fonti": [], "copertine": [], "errori": [] }),
+    };
+    let own = b.remove("copertina_url");
+    for (k, x) in v["libro"].as_object().into_iter().flatten() {
+        if k != "copertina_url" { b.entry(k.clone()).or_insert(x.clone()); }
+    }
+    let covers = v["copertine"].as_array_mut().unwrap();
+    let late = scrape::own_cover_first(web, covers, own);
+    covers.extend(late);
+    if let Some(c) = covers.first() { b.insert("copertina_url".into(), c.clone()); }
+    b.insert("ean".into(), json!(ean));
+    v["fonti"].as_array_mut().unwrap().insert(0, json!(scrape::CUSTOM));
+    v["libro"] = Value::Object(b);
+    Ok(v)
+}
+
+fn catalogues_by_code(web: &dyn Fetch, code: &str, keys: &Keys) -> Res<Value> {
     let ean = isbn::normalize_ean(code);
     let short = ean.as_ref().map(|e| e.trim_start_matches('0').to_string());
     let mut failed = None;
