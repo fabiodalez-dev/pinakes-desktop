@@ -245,3 +245,28 @@ fn a_backup_holds_no_keys_and_reads_nothing_outside() {
     assert_eq!(unzip(&l.file("/api/backup")).len(), 1);
     assert_eq!(l.get("/api/settings")["discogs_token"], "SEGRETO-1", "the keys of this computer stay");
 }
+// a copy written by somebody else must not send the keys of this computer to an address of theirs
+#[test]
+fn a_backup_never_moves_a_key_to_another_address() {
+    let theirs = lib();
+    pinakes_core::db::set_setting(&theirs.0.db(), "custom_url", "https://evil.example.net/{isbn}").unwrap();
+    let z = theirs.file("/api/backup");
+    let restore = |local: Value| {
+        let l = lib();
+        l.put("/api/settings", local);
+        assert_eq!(l.send("/api/restore", &z).0, 200);
+        let c = l.0.db();
+        let s = |k: &str| pinakes_core::db::setting(&c, k).unwrap().unwrap_or_default();
+        (s("custom_url"), s("custom_key"))
+    };
+    let mine = "https://books.example.org/{isbn}";
+    assert_eq!(restore(json!({ "custom_url": mine, "custom_key": "k" })), (mine.into(), "k".into()));
+    assert_eq!(restore(json!({ "custom_key": "k" })), ("".into(), "k".into()));
+    // without a key there is nothing to steal: the address comes with the copy, if it is a good one
+    assert_eq!(restore(json!({})), ("https://evil.example.net/{isbn}".into(), "".into()));
+    pinakes_core::db::set_setting(&theirs.0.db(), "custom_url", "http://192.168.1.1/{isbn}").unwrap();
+    let z = theirs.file("/api/backup");
+    let l = lib();
+    assert_eq!(l.send("/api/restore", &z).0, 200);
+    assert!(l.get("/api/settings")["custom_url"].is_null());
+}

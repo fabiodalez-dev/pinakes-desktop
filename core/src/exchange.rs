@@ -740,9 +740,18 @@ pub fn restore(app: &App, bytes: &[u8]) -> Res<Value> {
             }
         }
         let mut c = app.db();
-        let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
+        let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS}, 'custom_url')"), &[])?;
         rusqlite::backup::Backup::new(&src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
-        for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
+        // the keys are those of this computer, and a key goes only to the address it was written for:
+        // a copy prepared by somebody else must not choose where mine is sent
+        let has_key = keys.iter().any(|k| k["chiave"] == "custom_key" && k["valore"].as_str().is_some_and(|v| !v.is_empty()));
+        c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS})"), [])?;
+        if has_key || db::setting(&c, "custom_url")?.is_some_and(|u| !crate::scrape::custom_url_ok(&u)) {
+            c.execute("DELETE FROM impostazioni WHERE chiave = 'custom_url'", [])?;
+        }
+        for k in keys.iter().filter(|k| has_key || k["chiave"] != "custom_url") {
+            db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?;
+        }
         let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
         Ok(json!({ "libri": n, "copia_precedente": app.dir.join(safety).display().to_string() }))
     })();
