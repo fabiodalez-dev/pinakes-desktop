@@ -1,0 +1,87 @@
+# Installs the published packages and opens the application on each system. By hand, after a release.
+name: Smoke
+on:
+  workflow_dispatch:
+    inputs: { tag: { description: 'Release to open, such as v0.1.1', required: true } }
+permissions: { contents: read }
+env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ inputs.tag }}', GH_REPO: '${{ github.repository }}' }
+jobs:
+  windows:
+    strategy: { fail-fast: false, matrix: { kind: [exe, msi] } }
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:TAG -p "*.${{ matrix.kind }}"
+          $f = (Get-ChildItem "*.${{ matrix.kind }}")[0].FullName
+          if ('${{ matrix.kind }}' -eq 'exe') { $p = Start-Process $f -ArgumentList '/S' -Wait -PassThru } else { $p = Start-Process msiexec -ArgumentList "/i `"$f`" /qn" -Wait -PassThru }
+          if ($p.ExitCode -ne 0) { throw "installer: $($p.ExitCode)" }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Pinakes Desktop", "$env:ProgramFiles\Pinakes Desktop" -Filter 'pinakes*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'not installed' }
+          $env:PINAKES_DATA_DIR = "$env:RUNNER_TEMP\library"
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 25
+          $app.Refresh()
+          if ($app.HasExited) { throw "closed by itself: $($app.ExitCode)" }
+          "window: $($app.MainWindowTitle)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$pwd\windows-${{ matrix.kind }}.png")
+          if (-not (Test-Path "$env:PINAKES_DATA_DIR\biblioteca.db")) { throw 'no library' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'windows-${{ matrix.kind }}', path: '*.png' }
+  mac-intel:
+    runs-on: macos-15-intel
+    steps:
+      - run: |
+          gh release download "$TAG" -p '*x64.dmg'
+          mkdir disk; echo Y | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$PWD/disk" *x64.dmg >/dev/null
+          cp -R "disk/Pinakes Desktop.app" /Applications/
+          codesign --verify --deep --strict "/Applications/Pinakes Desktop.app"
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "/Applications/Pinakes Desktop.app/Contents/Info.plist")
+          file "/Applications/Pinakes Desktop.app/Contents/MacOS/$exe"
+          PINAKES_DATA_DIR="$RUNNER_TEMP/library" "/Applications/Pinakes Desktop.app/Contents/MacOS/$exe" & p=$!
+          sleep 25; screencapture -x mac-intel.png || true
+          kill -0 $p; test -s "$RUNNER_TEMP/library/biblioteca.db"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-intel, path: '*.png' }
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: deb, image: 'ubuntu:22.04' }
+          - { kind: deb, image: 'debian:12' }
+          - { kind: AppImage, image: 'ubuntu:24.04' }
+          - { kind: rpm, image: 'fedora:42' }
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          gh release download "$TAG" -p "*.${{ matrix.kind }}"
+          cat > open.sh <<'S'
+          set -e
+          cd /w; f=$(ls *."$1")
+          if [ "$1" = rpm ]; then dnf install -y -q "./$f" xorg-x11-server-Xvfb ImageMagick dbus-daemon procps-ng >/dev/null
+          else export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq xvfb imagemagick dbus-x11 procps x11-apps >/dev/null
+            if [ "$1" = deb ]; then apt-get install -y -qq "./$f" >/dev/null; else apt-get install -y -qq libgl1 libegl1 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 >/dev/null; fi; fi
+          if [ "$1" = AppImage ]; then chmod +x "$f"; exe="/w/$f --appimage-extract-and-run"; else exe=$(ls /usr/bin/pinakes*); fi
+          export PINAKES_DATA_DIR=/tmp/library DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb :9 -screen 0 1280x860x24 & sleep 2
+          dbus-run-session -- $exe & p=$!
+          sleep 25; import -window root "linux-$1-$2.png"
+          kill -0 $p; test -s /tmp/library/biblioteca.db; echo "open on $2"
+          S
+          docker run --rm --shm-size=1g -v "$PWD:/w" ${{ matrix.image }} bash /w/open.sh ${{ matrix.kind }} "$(echo ${{ matrix.image }} | tr : -)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'linux-${{ matrix.kind }}-${{ strategy.job-index }}', path: '*.png' }
+  catalogues:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sS -m 40 'http://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&maximumRecords=1&recordSchema=marcxml&query=pica.isb%3D9783518188132' | head -c 1500
