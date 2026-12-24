@@ -68,7 +68,7 @@ jobs:
           cd /w; f=$(ls *."$1")
           if [ "$1" = rpm ]; then dnf install -y -q "./$f" xorg-x11-server-Xvfb ImageMagick dbus-daemon procps-ng >/dev/null
           else export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq xvfb imagemagick dbus-x11 procps x11-apps >/dev/null
-            if [ "$1" = deb ]; then apt-get install -y -qq "./$f" >/dev/null; else apt-get install -y -qq libgl1 libegl1 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 >/dev/null; fi; fi
+            if [ "$1" = deb ]; then apt-get install -y -qq "./$f" >/dev/null; else apt-get install -y -qq libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 >/dev/null; fi; fi
           if [ "$1" = AppImage ]; then chmod +x "$f"; exe="/w/$f --appimage-extract-and-run"; else exe=$(ls /usr/bin/pinakes*); fi
           export PINAKES_DATA_DIR=/tmp/library DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1
           Xvfb :9 -screen 0 1280x860x24 & sleep 2

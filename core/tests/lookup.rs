@@ -16,6 +16,17 @@ impl Fetch for Fake {
     }
 }
 
+/// A catalogue that asks for patience is no broken connection: the person is told to wait.
+#[test]
+fn too_many_requests() {
+    let film = Fake(vec![("wikidata.org", 429, "")]);
+    let e = pinakes_core::items::search(&film, "dvd", "Metropolis", &Keys::default()).unwrap_err();
+    assert_eq!((e.status, e.msg.as_str()), (429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto."));
+    let off = Fake(vec![("wikidata.org", 0, "")]);
+    let e = pinakes_core::items::search(&off, "dvd", "Metropolis", &Keys::default()).unwrap_err();
+    assert_eq!(e.status, 502);
+}
+
 // scraping-*, issue-74-scraping-authors, sbn-client, open-library
 #[test]
 fn real_answers() {

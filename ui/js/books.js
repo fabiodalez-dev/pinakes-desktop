@@ -120,7 +120,7 @@ export async function complete(ids) {
         const r = await api('POST', `/books/${id}/enrich?titolo=1`);
         r.completati.length ? ok++ : none++;
         if (!r.sicuro && r.completati.length) check.push(r.libro);
-      } catch (e) { e.status === 502 ? bad++ : none++; }
+      } catch (e) { [429, 502].includes(e.status) ? bad++ : none++; }
       $('progress', d).value = ok + none + bad;
     }
   };
