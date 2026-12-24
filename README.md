@@ -65,6 +65,10 @@ cargo build -p pinakes-devserver && npm ci && npx playwright install chromium &&
 
 The tests use recorded answers of the catalogues and need no network. [docs/TEST-MATRIX.md](docs/TEST-MATRIX.md) says what became of each test of Pinakes.
 
+## Taking it over
+
+[docs/HANDOFF.md](docs/HANDOFF.md) tells what was asked, what was done and why, how to release, and what is still open.
+
 ## License
 
 GPL-3.0-or-later, like Pinakes.

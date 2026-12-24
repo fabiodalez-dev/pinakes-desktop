@@ -1,0 +1,175 @@
+# Handoff
+
+For whoever takes this project over, person or agent, without having seen how it was made. Written on 24 December 2026, at version 0.1.3. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
+
+## In one minute
+
+- **What it is.** Pinakes Desktop, a personal library for the computer at home: books, records, films, shelves, labels, loans, wishes, reading. It is the home edition of [Pinakes](https://github.com/fabiodalez-dev/Pinakes), a library system for the web in PHP, rewritten in Rust.
+- **Where it is.** Repository `fabiodalez-dev/pinakes-desktop` (private), folder `/Users/fabio/Documents/GitHub/pinakes-desktop`. It is complete on its own: it shares no files with the web project and needs none of them to build, test or release.
+- **Where the web project is.** Repository `fabiodalez-dev/Pinakes` (public), folder `/Users/fabio/Documents/GitHub/biblioteca`. It has its own rules, in its `CLAUDE.md` and `updater.md`: do not carry the habits of one over to the other, releases above all.
+- **State.** Working and released for macOS (Apple silicon and Intel), Windows and Linux. See "Where things stand" for what is not finished.
+
+## What was asked
+
+The owner asked for a version of Pinakes to install at home, on Mac, Windows and Linux, in Rust, in a repository of its own. In their words, turned into requirements:
+
+1. Adapted to one person and their own collection, not to a public library.
+2. Keep the lookup of books in the public catalogues, and Google Books through its API.
+3. Keep shelves and everything about organising, and the labels.
+4. Remove everything that is called from outside: public site, logins, protocol servers, APIs, mobile app.
+5. An export that can be loaded into Pinakes on the web.
+6. Import an Excel file and let the catalogues complete the books.
+7. Records and other items too, better than on the web, with Discogs and other sources.
+8. The user can set their own Discogs token.
+9. All the tests of Pinakes that fit the idea must pass.
+10. Defects found in the web version on the way are reported and corrected there, with pull requests.
+
+## What was done
+
+- **The rules came first.** `tools/golden.php` ran the original PHP functions and recorded their answers in `core/tests/golden.json`; the Rust port of ISBN, names, search, formats, prices, Dewey and text is compared with them.
+- **The tests were classified one by one.** Of the 922 test files of Pinakes 0.9.9, 75 apply whole, 138 in part and 709 do not (logins, circulation of a public library, plugins, protocol servers, MySQL migrations…). They could not run as they are, because they are PHP on MySQL, so the behaviour they describe was written again in Rust and Playwright. [TEST-MATRIX.md](TEST-MATRIX.md) says for each file where it is checked now or why it is not.
+- **Then the application**, and after it records and films, the spreadsheet import, labels, five languages, installers.
+- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again.
+
+## How it is made
+
+| part | what it holds |
+|---|---|
+| `core/` | all of the logic: SQLite, catalogues, imports, exports, labels. No interface, no window |
+| `app/` | the Tauri 2 window: four commands (`api`, `upload`, `save`, `open_link`) and the `cover:` address for the pictures |
+| `ui/` | the interface: plain JavaScript modules, no framework and no build step |
+| `devserver/` | serves `ui/` and `core/` over HTTP to the browser tests. Never shipped |
+| `e2e/` | the browser tests |
+| `tools/` | golden answers, sample library, screenshots, check of the export |
+
+A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`.
+
+In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
+
+In `ui/js`: `app.js` the pages and the menu, `books.js` everything about a book, `rest.js` the other pages, `lib.js` the shared pieces.
+
+## Working on it
+
+```bash
+cargo test -p pinakes-core
+```
+
+```bash
+cargo build -p pinakes-devserver && npm ci && npx playwright install chromium && npm test
+```
+
+To look at it in a browser with a library full of books (this one does use the network):
+
+```bash
+target/debug/pinakes-devserver 8460 /tmp/sample-library ui
+```
+
+```bash
+python3 tools/sample-library.py
+```
+
+```bash
+node tools/screenshots.js /tmp
+```
+
+`cargo tauri build` makes the installer of the system it runs on. Two variables help: `PINAKES_DATA_DIR` opens the application on another folder, so the real library is not touched, and `PINAKES_FIXTURES=core/tests/fixtures` answers from the recorded catalogues.
+
+`tools/web-import.php` imports the archive "for Pinakes web" with the real controllers of a Pinakes checkout, twice, and writes what arrived. Run it when `exchange.rs` or the importers of the web change.
+
+### How changes are made here
+
+- For a defect: first a test that fails because of it, then the correction.
+- A new text of the interface is written in Italian in the code and translated in `ui/i18n/{en,fr,de,da}.json`. `e2e/i18n.test.mjs` fails when one is missing.
+- The look is that of Pinakes. New pages use the classes already in `ui/app.css`.
+- A new catalogue answer goes in `core/tests/fixtures`, so the tests never need the network.
+- Commits, release notes and documents are in English, in the first person singular, and signed by the owner only.
+- What was learnt here about imports, exports and search should be checked in the web version too, and the other way round.
+
+## Releasing
+
+Here a tag is the right way (on the web project it is forbidden):
+
+1. Write the version in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and rewrite the first paragraph of `docs/RELEASE-NOTES.md`.
+2. Commit, push, wait for CI.
+3. `git tag -a v0.1.4 -m "Pinakes Desktop 0.1.4"` and `git push origin v0.1.4`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
+4. `gh workflow run smoke.yml -f tag=v0.1.4`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, and leaves screenshots. The Apple silicon package has to be opened on a Mac.
+
+The macOS runners for Apple silicon sometimes never start and the job ends as `cancelled`: `gh run rerun <id> --failed` is enough.
+
+## Decisions, and why
+
+- **No open port, no account, no telemetry.** The application goes out only to ask the catalogues.
+- **Personal keys never leave the computer in a backup, and are never taken from one.** The same holds for the address of the user's own catalogue: a backup made by someone else could otherwise send the key somewhere else.
+- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So the first change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, where the migration step still has to be written: there has been one version only.
+- **Import never erases.** An empty cell changes nothing, and the catalogues fill in only what is missing. The web version differs on purpose.
+- **The export for the web is two files, to be imported in order.** No single format of Pinakes web carries everything. Covers do not travel: the web looks them up again by ISBN.
+- **The requests to the catalogues carry the public address of Pinakes** (`https://github.com/fabiodalez-dev/Pinakes`), with the owner's consent. Without a contact address Wikidata allows about ten requests a minute.
+- **The installers are not signed**, because a certificate is paid. The README says how to open them.
+
+The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), under "What Pinakes Desktop does differently, on purpose".
+
+## Traps already met
+
+- Wikidata, when busy, answers 200 with an error inside (`cirrussearch-too-busy-error`). It is not "no results".
+- K10plus often does not answer in time. The lookup goes on without it, and the check in `smoke.yml` only warns.
+- The test server gives each connection a thread. With a pool, a connection opened by the browser and left idle kept a real request waiting, and tests failed at random.
+- `linuxdeploy` leaves AppImages of its own in the folder of the packages: `release.yml` skips them.
+
+## Where things stand
+
+Not finished or not verified:
+
+- **0.1.3.** The tag is pushed and the four packages were built. When this was written they were not yet published nor opened by `smoke.yml`. Check with `gh release view v0.1.3` and `gh run list --workflow smoke.yml`.
+- **Discogs with a real token** was never tried: only the owner can enter theirs. A wrong one is refused correctly, and the good answers are tested on recorded data.
+- **axe-core, other browser engines and two restores at the same instant** are not tested.
+
+In the web project, born from this work:
+
+- [571](https://github.com/fabiodalez-dev/Pinakes/pull/571), merged: the defects of import, export, ISBN lookup, Dewey and genre pages found while porting them.
+- [572](https://github.com/fabiodalez-dev/Pinakes/pull/572): the author filter of the catalogue finds every author (issue 569), and the requests to SBN carry the right address. To be merged when its checks are green; the owner has agreed.
+- [570](https://github.com/fabiodalez-dev/Pinakes/pull/570): an update of a frontend library that also closes a security alert. Same condition.
+- No release of the web version was started for these: that is the owner's decision.
+
+## What it looks like
+
+The library in these pictures is made up by `tools/sample-library.py`, with loans added by hand.
+
+### Overview
+
+![Overview](screenshots/01-panoramica.webp)
+
+### Collection
+
+![Collection](screenshots/02-collezione.webp)
+
+### A book
+
+![A book](screenshots/03-libro.webp)
+
+### A record
+
+![A record](screenshots/04-disco.webp)
+
+### A film
+
+![A film](screenshots/05-film.webp)
+
+### Looking for a record
+
+![Looking for a record](screenshots/06-cerca-un-disco.webp)
+
+### Loans
+
+![Loans](screenshots/07-prestiti.webp)
+
+### A shelf
+
+![A shelf](screenshots/08-mensola.webp)
+
+### Import and export
+
+![Import and export](screenshots/09-importa-esporta.webp)
+
+### Settings: the Discogs token
+
+![Settings: the Discogs token](screenshots/10-impostazioni-token.webp)
