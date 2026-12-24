@@ -134,6 +134,7 @@ dt{color:var(--muted)}dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
 progress{width:100%;height:8px;appearance:none;border:0;border-radius:99px;background:var(--soft);overflow:hidden}
 progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress-value{background:var(--magenta)}progress::-moz-progress-bar{background:var(--magenta)}
 
+#posto p{margin-bottom:14px;overflow-wrap:anywhere}#posto label{min-width:0;max-width:100%}#posto select{max-width:min(420px,100%)}
 #servizi h3{margin:26px 0 14px;font-size:17px}
 .servizi{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:18px}
 .servizio{border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}

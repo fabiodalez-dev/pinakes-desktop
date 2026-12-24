@@ -290,7 +290,7 @@ test('13.1-13.5 a bookcase, a shelf, a book on it', async ({ app, lib }) => {
   await app.open(`/libro/${id}/modifica`);
   await box(app, 'Posizione').selectOption({ label: 'E2ESCAFFALE · 1' });
   await btn(app, 'Salva').click();
-  await expect(row(app, 'Posizione')).toHaveText('E2ESCAFFALE · 1 · 1');
+  await expect(app.locator('#posto p a')).toHaveText('E2ESCAFFALE · 1 · 1');
   await app.getByRole('link', { name: 'Modifica' }).click();
   await expect(box(app, 'Posizione').locator('option:checked')).toHaveText('E2ESCAFFALE · 1');
   // swal-settings-admin-tools, sweetalert2-comprehensive: a shelf goes only after a yes, its books stay
