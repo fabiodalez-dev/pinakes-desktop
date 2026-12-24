@@ -1,4 +1,4 @@
-Pinakes Desktop 0.1.1 fixes the suggestions under a field, such as the book of a new loan: leaving the field and coming back at once could leave the list empty. The library you already have stays as it is.
+Pinakes Desktop 0.1.2: when a catalogue receives too many searches in a short time, the application says to wait a minute, and no longer blames the connection. The library you already have stays as it is.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 
