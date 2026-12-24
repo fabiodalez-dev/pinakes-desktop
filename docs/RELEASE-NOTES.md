@@ -1,4 +1,4 @@
-Pinakes Desktop 0.1.5: the page of each item says where it stands, and lets you choose, add or correct the room, bookcase and shelf there. New since 0.1.3 as well: the overview shows books, records and films each with its own figures and filters; the settings list the import services one by one, with a button to try a key; new books that the catalogues know without a picture get their cover.
+Pinakes Desktop 0.1.6: the genre a shelf is kept for is searched by writing it; the page of each item says where it stands, and lets you choose, add or correct the room, bookcase and shelf there. New since 0.1.3 as well: the overview shows books, records and films each with its own figures and filters; the settings list the import services one by one, with a button to try a key; new books that the catalogues know without a picture get their cover.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 

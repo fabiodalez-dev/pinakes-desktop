@@ -1,4 +1,4 @@
-import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, people, place, put, rating, remoteCover, ROLES, save, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, people, place, put, rating, remoteCover, ROLES, save, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
 
@@ -369,11 +369,12 @@ async function editor(el, b) {
 }
 export async function shelfDialog(s) {
   const [{ items: all }, genres] = await Promise.all([get('/shelves'), get('/genres')]), uniq = k => async q => [...new Set(all.map(x => x[k]).filter(Boolean))].filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x }));
+  const genre = genreSearch(genres.items);
   return ask({
     title: s ? t('Modifica posizione') : t('Nuova posizione'),
-    body: h`${field('stanza', t('Stanza'), s?.stanza, { sugg: 1, ph: t('Soggiorno') })}${field('scaffale', t('Scaffale'), s?.scaffale, { sugg: 1, attrs: 'required', ph: t('Libreria grande') })}${field('mensola', t('Mensola'), s?.mensola, { ph: t('Terza dall’alto') })}${field('genere_id', t('Riservato al genere'), s?.genere_id, { options: genreOptions(genres.items, t('Nessuno')), help: t('Lo propongo quando aggiungi un libro di quel genere.') })}`,
-    ready: d => { suggest(d.querySelector('[name=stanza]'), uniq('stanza')); suggest(d.querySelector('[name=scaffale]'), uniq('scaffale')); },
-    submit: v => api(s ? 'PUT' : 'POST', s ? `/shelves/${s.id}` : '/shelves', { ...v, genere_id: v.genere_id ? +v.genere_id : null }),
+    body: h`${field('stanza', t('Stanza'), s?.stanza, { sugg: 1, ph: t('Soggiorno') })}${field('scaffale', t('Scaffale'), s?.scaffale, { sugg: 1, attrs: 'required', ph: t('Libreria grande') })}${field('mensola', t('Mensola'), s?.mensola, { ph: t('Terza dall’alto') })}${field('genere', t('Riservato al genere'), genre.label(s?.genere_id), { sugg: 1, cls: 'su', ph: t('Scrivi per cercare'), help: t('Lo propongo quando aggiungi un libro di quel genere.') })}`,
+    ready: d => { suggest(d.querySelector('[name=stanza]'), uniq('stanza')); suggest(d.querySelector('[name=scaffale]'), uniq('scaffale')); const g = d.querySelector('[name=genere]'); suggest(g, genre.source); g.addEventListener('focus', () => g.select()); },
+    submit: async ({ genere, ...v }) => api(s ? 'PUT' : 'POST', s ? `/shelves/${s.id}` : '/shelves', { ...v, genere_id: genre.id(genere) }),
   });
 }
 export { openLink, locale, remoteCover };

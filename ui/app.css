@@ -65,6 +65,7 @@ legend+*{clear:both}
 
 .sugg{position:relative;display:block}
 .sugg ul{position:absolute;z-index:20;top:calc(100% + 4px);left:0;right:0;margin:0;padding:6px;list-style:none;background:var(--page);border:1px solid var(--line);border-radius:12px;box-shadow:var(--over);max-height:280px;overflow-y:auto}
+.su .sugg ul{top:auto;bottom:calc(100% + 4px)}
 .sugg li{padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px;font-weight:400;display:flex;justify-content:space-between;gap:12px}
 .sugg li small{color:var(--muted)}
 .sugg li[aria-selected=true],.sugg li:hover{background:var(--soft)}

@@ -180,6 +180,24 @@ export function genreTree(list) {
   const walk = (p, path) => (kids[p] || []).flatMap(g => [{ ...g, path: [...path, g.nome] }, ...walk(g.id, [...path, g.nome])]);
   return { kids, flat: walk(0, []) };
 }
+/** A genre written and chosen from suggestions: `label` is the text of an id, `id` the id of what is written. */
+export function genreSearch(list) {
+  const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  const all = genreTree(list).flat.map(g => ({ id: g.id, label: g.path.join(' › '), name: plain(g.nome), text: plain(g.path.join(' › ')) }));
+  // every word somewhere in the path; the genres whose own name begins so come first
+  const find = q => { const p = plain(q), w = p.split(/[\s›]+/).filter(Boolean), late = x => +!x.name.startsWith(p); return all.filter(x => w.every(k => x.text.includes(k))).sort((a, b) => late(a) - late(b)); };
+  return {
+    source: async q => find(q),
+    label: id => all.find(x => x.id === id)?.label ?? '',
+    id(q) {
+      const p = plain(q); if (!p) return null;
+      const same = all.filter(x => x.text === p), named = all.filter(x => x.name === p), near = find(q);
+      const hit = [same, named, near].find(l => l.length === 1);
+      if (!hit) throw new Error(t('Scegli un genere dall’elenco.'));
+      return hit[0].id;
+    },
+  };
+}
 export const genreOptions = (list, none) => [['', none], ...genreTree(list).flat.map(g => [g.id, g.path.join(' › ')])];
 export const place = b => b.posizione && b.posizione_progressiva ? `${b.posizione} · ${b.posizione_progressiva}` : b.posizione;
 export const shelf = p => [p.stanza, p.scaffale, p.mensola].filter(Boolean).join(' · ');
