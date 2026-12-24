@@ -32,7 +32,7 @@ jobs:
       - shell: bash
         run: |
           mkdir out
-          find target/${{ matrix.target }}/release/bundle -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          find target/${{ matrix.target }}/release/bundle -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) ! -name 'linuxdeploy*' -exec cp {} out/ \;
           test -n "$(ls out)"; ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: 'installers-${{ matrix.target }}', path: out, if-no-files-found: error }
