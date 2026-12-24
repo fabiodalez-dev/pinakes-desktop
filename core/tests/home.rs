@@ -319,3 +319,38 @@ fn a_record_without_cover_takes_that_of_the_same_album() {
     let w = fake(vec![("release?query", 200, q), ("release/072c", 200, r), ("search/album", 200, json!({ "data": [{ "title": "Live", "cover_xl": "https://e.dzcdn.net/no.jpg", "artist": { "name": "The Clash" } }, { "title": "London Calling (Remastered)", "cover_xl": "https://e.dzcdn.net/si.jpg", "artist": { "name": "The Clash" } }] }))]);
     assert_eq!(items::by_ref(&w, "musicbrainz:072c3aaf-ec1a-45cb-9c01-6bd791dbc2c6", &Keys::default()).unwrap()["libro"]["copertina_url"], "https://e.dzcdn.net/si.jpg");
 }
+
+#[test]
+fn the_overview_counts_by_kind_and_every_choice_leads_somewhere() {
+    let l = lib();
+    let g = |n: &str, p: Value| l.post("/api/genres", json!({ "nome": n, "parent_id": p }))["id"].clone();
+    let (root, other) = (g("Radice panoramica", Value::Null), g("Altra radice", Value::Null));
+    let leaf = g("Foglia panoramica", root.clone());
+    let shelf = l.post("/api/shelves", json!({ "stanza": "Studio", "scaffale": "Z", "mensola": "1" }))["id"].clone();
+    let a = l.book(json!({ "titolo": "Uno", "genere_id": leaf, "lingua": "Italiano, Inglese", "anno_pubblicazione": 1984, "stato_lettura": "letto", "posizione_id": shelf }));
+    l.book(json!({ "titolo": "Due", "genere_id": other, "lingua": "Italiano", "anno_pubblicazione": 1989, "preferito": 1 }));
+    l.book(json!({ "titolo": "Tre", "tipo_media": "disco", "anno_pubblicazione": 1959, "stato_lettura": "letto" }));
+    l.book(json!({ "titolo": "Quattro", "is_desiderata": 1, "genere_id": leaf }));
+    l.post("/api/loans", json!({ "libro_id": a, "persona": "Anna" }));
+    let n = |v: &Value, k: &str, x: Value| v[k].as_array().unwrap().iter().find(|i| i["id"] == x).map(|i| i["n"].as_i64().unwrap());
+    let v = l.get("/api/overview");
+    assert!(v["totali"]["libri"] == 3 && v["totali"]["letti"] == 2 && v["totali"]["da_leggere"] == 1 && v["totali"]["prestati"] == 1 && v["totali"]["preferiti"] == 1 && v["totali"]["desiderata"] == 1, "{v}");
+    assert_eq!((n(&v, "tipi", json!("libro")), n(&v, "tipi", json!("disco")), n(&v, "tipi", json!("dvd"))), (Some(2), Some(1), None));
+    // the leaf counts for its root, a wish for nobody
+    assert_eq!((n(&v, "generi", root.clone()), n(&v, "generi", leaf), n(&v, "posizioni", shelf)), (Some(1), None, Some(1)));
+    assert_eq!((n(&v, "lingue", json!("Italiano")), n(&v, "lingue", json!("English")), n(&v, "epoche", json!(1980)), n(&v, "epoche", json!(1950))), (Some(2), Some(1), Some(2), Some(1)));
+    // a choice narrows the others and not itself
+    let v = l.get("/api/overview?media=libro&stato=letto");
+    assert!(v["totali"]["libri"] == 1 && v["totali"]["desiderata"] == 1, "{v}");
+    assert_eq!((n(&v, "tipi", json!("disco")), n(&v, "stati", json!("da_leggere")), n(&v, "generi", other), n(&v, "epoche", json!(1980))), (Some(1), Some(1), None, Some(1)));
+    let v = l.get("/api/overview?anno_da=1950&anno_a=1959");
+    assert_eq!((v["totali"]["libri"].clone(), n(&v, "epoche", json!(1980))), (json!(1), Some(2)));
+    // what is counted is what the list finds
+    for (k, p) in [("tipi", "media"), ("stati", "stato"), ("generi", "genere"), ("posizioni", "posizione"), ("lingue", "lingua")] {
+        for x in l.get("/api/overview")[k].as_array().unwrap() {
+            let id = x["id"].as_str().map(String::from).unwrap_or_else(|| x["id"].to_string());
+            assert_eq!(l.get(&format!("/api/books?desiderata=0&{p}={id}"))["total"], x["n"], "{p}={id}");
+        }
+    }
+    assert_eq!(l.get("/api/overview?stato=abbandonato")["totali"]["libri"], 0);
+}

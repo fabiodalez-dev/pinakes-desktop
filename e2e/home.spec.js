@@ -196,3 +196,25 @@ test('every page stands on a narrow window, with nothing cut off', async ({ app 
     expect(await app.evaluate(() => document.documentElement.scrollWidth), p).toBeLessThanOrEqual(390);
   }
 });
+
+test('the services of import are named, and each says how it stands', async ({ app }) => {
+  await app.open('/impostazioni');
+  await expect(app.getByRole('group', { name: 'Servizi di importazione' })).toBeVisible();
+  await expect(app.locator('.fonti')).toContainText('MusicBrainz');
+  for (const [id, name, field] of [['discogs', 'Discogs', 'Token di Discogs'], ['google', 'Google Books', 'Chiave Google Books']]) {
+    const card = app.locator('.servizio', { has: app.getByRole('heading', { name }) });
+    for (const [stato, word] of [['rifiutato', 'Chiave rifiutata'], ['muto', 'Non risponde'], ['ok', 'Collegato']]) {
+      await app.route(`**/api/settings/${id}`, r => r.fulfill({ json: { stato } }));
+      await card.getByLabel(field).fill('prova-' + stato);
+      await card.getByRole('button', { name: 'Salva e prova' }).click();
+      await expect(card.locator('.stato')).toHaveText(word);
+      await app.unroute(`**/api/settings/${id}`);
+    }
+    await app.open('/impostazioni');
+    await expect(card.getByLabel(field)).toHaveValue('prova-ok');
+    await expect(card.locator('.stato')).toHaveText('Configurato');
+    await card.getByLabel(field).fill('');
+    await card.getByRole('button', { name: 'Salva e prova' }).click();
+    await expect(card.locator('.stato')).toHaveText('Da collegare');
+  }
+});

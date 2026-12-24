@@ -134,6 +134,20 @@ dt{color:var(--muted)}dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
 progress{width:100%;height:8px;appearance:none;border:0;border-radius:99px;background:var(--soft);overflow:hidden}
 progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress-value{background:var(--magenta)}progress::-moz-progress-bar{background:var(--magenta)}
 
+#servizi h3{margin:26px 0 14px;font-size:17px}
+.servizi{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:18px}
+.servizio{border:1px solid var(--line);border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.servizio .capo{display:flex;justify-content:space-between;align-items:center;gap:12px}.servizio h4{margin:0;font:500 20px/1.3 Fraunces,Georgia,serif;color:var(--ink)}
+.servizio p{color:var(--text)}.servizio .azioni{margin-top:auto;gap:8px 16px}
+.fonti{margin:0}
+.tipi{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 30px}
+.tipi a{display:flex;gap:10px;align-items:center;min-height:48px;padding:8px 18px 8px 14px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:var(--ink);font-weight:500;transition:box-shadow .2s var(--ease),background .2s}
+.tipi a:hover{box-shadow:var(--lift)}
+.tipi b{font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+.tipi a[aria-current]{background:var(--ink);border-color:var(--ink);color:#fff}.tipi a[aria-current] b{color:#fff}
+.scegli-casa{margin-bottom:32px}.scegli-casa select{max-width:210px}.scegli-casa select.on{border-color:var(--ink);font-weight:500}
+.scegli-casa .chip{min-height:44px;padding-inline:16px}.chip small{color:var(--muted)}
+.chip[aria-pressed=true]{background:var(--ink);color:#fff}.chip[aria-pressed=true] small{color:#fff}
 .cifre{display:flex;flex-wrap:wrap;gap:12px 44px;margin:0 0 36px;padding:0;list-style:none}
 .cifre a,.cifre li{text-decoration:none;color:var(--text)}
 .cifre b{display:block;font:500 34px/1.1 Fraunces,Georgia,serif;color:var(--ink);font-variant-numeric:lining-nums}

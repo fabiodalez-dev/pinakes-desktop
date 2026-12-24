@@ -308,6 +308,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
+        ("GET", ["overview"]) => ok(catalog::overview(&app.db(), r)?),
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
@@ -348,6 +349,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["settings", "discogs"]) => {
             let k = keys(app)?;
             ok(json!({ "stato": k.discogs.map_or("assente", |t| items::token_state(&*app.web, &t)) }))
+        }
+        ("GET", ["settings", "google"]) => {
+            let k = keys(app)?;
+            ok(json!({ "stato": k.google.map_or("assente", |t| scrape::google_state(&*app.web, &t)) }))
         }
         ("GET", ["options"]) => {
             let c = app.db();

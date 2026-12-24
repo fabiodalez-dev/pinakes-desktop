@@ -120,3 +120,26 @@ fn covers_never_come_from_the_home_network() {
         assert!(r.is_err(), "{u}");
     }
 }
+
+/// A new Italian edition: only SBN knows it, and SBN has no pictures.
+#[test]
+fn a_cover_that_no_catalogue_has_is_looked_for_by_isbn() {
+    let sbn = std::fs::read_to_string(common::fixtures().join("opac.sbn.it_opacmobilegw_search.json_isbn_9788807900389_rows_1")).unwrap();
+    let sbn: &'static str = Box::leak(sbn.into_boxed_str());
+    let picture: &'static str = Box::leak(format!("GIF89a{}", "x".repeat(600)).into_boxed_str());
+    let at = "https://images-eu.ssl-images-amazon.com/images/P/8807900386.01.LZZZZZZZ.jpg";
+    let b = scrape::by_isbn(&Fake(vec![("opac.sbn.it/opacmobilegw/search", 200, sbn), ("images-amazon.com", 200, picture)]), "9788807900389", &Keys::default()).unwrap();
+    assert!(b["copertine"] == json!([at]) && b["libro"]["copertina_url"] == at, "{b}");
+    // "no cover" is a picture of 43 bytes: it is not offered
+    let b = scrape::by_isbn(&Fake(vec![("opac.sbn.it/opacmobilegw/search", 200, sbn), ("images-amazon.com", 200, "GIF89a")]), "9788807900389", &Keys::default()).unwrap();
+    assert!(b["copertine"] == json!([]) && b["libro"]["copertina_url"].is_null(), "{b}");
+}
+
+/// The settings can say whether the key of Google Books is good, as they do for Discogs.
+#[test]
+fn the_key_of_google_is_tried() {
+    let is = |s: u16, b: &'static str| scrape::google_state(&Fake(vec![("googleapis.com/books", s, b)]), "chiave");
+    assert_eq!((is(200, r#"{"totalItems":1}"#), is(400, "{}"), is(403, "{}"), is(429, "{}"), is(0, "")), ("ok", "rifiutato", "rifiutato", "muto", "muto"));
+    let l = lib();
+    assert_eq!((l.get("/api/settings/google")["stato"].clone(), l.no("GET", "/api/settings/altro", Value::Null).0), (json!("assente"), 404));
+}

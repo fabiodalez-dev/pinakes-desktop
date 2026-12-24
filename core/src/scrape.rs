@@ -772,7 +772,7 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     out.insert("isbn10".into(), json!(ten));
     out.insert("isbn13".into(), json!(thirteen));
     if covers.is_empty() {
-        covers.extend(goodreads_cover(web, &i13).map(Value::from));
+        covers.extend(goodreads_cover(web, &i13).or_else(|| shop_cover(web, ten.as_deref()?)).map(Value::from));
     }
     if let Some(c) = covers.first() {
         out.insert("copertina_url".into(), c.clone());
@@ -789,6 +789,22 @@ pub fn goodreads_cover(web: &dyn Fetch, i: &str) -> Option<String> {
     let host = url::Url::parse(&u).ok()?.host_str()?.to_string();
     let ok = ["gr-assets.com", "media-amazon.com"].iter().any(|h| host == *h || host.ends_with(&format!(".{h}")));
     (ok && u.starts_with("https://") && !u.contains("nophoto")).then_some(u)
+}
+
+/// What Google says of a key: "ok", "rifiutato", or "muto" when nobody can tell now.
+pub fn google_state(web: &dyn Fetch, key: &str) -> &'static str {
+    match web.get("https://www.googleapis.com/books/v1/volumes?q=isbn:9788807900389&maxResults=1", Some(("X-Goog-Api-Key", key))) {
+        Ok(p) if p.status == 200 => "ok",
+        Ok(p) if [400, 401, 403].contains(&p.status) => "rifiutato",
+        _ => "muto",
+    }
+}
+
+/// The shop files its pictures under the ISBN-10. It has the new Italian books, which the catalogues
+/// know without a picture. Its "no picture" is a tiny one, so the picture is looked at before it is offered.
+fn shop_cover(web: &dyn Fetch, ten: &str) -> Option<String> {
+    let u = format!("https://images-eu.ssl-images-amazon.com/images/P/{ten}.01.LZZZZZZZ.jpg");
+    cover(web, &u).is_ok().then_some(u)
 }
 
 /// Title or author search, to find the ISBN of a book without a barcode at hand.

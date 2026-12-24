@@ -519,6 +519,7 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
         "letto" => format!("l.date_read IS NULL, l.date_read {desc}, l.id"),
         "collana" => format!("col.nome IS NULL, in_ordine(col.nome) {desc}, CASE WHEN l.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(l.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(l.numero_serie AS REAL) {desc}, l.numero_serie {desc}, l.id"),
         "posizione" => format!("l.posizione_id IS NULL, in_ordine(posizione) {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),
+        "primi" => "l.id".into(),
         _ => "l.id DESC".into(),
     };
     let per: i64 = r.q("per").parse().unwrap_or(48).clamp(1, 200);
@@ -857,5 +858,47 @@ pub fn stats(c: &Connection, year: i32) -> Res<Value> {
         "tipi": rows(c, "SELECT tipo_media AS nome, count(*) AS n, coalesce(sum(durata_minuti),0) AS minuti FROM libri WHERE deleted_at IS NULL AND is_desiderata = 0 GROUP BY 1 ORDER BY n DESC, 1", &[])?,
         "autori": rows(c, "SELECT a.id, a.nome, count(*) AS n FROM libri_autori la JOIN autori a ON a.id = la.autore_id JOIN libri l ON l.id = la.libro_id WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 AND la.ruolo = 'principale' GROUP BY a.id ORDER BY n DESC, a.nome LIMIT 10", &[])?,
         "lingue": rows(c, "SELECT lingua AS nome, count(*) AS n FROM libri WHERE deleted_at IS NULL AND is_desiderata = 0 AND lingua <> '' GROUP BY 1 ORDER BY n DESC, 1 LIMIT 10", &[])?,
+    }))
+}
+
+/// The first page: how many items answer to the chosen filters, and how many each other choice would
+/// give. A choice does not narrow its own list, so it can be changed for another one.
+pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
+    let but = |skip: &[&str], wish: &str| -> Res<(String, Vec<Sql>)> {
+        let mut q = r.query.clone();
+        q.retain(|k, _| !skip.contains(&k.as_str()));
+        q.insert("desiderata".into(), wish.into());
+        filter(&Req { method: String::new(), path: String::new(), query: q, body: vec![] })
+    };
+    let group = |skip: &[&str], what: &str, join: &str, order: &str| -> Res<Vec<Value>> {
+        let (w, p) = but(skip, "0")?;
+        rows(c, &format!("SELECT {what}, count(*) AS n FROM libri l {join} {w} GROUP BY 1 ORDER BY {order}"), &p)
+    };
+    let (w, p) = but(&[], "0")?;
+    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
+    // wishes follow the kind of item only: they have no shelf and nobody has read them
+    let wishes: i64 = match r.q("media") {
+        "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1", [], |x| x.get(0))?,
+        m => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND tipo_media = ?", [m], |x| x.get(0))?,
+    };
+    all["desiderata"] = json!(wishes);
+    let (w, p) = but(&["lingua"], "0")?;
+    let mut tongues: std::collections::BTreeMap<String, i64> = Default::default();
+    for l in rows(c, &format!("SELECT l.lingua AS nome, count(*) AS n FROM libri l {w} AND l.lingua <> '' GROUP BY 1"), &p)? {
+        for one in l["nome"].as_str().unwrap_or("").split(", ") {
+            *tongues.entry(one.into()).or_default() += l["n"].as_i64().unwrap_or(0);
+        }
+    }
+    let mut tongues: Vec<Value> = tongues.into_iter().map(|(k, n)| json!({ "id": k, "nome": k, "n": n })).collect();
+    tongues.sort_by_key(|x| -x["n"].as_i64().unwrap());
+    let roots = "JOIN (WITH RECURSIVE t(id, root, nome) AS (SELECT id, id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root, t.nome FROM generi g JOIN t ON g.parent_id = t.id) SELECT * FROM t) t ON t.id = l.genere_id";
+    Ok(json!({
+        "totali": all,
+        "tipi": group(&["media"], "l.tipo_media AS id", "", "2 DESC, 1")?,
+        "stati": group(&["stato"], "l.stato_lettura AS id", "", "1")?,
+        "generi": group(&["genere"], "t.root AS id, t.nome AS nome", roots, "3 DESC, in_ordine(t.nome)")?,
+        "posizioni": group(&["posizione"], "s.id AS id, s.stanza AS stanza, s.scaffale AS scaffale, s.mensola AS mensola", "JOIN posizioni s ON s.id = l.posizione_id", "s.ordine, s.id")?,
+        "lingue": tongues,
+        "epoche": group(&["anno_da", "anno_a"], "l.anno_pubblicazione / 10 * 10 AS id", "", "1 DESC")?.into_iter().filter(|x| x["id"].as_i64().is_some_and(|y| y > 0)).collect::<Vec<_>>(),
     }))
 }

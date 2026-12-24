@@ -54,8 +54,14 @@ const P = {
   cuore: 'M12 20.5 4.2 12.8a5 5 0 0 1 7.1-7l.7.7.7-.7a5 5 0 0 1 7.1 7z', mano: 'M4 8h13l-3-3M20 16H7l3 3', gente: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 3.500a4 4 0 0 1 0 7M18 15c2.500.8 4 3 4 6',
   luogo: 'M4 3v18M20 3v18M4 8h16M4 15h16M8 8V5M11 8V4M15 15v-4', grafico: 'M4 20V10M10 20V4M16 20v-7M22 20H2', file: 'M12 3v12M7 10l5 5 5-5M4 20h16', ruota: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   cestino: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', cerca: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4', matita: 'M4 20l1-4L16 5l3 3L8 19z', x: 'M6 6l12 12M18 6 6 18', filtro: 'M3 5h18l-7 8v6l-4-2v-4z',
+  disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', film: 'M3 5h18v14H3zM7.500 5v14M16.500 5v14M3 12h4.500M16.500 12H21', cuffie: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H4zM16.500 14H20v6h-3.500z', scatola: 'M4 8l8-4 8 4v8.500l-8 4-8-4zM4 8l8 4 8-4M12 12v8.500',
   griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
 };
+/** After a choice the page is drawn again: the keyboard stays on the same field of the new one. */
+export function waitFocus(where) {
+  const old = $(where), at = old?.selectionStart; let n = 0;
+  const i = setInterval(() => { const x = $(where); if (x && x !== old) { clearInterval(i); x.focus({ preventScroll: true }); if (at != null) x.setSelectionRange(at, at); } else if (++n > 60) clearInterval(i); }, 20);
+}
 export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
 const STAR = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.500 2.900 6.200 6.700.8-5 4.600 1.300 6.700L12 17.500l-5.900 3.300 1.300-6.700-5-4.600 6.700-.8z"/></svg>');
 export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}</button>`)}</div>`;

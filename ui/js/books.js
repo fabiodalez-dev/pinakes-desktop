@@ -1,4 +1,4 @@
-import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, people, place, put, rating, remoteCover, ROLES, save, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, people, place, put, rating, remoteCover, ROLES, save, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
 
@@ -48,7 +48,7 @@ export async function list(el, _m, q, wish) {
   main.onscroll = () => { top.hidden = main.scrollTop < 500; };
   bar.onsubmit = e => { e.preventDefault(); set({ q: bar.q.value.trim() }); };
   let timer;
-  bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!bar.isConnected) return; const at = bar.q.selectionStart; set({ q: bar.q.value.trim() }); waitFocus(at); }, 350); };
+  bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!bar.isConnected) return; set({ q: bar.q.value.trim() }); waitFocus('.cerca input'); }, 350); };
   bar.sort.onchange = () => set({ sort: bar.sort.value, dir: ['voto', 'letto', 'anno'].includes(bar.sort.value) ? 'desc' : '' });
   $('#dir', el)?.addEventListener('click', () => set({ dir: p.dir === 'desc' ? '' : 'desc' }));
   $('#vista', el).onclick = async () => { view = view === 'lista' ? 'griglia' : 'lista'; await api('PUT', '/settings', { vista: view }); render(); };
@@ -76,10 +76,6 @@ export async function list(el, _m, q, wish) {
   };
   $('#esito', el).addEventListener('change', e => { if (e.target.type !== 'checkbox') return; e.target.checked ? picked.add(+e.target.value) : picked.delete(+e.target.value); draw(); });
   draw();
-}
-function waitFocus(at) {
-  const old = $('.cerca input'); let n = 0;
-  const i = setInterval(() => { const x = $('.cerca input'); if (x && x !== old) { clearInterval(i); x.focus(); x.setSelectionRange(at, at); } else if (++n > 60) clearInterval(i); }, 20);
 }
 // the message comes with the new list, so that nobody ticks books on the old one
 async function bulkDone(r) {

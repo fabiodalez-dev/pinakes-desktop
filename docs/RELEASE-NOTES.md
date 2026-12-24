@@ -1,4 +1,4 @@
-Pinakes Desktop 0.1.3: the settings lead to the page where Discogs gives its free token, and say at once whether the token is good. Many films can be looked up one after the other, and a catalogue that is busy is asked again instead of being taken for one that knows nothing. The library you already have stays as it is.
+Pinakes Desktop 0.1.4: the overview shows books, records and films each with its own figures, and filters by reading, genre, shelf, language and period. The settings list the import services one by one, with a button to try a key. New books that the catalogues know without a picture get their cover.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 

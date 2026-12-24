@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, get, h, icon, put, setLocale, t, toast } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, get, h, icon, put, setLocale, shelf, statesOf, t, toast, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 
@@ -6,7 +6,7 @@ const MENU = () => [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
   ['/archivio', 'gente', t('Archivio'), t('Autori, editori, generi, collane')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
-  ['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, cataloghi, cestino')],
+  ['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, servizi, cestino')],
 ];
 
 function side() {
@@ -20,28 +20,75 @@ export async function late() {
   if ($('#late')) { $('#late').textContent = n || ''; $('#late').title = n ? t('Prestiti scaduti: {n}', { n }) : ''; }
 }
 
-async function home(el) {
-  const [s, reading, last, out] = await Promise.all([get('/stats'), get('/books', { stato: 'in_lettura', desiderata: 0, per: 12 }), get('/books', { desiderata: 0, per: 12 }), get('/loans', { stato: 'aperti' })]);
-  const T = s.totali;
-  if (!T.libri && !s.desiderata) {
+/** The kinds of item: name, icon, where to add one, and the words for "done" and "to do". */
+const KINDS = () => ({
+  '': [t('Tutto'), 'griglia', t('Aggiungi un libro'), t('letti'), t('da leggere')], libro: [t('Libri'), 'libri', t('Aggiungi un libro'), t('letti'), t('da leggere')],
+  disco: [t('Dischi'), 'disco', t('Aggiungi un disco'), t('ascoltati'), t('da ascoltare')], dvd: [t('Film'), 'film', t('Aggiungi un film'), t('visti'), t('da vedere')],
+  audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), t('ascoltati'), t('da ascoltare')], altro: [t('Altro'), 'scatola', t('Aggiungi'), t('letti'), t('da leggere')],
+});
+const CHOICES = ['q', 'stato', 'genere', 'posizione', 'lingua', 'anno_da', 'anno_a', 'preferiti', 'prestati'];
+
+async function home(el, _m, q) {
+  const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && (['media', 'sort', 'dir'].includes(k) || CHOICES.includes(k))));
+  const media = p.media ?? '', chosen = CHOICES.some(k => p[k]), one = media ? { media } : {};
+  const [o, s] = await Promise.all([get('/overview', p), get('/stats')]);
+  const kinds = KINDS(), [, , addOne, done, todo] = kinds[media] ?? kinds[''];
+  const addTo = '#/aggiungi' + (['disco', 'dvd', 'audiolibro', 'altro'].includes(media) ? '?tipo=' + media : '');
+  const T = o.totali, add = h`<a class="b p" href="${addTo}">${icon('piu')}${addOne}</a>`;
+  if (!s.totali.libri && !s.desiderata) {
     return put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div></div>
       <div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Aggiungi il primo libro con il codice ISBN che trovi sul retro, oppure importa un elenco che hai già.')}</p>
       <div class="azioni"><a class="b p" href="#/aggiungi">${icon('piu')}${t('Aggiungi un libro')}</a><a class="b" href="#/scambio">${t('Importa un file')}</a></div></div>`);
   }
-  put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div><a class="b p" href="#/aggiungi">${icon('piu')}${t('Aggiungi un libro')}</a></div>
-    <ul class="cifre"><li><a href="#/libri"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#/libri?stato=letto"><b>${count(T.letti)}</b>${t('letti')}</a></li><li><a href="#/libri?stato=da_leggere"><b>${count(T.da_leggere)}</b>${t('da leggere')}</a></li><li><a href="#/prestiti"><b>${count(s.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri"><b>${count(s.desiderata)}</b>${t('desideri')}</a></li></ul>
-    ${reading.items.length ? h`<section><h2>${t('In lettura')}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p>
+  const to = (n, path = '/') => { const u = new URLSearchParams(Object.entries({ ...p, ...n }).filter(([, v]) => v !== '' && v != null)).toString(); return path + (u ? '?' + u : ''); };
+  const shows = chosen || p.sort;
+  const [reading, last, first, out] = shows ? [null, await get('/books', { ...p, desiderata: 0, per: 24 })] : await Promise.all([
+    get('/books', { ...one, stato: 'in_lettura', desiderata: 0, per: 12 }), get('/books', { ...one, desiderata: 0, per: 12 }),
+    T.libri > 12 ? get('/books', { ...one, stato: 'da_leggere', desiderata: 0, per: 6, sort: 'primi' }) : { items: [] }, media ? { items: [] } : get('/loans', { stato: 'aperti' })]);
+  const owned = Object.fromEntries(s.tipi.map(x => [x.nome, x.n])), here = Object.fromEntries(o.tipi.map(x => [x.id, x.n]));
+  const tabs = Object.entries(kinds).filter(([k]) => ['', 'libro', 'disco', 'dvd', media].includes(k) || owned[k]);
+  const words = statesOf(media);
+  const lists = [
+    ['stato', t('Lettura'), ['da_leggere', 'in_lettura', 'letto', 'abbandonato'].map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
+    ['genere', t('Genere'), o.generi.map(x => [x.id, x.nome, x.n])], ['posizione', t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])],
+    ['lingua', t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])], ['anno_da', t('Epoca'), o.epoche.map(x => [x.id, `${x.id}–${x.id + 9}`, x.n])],
+  ].filter(([k, , l]) => l.length || p[k]);
+  const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
+  const bars = (l, k, name) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.slice(0, 8).map(x => h`<li><span><a class="link" href="#${to({ [k]: x.id })}">${name(x)}</a></span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
+  put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div>${add}</div>
+    <nav class="tipi" aria-label="${t('Tipo')}">${tabs.map(([k, [name, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${name}</span><b>${count(k ? here[k] ?? 0 : o.tipi.reduce((a, x) => a + x.n, 0))}</b></a>`)}</nav>
+    <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(T.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${t('desideri')}</a></li></ul>
+    ${T.libri || chosen ? h`<form class="barra scegli-casa" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>
+      ${lists.map(([k, l, v]) => h`<label><span class="sr">${l}</span><select name="${k}" class="${p[k] ? 'on' : ''}"><option value="">${l}</option>${v.map(([id, name, n]) => h`<option value="${id}" ${String(id) === p[k] ? h`selected` : ''}>${name} (${count(n)})</option>`)}</select></label>`)}
+      ${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}
+      ${shows ? h`<label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['voto', t('Voto')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label><a class="link" href="#/${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</form>` : ''}
+    ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
+      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
+    : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
+    ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${b.numero_pagine ? h`<progress max="${b.numero_pagine}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
       <form><input name="p" type="number" min="0" ${b.numero_pagine ? h`max="${b.numero_pagine}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${t('Pagina')}" placeholder="${t('Pagina')}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
-    <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#/libri">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
-    ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`);
+    <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#${to({}, '/libri')}">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
+    ${first.items.length ? h`<section class="sez" id="attesa"><div class="testa"><h2>${t('Ti aspettano da più tempo')}</h2><a class="link" href="#${to({ stato: 'da_leggere' })}">${t('Vedi tutti')}</a></div>${books.shelfGrid(first.items)}</section>` : ''}
+    ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(o.posizioni, 'posizione', shelf)}</section>` : ''}</div>` : ''}
+    ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`}`);
+  const bar = $('.scegli-casa', el);
+  if (bar) {
+    // the page is drawn again after a choice: whoever uses the keyboard stays where they were
+    const set = (n, focus) => { go(to(n)); waitFocus(focus); };
+    let timer;
+    bar.onsubmit = e => { e.preventDefault(); clearTimeout(timer); set({ q: bar.q.value.trim() }, '.cerca input'); };
+    bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (bar.isConnected) set({ q: bar.q.value.trim() }, '.cerca input'); }, 350); };
+    $$('select', bar).forEach(x => x.onchange = () => set({ [x.name]: x.value, ...(x.name === 'anno_da' ? { anno_a: x.value && +x.value + 9 } : {}), ...(x.name === 'sort' ? { dir: ['voto', 'anno'].includes(x.value) ? 'desc' : '' } : {}) }, `.scegli-casa [name=${x.name}]`));
+    $$('[data-flag]', bar).forEach(x => x.onclick = () => set({ [x.dataset.flag]: p[x.dataset.flag] ? '' : 1 }, `[data-flag=${x.dataset.flag}]`));
+  }
   $$('.lettura form', el).forEach(f => f.onsubmit = async e => {
     e.preventDefault();
     const id = f.closest('article').dataset.id, b = reading.items.find(x => x.id == id), p = +f.p.value;
     try {
       const end = b.numero_pagine && p >= b.numero_pagine;
       await api('PUT', `/books/${id}`, { pagina_corrente: f.p.value, ...(end ? { stato_lettura: 'letto' } : {}) });
-      toast(end ? t('Libro finito.') : t('Segnalibro salvato.')); home(el);
+      toast(end ? t('Libro finito.') : t('Segnalibro salvato.')); home(el, _m, q);
     } catch (x) { fail(x); }
   });
 }

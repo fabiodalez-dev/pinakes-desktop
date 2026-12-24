@@ -186,16 +186,36 @@ export async function files(el) {
 }
 
 // ---- settings and trash ----------------------------------------------------
+/** One service of import: what it gives, whether it is set, its fields. */
+const service = (id, name, what, on, fields, make) => h`<article class="servizio"><div class="capo"><h4>${name}</h4><span class="stato ${on ? 'in_lettura' : ''}" role="status">${on ? t('Configurato') : t('Da collegare')}</span></div><p>${what}</p>${fields}
+  ${id ? h`<div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div>` : ''}</article>`;
 export async function settings(el) {
   const s = await get('/settings');
   put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
     <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
-    <fieldset><legend>${t('Cataloghi')}</legend><p>${t('Interrogo Open Library, il Servizio Bibliotecario Nazionale e le biblioteche nazionali di Francia, Germania e Svezia; se nessuno conosce il libro, anche Library of Congress, K10plus e BIBSYS. Per i dischi MusicBrainz e Deezer, per i film Wikidata e Wikipedia. Non serve nessun account.')}</p><br><div class="griglia">${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('Facoltativa: aggiunge Google Books alle fonti'), attrs: 'autocomplete="off"' })}${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('Facoltativo: cerca i dischi prima su Discogs. Si crea gratis nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off"' })}${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Facoltativa: un servizio che risponde in JSON') })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off"' })}</div><button type="button" class="link" id="token">${t('Crea il token sul sito di Discogs')}</button></fieldset>
+    <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
+      <h3>${t('Con una tua chiave')}</h3><div class="servizi">
+        ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token lo interrogo per primo.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
+        ${service('google', 'Google Books', t('Libri: dati, descrizioni e copertine, anche di edizioni recenti.'), s.google_key, h`${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('È gratuita: si crea nella console di Google Cloud, attivando Books API.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Google'))}
+        ${service('', t('Un altro servizio'), t('Un tuo servizio che risponde in JSON a un ISBN: lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}' })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off" spellcheck="false"' })}`)}</div>
+      <h3>${t('Sempre attivi, senza account')}</h3><dl class="fonti">${[[t('Libri'), 'Servizio Bibliotecario Nazionale (SBN), Open Library, BnF, DNB, Libris, Library of Congress, K10plus, BIBSYS'], [t('Dischi'), 'MusicBrainz, Deezer'], [t('Film'), 'Wikidata, Wikipedia'], [t('Copertine'), 'Open Library, Goodreads, Amazon, Cover Art Archive, Deezer']].map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
-  $('#token', el).onclick = () => openLink('https://www.discogs.com/settings/developers');
+  const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com' };
+  $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
+  $$('[data-prova]', el).forEach(b => b.onclick = async () => {
+    const card = b.closest('.servizio'), input = $('input', card), mark = $('.stato', card), show = (c, w) => { mark.className = 'stato ' + c; mark.textContent = w; };
+    b.disabled = true;
+    try {
+      s[input.name] = input.value.trim();
+      await api('PUT', '/settings', { [input.name]: input.value });
+      const k = (await get('/settings/' + b.dataset.prova)).stato;
+      show(...{ ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
+    } catch (x) { fail(x); }
+    b.disabled = false;
+  });
   $('form', el).onsubmit = async e => {
     e.preventDefault();
     const v = values(e.target), fresh = v.discogs_token?.trim() && v.discogs_token.trim() !== s.discogs_token;

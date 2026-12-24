@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever takes this project over, person or agent, without having seen how it was made. Written on 24 December 2026, at version 0.1.3. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
+For whoever takes this project over, person or agent, without having seen how it was made. Written on 24 December 2026, at version 0.1.4. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
 
 ## In one minute
 
@@ -29,7 +29,7 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 - **The rules came first.** `tools/golden.php` ran the original PHP functions and recorded their answers in `core/tests/golden.json`; the Rust port of ISBN, names, search, formats, prices, Dewey and text is compared with them.
 - **The tests were classified one by one.** Of the 922 test files of Pinakes 0.9.9, 75 apply whole, 138 in part and 709 do not (logins, circulation of a public library, plugins, protocol servers, MySQL migrations…). They could not run as they are, because they are PHP on MySQL, so the behaviour they describe was written again in Rust and Playwright. [TEST-MATRIX.md](TEST-MATRIX.md) says for each file where it is checked now or why it is not.
 - **Then the application**, and after it records and films, the spreadsheet import, labels, five languages, installers.
-- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again.
+- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again; 0.1.4 the overview with kinds and filters, the import services laid out one by one in the settings, and a cover for the new books that the catalogues know without a picture.
 
 ## How it is made
 
@@ -91,8 +91,8 @@ Here a tag is the right way (on the web project it is forbidden):
 
 1. Write the version in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and rewrite the first paragraph of `docs/RELEASE-NOTES.md`.
 2. Commit, push, wait for CI.
-3. `git tag -a v0.1.4 -m "Pinakes Desktop 0.1.4"` and `git push origin v0.1.4`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
-4. `gh workflow run smoke.yml -f tag=v0.1.4`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, and leaves screenshots. The Apple silicon package has to be opened on a Mac.
+3. `git tag -a v0.1.5 -m "Pinakes Desktop 0.1.5"` and `git push origin v0.1.5`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
+4. `gh workflow run smoke.yml -f tag=v0.1.5`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, and leaves screenshots. The Apple silicon package has to be opened on a Mac.
 
 The macOS runners for Apple silicon sometimes never start and the job ends as `cancelled`: `gh run rerun <id> --failed` is enough.
 
@@ -108,6 +108,11 @@ The macOS runners for Apple silicon sometimes never start and the job ends as `c
 
 The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), under "What Pinakes Desktop does differently, on purpose".
 
+## Two choices of 0.1.4
+
+- **Covers.** Open Library, Google Books (with a key) and Goodreads come first. If none has one, `shop_cover` in `scrape.rs` asks Amazon for the picture of the ISBN-10; its "no picture" is a 43-byte GIF, which `cover` refuses. Google's pictures without a key were left out: too many are placeholders. A book with a 979 ISBN has no ISBN-10, so it cannot use this source.
+- **Overview.** `catalog::overview` counts every choice under the other filters, never under its own, so a choice can be changed without removing it first. The selection lives in the address (`#/?media=disco&stato=letto`), and the collection opens on the same one.
+
 ## Traps already met
 
 - Wikidata, when busy, answers 200 with an error inside (`cirrussearch-too-busy-error`). It is not "no results".
@@ -119,7 +124,7 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 Not finished or not verified:
 
-- **0.1.3.** The tag is pushed and the four packages were built. When this was written they were not yet published nor opened by `smoke.yml`. Check with `gh release view v0.1.3` and `gh run list --workflow smoke.yml`.
+- **0.1.3** is published and was opened by `smoke.yml` on every system. **0.1.4** is the version of this commit: check with `gh release view v0.1.4` and `gh run list --workflow smoke.yml`.
 - **Discogs with a real token** was never tried: only the owner can enter theirs. A wrong one is refused correctly, and the good answers are tested on recorded data.
 - **axe-core, other browser engines and two restores at the same instant** are not tested.
 
@@ -170,6 +175,6 @@ The library in these pictures is made up by `tools/sample-library.py`, with loan
 
 ![Import and export](screenshots/09-importa-esporta.webp)
 
-### Settings: the Discogs token
+### Settings: the import services
 
-![Settings: the Discogs token](screenshots/10-impostazioni-token.webp)
+![Settings: the import services](screenshots/10-impostazioni-token.webp)
