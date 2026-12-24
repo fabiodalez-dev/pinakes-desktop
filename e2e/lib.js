@@ -6,7 +6,7 @@ const ROOT = path.join(__dirname, '..');
 
 const test = base.extend({
   lib: [async ({ browser }, use, info) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinakes-e2e-')), port = 8420 + info.parallelIndex;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinakes-e2e-')), port = +(process.env.E2E_PORT || 8420) + info.parallelIndex;
     const exe = path.join(ROOT, 'target', process.env.PROFILE || 'debug', 'pinakes-devserver' + (process.platform === 'win32' ? '.exe' : ''));
     const p = spawn(exe, [port, dir, path.join(ROOT, 'ui')], { env: { ...process.env, PINAKES_FIXTURES: path.join(ROOT, 'core/tests/fixtures') } });
     await new Promise((ok, no) => { p.stdout.on('data', d => /ready/.test(d) && ok()); p.stderr.on('data', d => no(new Error(String(d)))); p.on('exit', c => no(new Error('devserver ' + c))); });
@@ -20,9 +20,10 @@ const test = base.extend({
   // a page that writes an error in the console fails its test
   app: async ({ page, lib }, use) => {
     const wrong = [];
+    let leaving = false; // a page left while it loads aborts its requests: not a defect
     page.on('pageerror', e => wrong.push(e.message));
-    page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && !/ApiError/.test(m.text()) && wrong.push(m.text()));
-    page.open = async h => { await page.goto('about:blank'); await page.goto(lib.url + '#' + h); await expect(page.locator('main h1').first()).toBeVisible(); };
+    page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && !/ApiError/.test(m.text()) && !(leaving && /Failed to fetch/.test(m.text())) && wrong.push(m.text()));
+    page.open = async h => { leaving = true; await page.goto('about:blank'); leaving = false; await page.goto(lib.url + '#' + h); await expect(page.locator('main h1').first()).toBeVisible(); };
     page.toast = t => expect(page.locator('#toasts')).toContainText(t);
     page.save_ = async f => { const [d] = await Promise.all([page.waitForEvent('download'), f()]); return fs.readFileSync(await d.path()); };
     await use(page);

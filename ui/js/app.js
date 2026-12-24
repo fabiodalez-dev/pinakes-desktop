@@ -103,6 +103,11 @@ export const restart = start;
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input,textarea,select,dialog') || $('dialog[open]') || $('#side').hidden) return;
   if (e.key === '/') { e.preventDefault(); const s = $('.cerca input'); if (s) s.focus(); else { go('/libri'); setTimeout(() => $('.cerca input')?.focus(), 200); } }
+  if (e.key === '?') {
+    e.preventDefault();
+    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
+    document.body.append(d); d.showModal(); d.onclose = () => d.remove(); $('button', d).onclick = () => d.close();
+  }
   if (e.key === 'n') { e.preventDefault(); go('/aggiungi'); }
 });
 window.addEventListener('beforeunload', e => { if (books.dirty()) e.preventDefault(); });

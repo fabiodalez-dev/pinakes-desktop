@@ -138,6 +138,8 @@ export function suggest(input, source, pick) {
     let r = []; try { r = await source(q); } catch { /* suggestions are optional */ }
     if (me !== n || document.activeElement !== input) return;
     items = r.slice(0, 12); sel = -1;
+    // the whole name is written: a list would only cover what comes next
+    if (items.length === 1 && (items[0].value ?? items[0].label).toLowerCase() === q.toLowerCase()) items = [];
     put(ul, items.map((x, i) => h`<li role="option" id="${ul.id}-${i}" aria-selected="false" data-i="${i}"><span>${x.label}</span>${x.note ? h`<small>${x.note}</small>` : ''}</li>`));
     ul.hidden = !items.length; input.setAttribute('aria-expanded', String(!!items.length));
   };
@@ -152,7 +154,7 @@ export function suggest(input, source, pick) {
   });
   ul.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); choose(+li.dataset.i); } });
 }
-export const names = kind => async q => (await get('/' + kind, { q })).items.map(x => ({ label: kind === 'authors' ? shown(x) : x.nome, value: x.nome, note: x.libri ? count(x.libri) : '', id: x.id }));
+export const names = kind => async q => (await get('/' + kind, { q, solo: 'nome' })).items.map(x => ({ label: kind === 'authors' ? shown(x) : x.nome, value: x.nome, note: x.libri ? count(x.libri) : '', id: x.id }));
 
 /** Marks the field the library refused and says why next to it. */
 export function showError(form, e) {

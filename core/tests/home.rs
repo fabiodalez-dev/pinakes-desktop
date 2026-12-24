@@ -265,3 +265,27 @@ fn keys_stay_in_this_computer() {
     assert_eq!(l.get("/api/settings")["nome"], "Casa Rossi");
     let _ = App::open(&l.1).unwrap();
 }
+#[test]
+fn deezer_answers_when_musicbrainz_is_busy() {
+    let album: Value = serde_json::from_slice(&std::fs::read(fixtures().join("api.deezer.com_album_upc_5099749534728")).unwrap()).unwrap();
+    let w = fake(vec![("musicbrainz", 503, json!({})), ("album/upc:5099749534728", 200, album.clone()), ("search/album", 200, json!({ "data": [{ "id": 6856704, "title": "London Calling", "artist": { "name": "The Clash" } }] })), ("album/6856704", 200, album)]);
+    let v = items::by_code(&w, "5099749534728", &Keys::default()).unwrap();
+    let b = &v["libro"];
+    assert!(b["titolo"] == "London Calling (Remastered)" && b["autori"][0]["nome"] == "The Clash" && b["editori"][0] == "Sony Music UK" && b["ean"] == "5099749534728" && b["durata_minuti"] == 65, "{b}");
+    assert!(b["tracce"].as_str().unwrap().starts_with("1. London Calling (Remastered) (3:19)\n") && b["anno_pubblicazione"].is_null() && v["fonti"] == json!(["Deezer"]), "{v}");
+    let r = items::search(&w, "disco", "clash london calling", &Keys::default()).unwrap();
+    assert_eq!(r["items"][0]["rif"], "deezer:6856704");
+    assert_eq!(items::by_ref(&w, "deezer:6856704", &Keys::default()).unwrap()["libro"]["titolo"], "London Calling (Remastered)");
+    // a code nobody knows is still the busy catalogue's fault, not the code's
+    assert_eq!(items::by_code(&fake(vec![("musicbrainz", 503, json!({})), ("deezer", 200, json!({ "error": { "code": 800 } }))]), "5099749534728", &Keys::default()).unwrap_err().status, 502);
+}
+#[test]
+fn a_record_without_cover_takes_that_of_the_same_album() {
+    let mb = |ean: &str| (json!({ "releases": [{ "id": "072c3aaf-ec1a-45cb-9c01-6bd791dbc2c6" }] }), json!({ "id": "072c3aaf-ec1a-45cb-9c01-6bd791dbc2c6", "title": "London Calling", "barcode": ean, "artist-credit": [{ "name": "The Clash" }], "media": [] }));
+    let (q, r) = mb("5099749534728");
+    let w = fake(vec![("release?query", 200, q.clone()), ("release/072c", 200, r), ("album/upc", 200, json!({ "title": "x", "cover_xl": "https://e.dzcdn.net/upc.jpg" }))]);
+    assert_eq!(items::by_code(&w, "5099749534728", &Keys::default()).unwrap()["libro"]["copertina_url"], "https://e.dzcdn.net/upc.jpg");
+    let (_, r) = mb("");
+    let w = fake(vec![("release?query", 200, q), ("release/072c", 200, r), ("search/album", 200, json!({ "data": [{ "title": "Live", "cover_xl": "https://e.dzcdn.net/no.jpg", "artist": { "name": "The Clash" } }, { "title": "London Calling (Remastered)", "cover_xl": "https://e.dzcdn.net/si.jpg", "artist": { "name": "The Clash" } }] }))]);
+    assert_eq!(items::by_ref(&w, "musicbrainz:072c3aaf-ec1a-45cb-9c01-6bd791dbc2c6", &Keys::default()).unwrap()["libro"]["copertina_url"], "https://e.dzcdn.net/si.jpg");
+}

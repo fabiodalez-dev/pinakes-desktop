@@ -1,6 +1,6 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
 use crate::{catalog, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Write}};
 
@@ -98,6 +98,9 @@ pub fn delimiter(s: &str) -> Option<u8> {
     (n > 0).then_some(d)
 }
 
+#[derive(Debug, Clone)]
+pub struct Loan { who: String, from: Option<String>, due: Option<String>, back: Option<String> }
+
 #[derive(Default)]
 pub struct Row {
     pub id: Option<i64>,
@@ -110,7 +113,7 @@ pub struct Row {
     pub genre: Option<String>,
     /// Room, bookcase, shelf.
     pub shelf: Option<[String; 3]>,
-    pub loan: Option<(String, Option<String>, Option<String>)>,
+    pub loan: Option<Loan>,
 }
 
 /// What an import may change on books already here. New books always take every column.
@@ -198,13 +201,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     r.genre = get("genere").map(String::from);
     Ok(r)
 }
-fn people(cell: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for n in cell.split([';', '|']).map(text::collapse).filter(|n| !n.is_empty()) {
-        if !out.contains(&n) { out.push(n) }
-    }
-    out
-}
+fn people(cell: &str) -> Vec<String> { crate::names::split(cell) }
 
 /// Repairs the accents LibraryThing exports are known to break.
 fn repair(s: &str) -> String {
@@ -302,7 +299,10 @@ pub fn librarything_row(c: &Cells, has_series: bool) -> Res<Row> {
         r.publishers.push(text::collapse(&n));
     }
     r.genre = get("Subjects").map(|s| text::collapse(s.split(',').next().unwrap())).filter(|s| !s.is_empty());
-    r.loan = get("Lending Patron").map(|p| (p.to_string(), get("Lending Start").and_then(date), get("Lending End").and_then(date)));
+    // a book still out has the day it is due where a returned one has the day it came back
+    let out = get("Lending Status").is_some_and(|s| s.eq_ignore_ascii_case("checked out"));
+    let end = get("Lending End").and_then(date);
+    r.loan = get("Lending Patron").filter(|p| !p.eq_ignore_ascii_case("(no name)")).map(|p| Loan { who: p.into(), from: get("Lending Start").and_then(date), due: end.clone().filter(|_| out), back: end.filter(|_| !out) });
     Ok(r)
 }
 
@@ -311,26 +311,32 @@ pub fn librarything_row(c: &Cells, has_series: bool) -> Res<Row> {
 pub fn find(c: &Connection, r: &Row) -> Res<Option<i64>> {
     let s = |k: &str| r.book.get(k).and_then(|v| v.as_str());
     let title = text::collapse(s("titolo").unwrap_or("")).to_lowercase();
-    let (a, b) = [s("isbn13"), s("isbn10")].into_iter().flatten().next().map(isbn::variants).unwrap_or_default();
-    for (k, v) in [("isbn13", b.as_deref()), ("isbn10", a.as_deref()), ("ean", s("ean")), ("isbn13", s("ean"))] {
-        if let Some(v) = v {
-            if let Some(i) = c.query_row(&format!("SELECT id FROM libri WHERE {k} = ? AND deleted_at IS NULL"), [v], |r| r.get(0)).optional()? { return Ok(Some(i)); }
+    let mut hits: Vec<i64> = vec![];
+    for k in ["isbn13", "isbn10", "ean"] {
+        let Some(v) = s(k) else { continue };
+        let (a, b) = isbn::variants(v);
+        // the same edition can carry its ISBN in the barcode field
+        let mut st = c.prepare_cached("SELECT id FROM libri WHERE (isbn13 IN (?1, ?3) OR isbn10 IN (?1, ?2) OR ean IN (?1, ?3)) AND deleted_at IS NULL ORDER BY isbn13 IS NULL, id")?;
+        for i in st.query_map(params![v, a, b], |r| r.get::<_, i64>(0))? {
+            let i = i?;
+            if !hits.contains(&i) { hits.push(i) }
         }
     }
-    // the same edition can carry its ISBN in the barcode field
-    if let Some(v) = &b {
-        if let Some(i) = c.query_row("SELECT id FROM libri WHERE ean = ? AND deleted_at IS NULL", [v], |r| r.get(0)).optional()? { return Ok(Some(i)); }
-    }
+    if hits.len() > 1 { return Err(Error::new(409, "I codici di questa riga appartengono a libri diversi.")); }
+    if let Some(i) = hits.first() { return Ok(Some(*i)); }
     let clash = |o: &Value| ["isbn13", "isbn10", "ean"].iter().any(|k| matches!((s(k), o[*k].as_str()), (Some(x), Some(y)) if x != y));
+    // the same number and title by two different people are two books
+    let stranger = |o: &Value| { let a = by_role(o, "principale"); !a.is_empty() && !r.authors.is_empty() && !r.authors.iter().any(|x| a.iter().any(|y| crate::names::same(x, y))) };
     for i in [r.id, r.external].into_iter().flatten() {
         if let Ok(o) = catalog::get(c, i) {
-            if text::collapse(o["titolo"].as_str().unwrap_or("")).to_lowercase() == title && !clash(&o) { return Ok(Some(i)); }
+            if text::collapse(o["titolo"].as_str().unwrap_or("")).to_lowercase() == title && !clash(&o) && !stranger(&o) { return Ok(Some(i)); }
         }
     }
     if let Some(first) = r.authors.first().filter(|_| !title.is_empty()) {
         let key = catalog::author_key(&names::unquoted(first));
-        let mut st = c.prepare_cached("SELECT DISTINCT l.id FROM libri l JOIN libri_autori la ON la.libro_id = l.id JOIN autori a ON a.id = la.autore_id WHERE a.chiave = ? AND l.deleted_at IS NULL")?;
-        let ids: Vec<i64> = st.query_map([key], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let exact = crate::search::quoted_value(first).map(|_| names::unquoted(first));
+        let mut st = c.prepare_cached("SELECT DISTINCT l.id, a.nome FROM libri l JOIN libri_autori la ON la.libro_id = l.id JOIN autori a ON a.id = la.autore_id WHERE a.chiave = ? AND l.deleted_at IS NULL")?;
+        let ids: Vec<i64> = st.query_map([key], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?.into_iter().filter(|(_, n)| exact.as_ref().is_none_or(|e| e.to_lowercase() == n.to_lowercase())).map(|x| x.0).collect();
         for i in ids {
             let o = catalog::get_any(c, i)?;
             if text::collapse(o["titolo"].as_str().unwrap_or("")).to_lowercase() == title && !clash(&o) { return Ok(Some(i)); }
@@ -411,12 +417,12 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
         all.extend(x);
         c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
-    if let Some((who, from, to)) = &r.loan {
+    if let Some(Loan { who, from, due, back }) = &r.loan {
         let same: i64 = c.query_row("SELECT count(*) FROM prestiti WHERE libro_id = ? AND lower(persona) = lower(?) AND (? IS NULL OR data_prestito = ?)", params![id, who, from, from], |r| r.get(0))?;
         if same == 0 && r.book.get("is_desiderata").is_none() {
-            let start = from.clone().or(to.clone()).unwrap_or_else(catalog::today);
-            let l = catalog::lend(c, &json!({ "libro_id": id, "persona": who, "data_prestito": start }))?;
-            if let Some(t) = to.as_ref().filter(|t| **t >= start) { catalog::give_back(c, l, &json!({ "data": t }))?; }
+            let start = from.clone().or(back.clone()).unwrap_or_else(catalog::today);
+            let l = catalog::lend(c, &json!({ "libro_id": id, "persona": who, "data_prestito": start, "data_scadenza": due.as_ref().filter(|d| **d >= start) }))?;
+            if let Some(t) = back.as_ref().filter(|t| **t >= start) { catalog::give_back(c, l, &json!({ "data": t }))?; }
         }
     }
     Ok(id)
@@ -501,8 +507,9 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
             for (h, v) in head.iter().zip(rc.iter()) {
                 // two columns with the same meaning: the first that says something wins
                 let e = cells.entry(h.clone()).or_default();
-                if e.trim().is_empty() { *e = v.to_string(); }
+                if e.trim().is_empty() { *e = if ["descrizione", "Summary"].contains(&h.as_str()) { v.to_string() } else { text::decode_entities(v) }; }
             }
+            title = cells.get("titolo").or(cells.get("Title")).map(|t| text::collapse(t)).unwrap_or_default();
             let mut row = if lt { librarything_row(&cells, has_series)? } else { csv_row(&cells)? };
             title = row.book.get("titolo").and_then(|t| t.as_str()).unwrap_or("").into();
             let hit = find(c, &row)?;
@@ -605,7 +612,7 @@ fn web_bundle(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     }
     let q = r.query.iter().filter(|(k, _)| *k != "formato").map(|(k, v)| (k.clone(), v.clone())).collect();
     let Reply::File { bytes: csv, .. } = export(app, c, &Req { method: "GET".into(), path: r.path.clone(), query: q, body: vec![] })? else { return Err(Error::new(500, "Operazione non riuscita.")) };
-    let note = "1. Import / LibraryThing: 1-librarything.tsv\n2. Import / CSV: 2-libri.csv\n\nIT  Importa prima il file 1 e poi il file 2. L'ordine inverso cancella sottotitolo ed edizione. Se il tuo Pinakes non ha i campi LibraryThing, importa solo il file 2.\nEN  Import file 1 first, then file 2. The other way round clears subtitle and edition. If your Pinakes does not have the LibraryThing fields, import file 2 only.\nFR  Importez d'abord le fichier 1, puis le fichier 2. L'ordre inverse efface le sous-titre et l'édition.\nDE  Importiere zuerst Datei 1, dann Datei 2. Die umgekehrte Reihenfolge löscht Untertitel und Ausgabe.\nDA  Importér fil 1 først og derefter fil 2. Den omvendte rækkefølge sletter undertitel og udgave.\n\nPinakes 0.9.9\n";
+    let note = "1. Import / LibraryThing: 1-librarything.tsv\n2. Import / CSV: 2-libri.csv\n\nIT  Importa prima il file 1 e poi il file 2. L'ordine inverso cancella sottotitolo ed edizione. Se il tuo Pinakes non ha i campi LibraryThing, importa solo il file 2. Se hai già importato questi libri una volta, importa solo il file 2: il file 1 aggiungerebbe di nuovo i libri senza ISBN.\nEN  Import file 1 first, then file 2. The other way round clears subtitle and edition. If your Pinakes does not have the LibraryThing fields, import file 2 only. If you have imported these books before, import file 2 only: file 1 would add the books without an ISBN again.\nFR  Importez d'abord le fichier 1, puis le fichier 2. L'ordre inverse efface le sous-titre et l'édition. Si vous avez déjà importé ces livres, importez seulement le fichier 2 : le fichier 1 ajouterait de nouveau les livres sans ISBN.\nDE  Importiere zuerst Datei 1, dann Datei 2. Die umgekehrte Reihenfolge löscht Untertitel und Ausgabe. Hast du diese Bücher schon einmal importiert, importiere nur Datei 2: Datei 1 würde die Bücher ohne ISBN noch einmal anlegen.\nDA  Importér fil 1 først og derefter fil 2. Den omvendte rækkefølge sletter undertitel og udgave. Har du importeret bøgerne før, så importér kun fil 2: fil 1 ville tilføje bøgerne uden ISBN igen.\n\nPinakes 0.9.9\n";
     let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
     let zerr = |e: zip::result::ZipError| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string()));
     let pack = zip::write::SimpleFileOptions::default();
@@ -614,8 +621,8 @@ fn web_bundle(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         z.write_all(b)?;
     }
     for b in books {
-        let (Some(n), Some(i)) = (b["copertina"].as_str(), b["isbn13"].as_str()) else { continue };
-        if let Ok(img) = std::fs::read(app.dir.join("copertine").join(n)) {
+        let (Some(n), Some(i)) = (b["copertina"].as_str(), b["isbn13"].as_str().filter(|i| i.bytes().all(|c| c.is_ascii_digit()))) else { continue };
+        if let Some(img) = cover_file(app, n) {
             z.start_file(format!("copertine/{i}.{}", n.rsplit('.').next().unwrap()), pack.compression_method(zip::CompressionMethod::Stored)).map_err(zerr)?;
             z.write_all(&img)?;
         }
@@ -659,6 +666,7 @@ fn lt_out(c: &Connection, b: &Value) -> Res<Vec<String>> {
         "Lending Patron" => loan.map(|l| cell(&l["persona"])).unwrap_or_default(),
         "Lending Status" => if loan.is_some() { "Checked out".into() } else { String::new() },
         "Lending Start" => loan.map(|l| cell(&l["data_prestito"])).unwrap_or_default(),
+        "Lending End" => loan.map(|l| cell(&l["data_scadenza"])).unwrap_or_default(),
         "List Price" => cell(&b["prezzo"]), "Value" => cell(&b["value"]), "Condition" => cell(&b["condition_lt"]), "ISSN" => cell(&b["issn"]),
         "Series" => { let s = cell(&b["collana"]); let n = cell(&b["numero_serie"]); if s.is_empty() || n.is_empty() { s } else { format!("{s} ; {n}") } }
         h => EXTRA.iter().find(|(x, _)| *x == h).map(|(_, k)| cell(&b["extra"][*k])).unwrap_or_default(),
@@ -674,8 +682,14 @@ pub fn backup(app: &App) -> Res<Vec<u8>> {
     let c = app.db();
     let tmp = app.dir.join(format!("copia-{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
-    c.execute("VACUUM INTO ?", [tmp.to_string_lossy()])?;
-    let data = std::fs::read(&tmp);
+    let data = (|| -> Res<Vec<u8>> {
+        c.execute("VACUUM INTO ?", [tmp.to_string_lossy()])?;
+        // a copy ends up on sticks and in clouds: the personal keys stay in this computer
+        let copy = rusqlite::Connection::open(&tmp)?;
+        copy.execute_batch(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS}); VACUUM;"))?;
+        drop(copy);
+        Ok(std::fs::read(&tmp)?)
+    })();
     let _ = std::fs::remove_file(&tmp);
     let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
     let zerr = |e: zip::result::ZipError| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string()));
@@ -685,7 +699,7 @@ pub fn backup(app: &App) -> Res<Vec<u8>> {
     z.write_all(&data?)?;
     for b in catalog::rows(&c, "SELECT copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
         let n = b["copertina"].as_str().unwrap();
-        if let Ok(img) = std::fs::read(app.dir.join("copertine").join(n)) {
+        if let Some(img) = cover_file(app, n) {
             z.start_file(format!("copertine/{n}"), plain).map_err(zerr)?;
             z.write_all(&img)?;
         }
@@ -706,23 +720,41 @@ pub fn restore(app: &App, bytes: &[u8]) -> Res<Value> {
         Ok(v)
     };
     let tmp = app.dir.join(format!("ripristino-{}.tmp", std::process::id()));
+    let mut wrote: Vec<std::path::PathBuf> = vec![];
     let done = (|| -> Res<Value> {
         std::fs::write(&tmp, read(&mut z, DB_NAME)?)?;
         let src = db::open_existing(&tmp)?;
+        // a file made by others must not point outside the folder of the covers
+        for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
+            if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
+        }
         let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| safe_name(n)).map(String::from).collect();
         let safety = format!("prima-del-ripristino-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S"));
         std::fs::write(app.dir.join(&safety), backup(app)?)?;
         for n in names {
             let img = read(&mut z, &format!("copertine/{n}"))?;
-            if crate::scrape::image_kind(&img).is_some() { std::fs::write(app.dir.join("copertine").join(n), img)?; }
+            let to = app.dir.join("copertine").join(n);
+            if crate::scrape::image_kind(&img).is_some() {
+                if !to.exists() { wrote.push(to.clone()); }
+                std::fs::write(to, img)?;
+            }
         }
         let mut c = app.db();
+        let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
         rusqlite::backup::Backup::new(&src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
+        for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
         let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
         Ok(json!({ "libri": n, "copia_precedente": app.dir.join(safety).display().to_string() }))
     })();
     let _ = std::fs::remove_file(&tmp);
+    if done.is_err() { wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
     done
+}
+
+const KEYS: &str = "'discogs_token', 'google_key', 'custom_key'";
+
+fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
+    std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()
 }
 
 pub fn safe_name(n: &str) -> bool {

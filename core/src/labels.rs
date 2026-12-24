@@ -145,7 +145,7 @@ pub fn pdf(app: &App, r: &Req) -> Res<Reply> {
     };
     let labels: Vec<Label> = if r.q("cosa") == "scaffali" {
         let only: Vec<&str> = r.q("ids").split(',').filter(|s| !s.is_empty()).collect();
-        catalog::entities(&c, "shelves", "")?["items"].as_array().unwrap().iter().filter(|p| only.is_empty() || only.contains(&p["id"].to_string().as_str())).map(|p| {
+        catalog::entities(&c, "shelves", "", true)?["items"].as_array().unwrap().iter().filter(|p| only.is_empty() || only.contains(&p["id"].to_string().as_str())).map(|p| {
             let t = |k: &str| p[k].as_str().unwrap_or("").to_string();
             [(t("stanza"), false, 0.8), (t("scaffale"), true, 1.8), (t("mensola"), true, 1.2)].into_iter().filter(|x| !x.0.is_empty()).map(|(t, b, w)| (Block::Text(t, b), w)).collect()
         }).collect()

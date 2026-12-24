@@ -31,6 +31,9 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 fn init(c: Connection) -> Res<Connection> {
     c.pragma_update(None, "foreign_keys", true)?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
+    use rusqlite::functions::FunctionFlags as F;
+    c.create_scalar_function("in_ordine", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get::<Option<String>>(0)?.map(|s| crate::text::sort_key(&s, false))))?;
+    c.create_scalar_function("parola", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::search::begins_word(x.get_raw(0).as_str().unwrap_or(""), x.get_raw(1).as_str().unwrap_or(""))))?;
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if v > VERSION {
         return Err(Error::new(409, "Questa biblioteca è stata creata con una versione più recente di Pinakes Desktop. Aggiorna il programma."));

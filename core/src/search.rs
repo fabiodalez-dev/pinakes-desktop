@@ -51,6 +51,18 @@ pub fn tokenize(q: &str) -> Vec<Term> {
     terms
 }
 
+/// The words to look for: what a person writes around a word ("Levi, Primo", "*") is not part
+/// of it, and a word said twice is one word.
+pub fn terms(q: &str) -> Vec<Term> {
+    let mut out: Vec<Term> = vec![];
+    for mut t in tokenize(q) {
+        if !t.exact { t.term = t.term.trim_matches([',', ';', ':', '*']).to_lowercase(); }
+        if !t.term.is_empty() && !out.contains(&t) { out.push(t) }
+        if out.len() == MAX_TERMS { break; }
+    }
+    out
+}
+
 fn has_quote(v: &str) -> bool {
     let (mut open, mut prev_digit) = (false, false);
     for c in v.chars() {
@@ -87,10 +99,15 @@ pub fn quoted_value(v: &str) -> Option<String> {
     (t.exact && !t.term.is_empty()).then_some(t.term)
 }
 
+/// A quoted term finds the beginning of a word: "mann" is not in "Hoffmann".
+pub fn begins_word(lower: &str, term: &str) -> bool {
+    !term.is_empty() && lower.match_indices(term).any(|(i, _)| !term.starts_with(char::is_alphanumeric) || !lower[..i].ends_with(char::is_alphanumeric))
+}
+
 /// Every term must appear in the haystack.
 pub fn matches(haystack: &str, folded: &str, terms: &[Term]) -> bool {
     let lower = haystack.to_lowercase();
     terms.iter().take(MAX_TERMS).all(|t| {
-        if t.exact { lower.contains(&t.term.to_lowercase()) } else { folded.contains(&crate::text::fold(&t.term)) }
+        if t.exact { begins_word(&lower, &t.term.to_lowercase()) } else { folded.contains(&crate::text::fold(&t.term)) }
     })
 }

@@ -77,6 +77,18 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// How a title or a name stands in a list: "Volume 2" before "Volume 10", and in Danish æ, ø, å after z.
+pub fn sort_key(s: &str, danish: bool) -> String {
+    let s = if danish { ["æ", "ø", "å", "aa"].iter().zip(["{a", "{b", "{c", "{c"]).fold(s.to_lowercase(), |s, (a, b)| s.replace(a, b)) } else { s.into() };
+    re!(r"\d+").replace_all(&fold(&s), |m: &regex::Captures| format!("{:0>9}", m[0].trim_start_matches('0'))).into_owned()
+}
+
+/// Names on separate lines, without the gaps a paste leaves.
+pub fn lines(s: &str) -> String {
+    let s: Vec<String> = s.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(collapse).collect();
+    trim(&re!(r"\n{3,}").replace_all(&s.join("\n"), "\n\n")).to_string()
+}
+
 /// App\Support\DescriptionText::toPlain
 pub fn html_to_plain(html: &str) -> String {
     if html.is_empty() {
@@ -90,10 +102,10 @@ pub fn html_to_plain(html: &str) -> String {
     trim(&t).to_string()
 }
 
-/// `strip_tags()`: a `<` followed by whitespace is text, not a tag.
+/// A tag starts with a letter, `/`, `!` or `?`: "2 <3 e 5> 4" has none.
 pub fn strip_tags(s: &str) -> String {
     let s = re!(r"(?s)<!--.*?-->").replace_all(s, "");
-    re!(r#"(?s)<[^\s<>](?:[^>"']|"[^"]*"|'[^']*')*>"#).replace_all(&s, "").into_owned()
+    re!(r#"(?s)<[A-Za-z/!?](?:[^>"']|"[^"]*"|'[^']*')*>"#).replace_all(&s, "").into_owned()
 }
 
 /// ScrapeController::normalizeText

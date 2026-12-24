@@ -25,7 +25,7 @@ const FIELDS: [(&str, Kind); 52] = [
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
 
 pub fn is_date(s: &str) -> bool {
-    s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+    re!(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z").is_match(s) && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
 }
 pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
@@ -64,6 +64,9 @@ fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
         return Ok(if kind == Bool { Sql::Integer(0) } else { Sql::Null });
     }
     Ok(match kind {
+        Text if ["interpreti", "tracce"].contains(&k) => Sql::Text(text::lines(&s)),
+        Text if ["sottotitoli", "codice_regione"].contains(&k) => Sql::Text(text::collapse(&s)),
+        Text if k == "classificazione_eta" => Sql::Text(text::collapse(&s).chars().take(50).collect()),
         Text => Sql::Text(s),
         Int => Sql::Integer(s.parse().map_err(|_| bad("Deve essere un numero intero.", k))?),
         Real => Sql::Real(price(&s).map_err(|e| Error { data: json!({ "field": k }), ..e })?.unwrap_or(0.0)),
@@ -125,7 +128,7 @@ pub fn author_id(c: &Connection, name: &str) -> Res<i64> {
     let key = author_key(&n);
     let mut st = c.prepare_cached("SELECT id, nome FROM autori WHERE chiave = ? ORDER BY nome = ? DESC, id")?;
     let found: Vec<(i64, String)> = st.query_map([&key, &n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    let hit = found.iter().find(|(_, f)| exact.is_none() || f.to_lowercase() == n.to_lowercase());
+    let hit = found.iter().find(|(_, f)| f.to_lowercase() == n.to_lowercase()).or(found.first().filter(|_| exact.is_none()));
     if let Some((id, _)) = hit {
         return Ok(*id);
     }
@@ -142,11 +145,15 @@ pub fn author_key(n: &str) -> String {
 }
 
 pub fn named_id(c: &Connection, table: &str, name: &str) -> Res<i64> {
-    let n = text::collapse(&text::decode_entities(name));
+    let n = text::decode_entities(name);
+    // publishers are found whatever their accents, unless the name is quoted
+    let quoted = search::quoted_value(&n).filter(|_| table == "editori");
+    let tolerant = table == "editori" && quoted.is_none();
+    let n = text::collapse(&quoted.unwrap_or(n));
     // NOCASE folds only ASCII; compare in Rust so "ÉDITIONS" finds "Éditions".
     let mut st = c.prepare_cached(&format!("SELECT id, nome FROM {table}"))?;
     let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    if let Some((id, _)) = rows.iter().find(|(_, x)| x.to_lowercase() == n.to_lowercase()) {
+    if let Some((id, _)) = rows.iter().find(|(_, x)| x.to_lowercase() == n.to_lowercase()).or_else(|| rows.iter().find(|(_, x)| tolerant && text::fold(x) == text::fold(&n))) {
         return Ok(*id);
     }
     c.execute(&format!("INSERT INTO {table} (nome) VALUES (?)"), [&n])?;
@@ -192,6 +199,9 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     let titled = b.get("titolo").and_then(|v| v.as_str()).is_some_and(|t| !text::trim(t).is_empty());
     if (id.is_none() || b.contains_key("titolo")) && !titled {
         return Err(bad("Il titolo è obbligatorio.", "titolo"));
+    }
+    if b.get("titolo").and_then(|v| v.as_str()).is_some_and(|t| text::trim(t).chars().count() > 255) {
+        return Err(bad("Il titolo può avere al massimo 255 caratteri.", "titolo"));
     }
     identifiers(&mut b)?;
     conflict(c, &b, id.unwrap_or(0))?;
@@ -285,6 +295,8 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         }
     }
 
+    let zero = |v: Option<&Value>| v.is_some_and(|v| *v == 0 || v.as_str().is_some_and(|s| s.trim() == "0"));
+    if zero(b.get("numero_pagine")) { b.insert("numero_pagine".into(), Value::Null); }
     let (mut cols, mut vals) = (vec![], vec![]);
     for (k, kind) in FIELDS.iter().filter(|(k, _)| !READ_ONLY.contains(k)) {
         if let Some(v) = b.get(*k) {
@@ -292,8 +304,13 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             vals.push(to_sql(k, *kind, v)?);
         }
     }
-    if let Some(v) = vals.iter().zip(&cols).find_map(|(v, k)| (["numero_pagine", "pagina_corrente", "durata_minuti"].contains(k) && matches!(v, Sql::Integer(n) if *n < 0)).then_some(*k)) {
-        return Err(bad("Deve essere un numero intero.", v));
+    if let Some(v) = vals.iter().zip(&cols).find_map(|(v, k)| match (*k, v) {
+        ("numero_pagine" | "pagina_corrente", Sql::Integer(n)) if *n < 0 => Some(*k),
+        ("durata_minuti", Sql::Integer(n)) if !(1..=65535).contains(n) => Some(*k),
+        ("anno_pubblicazione", Sql::Integer(n)) if !(-9999..=9999).contains(n) => Some(*k),
+        _ => None,
+    }) {
+        return Err(bad("Valore non valido.", v));
     }
     let id = match id {
         None => {
@@ -352,17 +369,22 @@ pub fn reindex(c: &Connection, id: i64) -> Res<()> {
     parts.extend(b["editori"].as_array().into_iter().flatten().filter_map(|e| e["nome"].as_str().map(String::from)));
     // A separator no query can contain, so a phrase never matches across two fields.
     let all = parts.join("\u{1f}");
-    let first = b["autori"].as_array().and_then(|a| a.iter().find(|a| a["ruolo"] == "principale").or(a.first())).and_then(|a| a["pseudonimo"].as_str().filter(|p| !p.is_empty()).or(a["nome"].as_str()).map(names::invert)).unwrap_or_default();
-    let title = text::fold(b["titolo"].as_str().unwrap_or(""));
+    let first = b["autori"].as_array().and_then(|a| ["principale", "co-autore"].iter().find_map(|r| a.iter().find(|a| a["ruolo"] == *r))).and_then(|a| a["pseudonimo"].as_str().filter(|p| !p.is_empty()).or(a["nome"].as_str()).map(names::invert)).unwrap_or_default();
+    let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
+    let title = text::sort_key(b["titolo"].as_str().unwrap_or(""), danish);
     let title = re!(r"^(?:(?:il|lo|la|i|gli|le|un|uno|una|the|an?|les?|une|der|die|das|ein|eine|den|det|en|et) |l')").replace(&title, "").into_owned();
     c.execute("UPDATE libri SET cerca = ?, cerca_fold = ?, ordine_autore = ?, ordine_titolo = ? WHERE id = ?",
-        params![all.to_lowercase(), text::fold(&all), text::fold(&first), title, id])?;
+        params![all.to_lowercase(), text::fold(&all), text::sort_key(&first, danish), title, id])?;
     Ok(())
 }
 
 pub fn reindex_where(c: &Connection, sql: &str, p: i64) -> Res<()> {
     let ids: Vec<i64> = c.prepare(sql)?.query_map([p], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    ids.into_iter().try_for_each(|i| reindex(c, i))
+    for i in ids {
+        c.execute("UPDATE libri SET updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", [i])?;
+        reindex(c, i)?;
+    }
+    Ok(())
 }
 
 fn row_json(r: &Row) -> rusqlite::Result<Value> {
@@ -421,7 +443,7 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
 fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     let mut w: Vec<String> = vec![if r.q("cestino") == "1" { "l.deleted_at IS NOT NULL" } else { "l.deleted_at IS NULL" }.into()];
     let mut p: Vec<Sql> = vec![];
-    for t in search::tokenize(r.q("q")).into_iter().take(search::MAX_TERMS) {
+    for t in search::terms(r.q("q")) {
         // An ISBN typed with dashes finds the compact form, and either form finds the other.
         let v = if t.exact { (None, None) } else { isbn::typed(&t.term).map(|i| isbn::variants(&i)).unwrap_or_default() };
         if let Some(m) = re!(r"(?i)\Alib-0*(\d{1,12})\z").captures(&t.term) {
@@ -432,7 +454,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
             w.push("(l.isbn10 = ? OR l.isbn13 = ? OR l.ean = ?)".into());
             p.extend([v.0, v.1.clone(), v.1].map(|x| x.map(Sql::Text).unwrap_or(Sql::Null)));
         } else if t.exact {
-            w.push("instr(l.cerca, ?) > 0".into());
+            w.push("parola(l.cerca, ?)".into());
             p.push(Sql::Text(t.term.to_lowercase()));
         } else {
             w.push("instr(l.cerca_fold, ?) > 0".into());
@@ -495,8 +517,8 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
         "anno" => format!("l.anno_pubblicazione IS NULL, l.anno_pubblicazione {desc}, l.ordine_titolo, l.id"),
         "voto" => format!("l.rating IS NULL, l.rating {desc}, l.ordine_titolo, l.id"),
         "letto" => format!("l.date_read IS NULL, l.date_read {desc}, l.id"),
-        "collana" => format!("col.nome IS NULL, col.nome {desc}, CAST(l.numero_serie AS REAL) {desc}, l.id"),
-        "posizione" => format!("l.posizione_id IS NULL, posizione {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),
+        "collana" => format!("col.nome IS NULL, in_ordine(col.nome) {desc}, CASE WHEN l.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(l.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(l.numero_serie AS REAL) {desc}, l.numero_serie {desc}, l.id"),
+        "posizione" => format!("l.posizione_id IS NULL, in_ordine(posizione) {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),
         _ => "l.id DESC".into(),
     };
     let per: i64 = r.q("per").parse().unwrap_or(48).clamp(1, 200);
@@ -509,13 +531,14 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
     Ok(json!({ "items": items, "total": total, "page": page, "per": per }))
 }
 
-pub fn delete(c: &Connection, id: i64) -> Res<()> {
-    get(c, id)?;
+/// False when it was already in the bin.
+pub fn delete(c: &Connection, id: i64) -> Res<bool> {
+    if !get_any(c, id)?["deleted_at"].is_null() { return Ok(false); }
     if open_loans(c, id)? > 0 {
         return Err(Error::new(409, "Il libro è in prestito: registra prima la restituzione."));
     }
     c.execute("UPDATE libri SET deleted_at = datetime('now') WHERE id = ?", [id])?;
-    Ok(())
+    Ok(true)
 }
 
 pub fn restore(c: &Connection, id: i64) -> Res<()> {
@@ -590,7 +613,7 @@ fn entity(kind: &str) -> Res<(&'static str, &'static [&'static str], &'static st
         "publishers" => ("editori", &["nome", "sito_web", "note"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
         "series" => ("collane", &["nome", "descrizione"], "SELECT count(*) FROM libri l WHERE l.collana_id = t.id AND l.deleted_at IS NULL"),
         "shelves" => ("posizioni", &["stanza", "scaffale", "mensola", "genere_id", "ordine"], "SELECT count(*) FROM libri l WHERE l.posizione_id = t.id AND l.deleted_at IS NULL"),
-        "genres" => ("generi", &["nome", "parent_id"], "SELECT count(*) FROM libri l WHERE l.genere_id = t.id AND l.deleted_at IS NULL"),
+        "genres" => ("generi", &["nome", "parent_id"], "WITH RECURSIVE sotto(id) AS (SELECT t.id UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT count(*) FROM libri l WHERE l.genere_id IN (SELECT id FROM sotto) AND l.deleted_at IS NULL"),
         _ => return Err(Error::new(404, "Elemento non trovato.")),
     })
 }
@@ -605,13 +628,15 @@ fn books_of(kind: &str) -> &'static str {
     }
 }
 
-pub fn entities(c: &Connection, kind: &str, q: &str) -> Res<Value> {
+/// `by_name`: for suggestions, where a nationality or an address would be noise.
+pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
-    let key = if kind == "shelves" { "stanza || ' ' || scaffale || ' ' || mensola" } else if kind == "authors" { "nome || ' ' || coalesce(pseudonimo, '')" } else { "nome" };
+    let key = if kind == "shelves" { "stanza || ' ' || scaffale || ' ' || mensola" } else if kind == "authors" { if by_name { "nome || ' ' || coalesce(pseudonimo, '')" } else { "nome || ' ' || coalesce(pseudonimo, '') || ' ' || coalesce(nazionalita, '') || ' ' || coalesce(sito_web, '')" } } else if kind == "publishers" && !by_name { "nome || ' ' || coalesce(sito_web, '')" } else { "nome" };
     let mut v = rows(c, &format!("SELECT t.*, {key} AS _k, ({count}) AS libri FROM {t} t"), &[])?;
-    let terms = search::tokenize(q);
+    let terms = search::terms(q);
     v.retain(|x| { let k = x["_k"].as_str().unwrap_or(""); search::matches(k, &text::fold(k), &terms) });
-    let sort = |x: &Value| { let k = x[if kind == "authors" { "nome" } else { "_k" }].as_str().unwrap_or("").to_string(); text::fold(&if kind == "authors" { names::invert(&k) } else { k }) };
+    let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
+    let sort = |x: &Value| { let k = x[if kind == "shelves" { "_k" } else { "nome" }].as_str().unwrap_or("").to_string(); text::sort_key(&if kind == "authors" { names::invert(&k) } else { k }, danish) };
     v.sort_by_cached_key(sort);
     if kind == "shelves" { v.sort_by_key(|x| x["ordine"].as_i64()); }
     for x in &mut v { x.as_object_mut().unwrap().remove("_k"); }
@@ -655,7 +680,15 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
         v.push(x);
     }
     if kind == "authors" {
+        let old = id.map(|i| entity_get(c, kind, i)).transpose()?;
+        let day = |f: &str| b.get(f).or(old.as_ref().map(|o| &o[f])).and_then(|v| v.as_str()).map(text::trim).filter(|s| !s.is_empty()).map(String::from);
+        if let (Some(a), Some(z)) = (day("data_nascita"), day("data_morte")) {
+            if z < a { return Err(bad("La morte precede la nascita.", "data_morte")); }
+        }
         if let Some(Sql::Text(n)) = k.iter().position(|x| *x == "nome").map(|i| v[i].clone()) {
+            let low = n.to_lowercase();
+            let twin = rows(c, "SELECT id, nome FROM autori WHERE chiave = ?", &[Sql::Text(author_key(&n))])?.iter().any(|a| a["id"].as_i64() != id && a["nome"].as_str().unwrap_or("").to_lowercase() == low);
+            if twin { return Err(Error::new(409, "Esiste già un elemento con questo nome.")); }
             k.push("chiave");
             v.push(Sql::Text(author_key(&n)));
         }
@@ -710,7 +743,7 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
         r => r?,
     };
     let id = id.unwrap_or_else(|| c.last_insert_rowid());
-    reindex_where(c, books_of(kind), id)?;
+    reindex_where(c, if kind == "genres" { "WITH RECURSIVE sotto(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT id FROM libri WHERE genere_id IN (SELECT id FROM sotto)" } else { books_of(kind) }, id)?;
     Ok(id)
 }
 
@@ -738,7 +771,8 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
     let others: Vec<i64> = others.iter().copied().filter(|o| *o != keep).collect();
     if others.is_empty() { return Err(Error::new(422, "Scegli almeno due elementi da unire.")); }
     for o in others {
-        entity_get(c, kind, o)?;
+        // already merged or deleted from another page
+        if entity_get(c, kind, o).is_err_and(|e| e.status == 404) { continue; }
         match kind {
             "authors" => {
                 c.execute("UPDATE OR IGNORE libri_autori SET autore_id = ? WHERE autore_id = ?", [keep, o])?;

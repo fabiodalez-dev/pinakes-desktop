@@ -100,7 +100,7 @@ pub fn split(cell: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in text::decode_entities(cell).split([';', '|']) {
         let p = text::collapse(p);
-        if !p.is_empty() && !out.contains(&p) {
+        if p.contains(char::is_alphanumeric) && !out.contains(&p) {
             out.push(p);
         }
     }

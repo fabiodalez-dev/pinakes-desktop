@@ -117,7 +117,9 @@ fn enrich(app: &App, id: i64, by_title: bool) -> Res<Value> {
     let (mut set, mut filled) = (json!({}), vec![]);
     for (k, v) in found["libro"].as_object().unwrap() {
         let empty = match k.as_str() {
-            "autori" | "editori" => b[k].as_array().is_none_or(|a| a.is_empty()),
+            // a translator alone still wants an author
+            "autori" => b[k].as_array().is_none_or(|a| !a.iter().any(|x| x["ruolo"] == "principale")),
+            "editori" => b[k].as_array().is_none_or(|a| a.is_empty()),
             "copertina_url" => b["copertina"].is_null(),
             "titolo" => nameless,
             // a code found through the title is taken unless another item here already has it
@@ -127,7 +129,13 @@ fn enrich(app: &App, id: i64, by_title: bool) -> Res<Value> {
             k => b[k].is_null(),
         };
         if empty && !v.is_null() {
-            set[k] = v.clone();
+            let have = b["autori"].as_array().unwrap();
+            set[k] = if k == "autori" && !have.is_empty() {
+                let new = v.as_array().unwrap().iter().filter(|a| a["ruolo"] == "principale").cloned();
+                let new: Vec<Value> = new.chain(have.iter().map(|a| json!({ "id": a["id"], "ruolo": a["ruolo"] }))).collect();
+                if new.len() == have.len() { continue; }
+                json!(new)
+            } else { v.clone() };
             filled.push(k.clone());
         }
     }
@@ -147,7 +155,7 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
     let t = c.unchecked_transaction()?;
     for id in ids {
         t.execute_batch("SAVEPOINT uno")?;
-        let r = (|| -> Res<()> {
+        let r = (|| -> Res<bool> {
             if b["elimina"] == true {
                 return catalog::delete(&t, id);
             }
@@ -169,10 +177,10 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
                 }
                 set["parole_chiave"] = json!(all.join(", "));
             }
-            catalog::save(&t, Some(id), &set).map(|_| ())
+            catalog::save(&t, Some(id), &set).map(|_| true)
         })();
         match r {
-            Ok(()) => done += 1,
+            Ok(x) => done += x as i64,
             Err(e) => {
                 t.execute_batch("ROLLBACK TO uno")?;
                 errors.push(json!({ "id": id, "errore": e.msg }));
@@ -274,11 +282,14 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 return Err(Error::new(422, "Data non valida.").with(json!({ "field": "data_scadenza" })));
             }
             tx(app, |c| {
-                let from: String = c.query_row("SELECT data_prestito FROM prestiti WHERE id = ?", [id], |r| r.get(0))?;
+                let (from, back): (String, Option<String>) = c.query_row("SELECT data_prestito, data_restituzione FROM prestiti WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                if back.is_some() { return Err(Error::new(409, "Il prestito è già chiuso.")); }
                 if due.is_some_and(|d| *d < *from) {
                     return Err(Error::new(422, "La data di rientro precede quella del prestito.").with(json!({ "field": "data_scadenza" })));
                 }
-                c.execute("UPDATE prestiti SET data_scadenza = ?, note = ?, contatto = ? WHERE id = ?", params![due, b["note"].as_str(), b["contatto"].as_str(), id])?;
+                for k in ["data_scadenza", "note", "contatto"] {
+                    if let Some(v) = b.get(k) { c.execute(&format!("UPDATE prestiti SET {k} = ? WHERE id = ?"), params![v.as_str().filter(|s| !s.is_empty()), id])?; }
+                }
                 Ok(())
             })?;
             ok(json!({}))
@@ -326,6 +337,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                     db::set_setting(c, k, v)?;
                     if k == "lingua" {
                         db::seed_genres(c, v)?;
+                        // each language has its alphabet
+                        c.prepare("SELECT id FROM libri")?.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?.into_iter().try_for_each(|i| catalog::reindex(c, i))?;
                     }
                 }
                 Ok(())
@@ -368,7 +381,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         // ---- people, publishers, series, shelves, genres
         (_, [kind, rest @ ..]) if KINDS.contains(kind) => match (m, rest) {
-            ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"))?),
+            ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"), r.q("solo") == "nome")?),
             ("POST", []) => {
                 let b = r.json()?;
                 let c = tx(app, |c| {

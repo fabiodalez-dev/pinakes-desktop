@@ -1,0 +1,70 @@
+# Pinakes Desktop
+
+Your own library, on your own computer: books, records and films, the shelves they stand on, who has borrowed them, what you have read. It is the home edition of [Pinakes](https://github.com/fabiodalez-dev/Pinakes), the library system for the web, rewritten in Rust as an application for macOS, Windows and Linux.
+
+There is no server, no account and no database to install. The application opens no network port; it goes out to the internet only to ask the catalogues about a book you are adding.
+
+## What it does
+
+- **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
+- **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
+- **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
+- **Shelves.** Room, bookcase, shelf; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
+- **Labels.** PDF labels with barcode for books and shelves, on label printers or on A4 sheets.
+- **Loans, wishes, reading.** Who has a book and since when, what you want to buy, what you are reading, with ratings, notes and statistics.
+- **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match.
+- **In five languages:** Italian, English, French, German and Danish.
+
+## Moving to Pinakes on the web
+
+*Import and export → Export → CSV and personal data for Pinakes web* writes an archive with two files and the instructions for importing them in order. Authors and roles, copies, genres, series, ratings, reviews, reading dates and private notes arrive on the other side. Tested against Pinakes 0.9.9.
+
+## Install
+
+Installers are on the [releases page](https://github.com/fabiodalez-dev/pinakes-desktop/releases). They are not signed with a paid certificate, so the first time the system asks for confirmation:
+
+- **macOS:** open the `.dmg` (`aarch64` for Apple silicon, `x64` for Intel) and drag the application to Applications. If macOS refuses to open it, go to *System Settings → Privacy & Security* and press *Open Anyway*.
+- **Windows:** run the `-setup.exe`. If SmartScreen appears, press *More info → Run anyway*.
+- **Linux:** install the `.deb` or the `.rpm`, or make the `.AppImage` executable and run it.
+
+`SHA256SUMS.txt` lists the checksums.
+
+## Where the data are
+
+One folder, with the database `biblioteca.db` and the covers:
+
+- macOS: `~/Library/Application Support/it.fabiodalez.pinakes.desktop`
+- Windows: `%APPDATA%\it.fabiodalez.pinakes.desktop`
+- Linux: `~/.local/share/it.fabiodalez.pinakes.desktop`
+
+*Import and export → Save a copy* writes everything in one file, to keep elsewhere or to move to another computer. Personal API keys are left out of it.
+
+## Build
+
+Rust 1.89 or later, plus the [Tauri system libraries](https://tauri.app/start/prerequisites/) on Linux.
+
+```bash
+cargo install tauri-cli --version "^2" --locked
+cargo tauri build
+```
+
+- `core`: the library itself, SQLite, catalogues, imports, labels. No interface.
+- `app`: the desktop window.
+- `ui`: the interface, plain JavaScript modules without a build step.
+- `devserver`: serves the interface to the browser tests; it is not part of the application.
+
+## Tests
+
+```bash
+cargo test -p pinakes-core
+```
+
+```bash
+cargo build -p pinakes-devserver && npm ci && npx playwright install chromium && npm test
+```
+
+The tests use recorded answers of the catalogues and need no network. [docs/TEST-MATRIX.md](docs/TEST-MATRIX.md) says what became of each test of Pinakes.
+
+## License
+
+GPL-3.0-or-later, like Pinakes.

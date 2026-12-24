@@ -23,11 +23,12 @@ export async function list(el, _m, q, wish) {
   const pages = Math.max(1, Math.ceil(r.total / r.per));
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Quello che vorresti: non conta nella collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a></div></div>
-    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>
+    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}" aria-describedby="virg"></label>
       <button type="button" class="b" id="filt" aria-expanded="false" aria-controls="filtri">${icon('filtro')}${t('Filtri')}${active.length ? h` (${active.length})` : ''}</button>
       <label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       ${p.sort ? h`<button type="button" class="b ico" id="dir" aria-label="${p.dir === 'desc' ? t('Ordine decrescente') : t('Ordine crescente')}">${p.dir === 'desc' ? '↓' : '↑'}</button>` : ''}
       <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form>
+    <p class="nota" id="virg">${t('Tra virgolette cerchi le parole esatte, accenti compresi.')}</p>
     <form class="filtri" id="filtri" hidden><div class="griglia">
       ${field('stato', t('Lettura'), p.stato, { options: [['', t('Tutti')], ...Object.entries(STATES).map(([k, l]) => [k, t(l)])] })}
       ${field('genere', t('Genere'), p.genere, { options: genreOptions(genres.items, t('Tutti')) })}
@@ -40,8 +41,11 @@ export async function list(el, _m, q, wish) {
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
     <div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
     ${pages > 1 ? h`<nav class="pagine" aria-label="${t('Pagine')}"><button class="b ico" data-p="${r.page - 1}" ${r.page < 2 ? h`disabled` : ''} aria-label="${t('Pagina precedente')}">${icon('su')}</button><span>${t('Pagina {n} di {m}', { n: r.page, m: pages })}</span><button class="b ico" data-p="${r.page + 1}" ${r.page >= pages ? h`disabled` : ''} aria-label="${t('Pagina successiva')}">${icon('giu')}</button></nav>` : ''}
+    <button class="b ico cima" hidden aria-label="${t('Torna in cima')}">${icon('sopra')}</button>
     <div class="scelti" hidden></div>`);
-  const bar = $('.barra', el);
+  const bar = $('.barra', el), top = $('.cima', el), main = $('#main');
+  top.onclick = () => { main.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); bar.q.focus({ preventScroll: true }); };
+  main.onscroll = () => { top.hidden = main.scrollTop < 500; };
   bar.onsubmit = e => { e.preventDefault(); set({ q: bar.q.value.trim() }); };
   let timer;
   bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!bar.isConnected) return; const at = bar.q.selectionStart; set({ q: bar.q.value.trim() }); waitFocus(at); }, 350); };
@@ -67,7 +71,7 @@ export async function list(el, _m, q, wish) {
     modifica: () => bulkEdit(genres.items, shelves.items),
     elimina: async () => {
       if (!await sure(t('Eliminare i libri selezionati?'), t('Finiscono nel cestino: da lì puoi recuperarli.'), t('Elimina'))) return;
-      bulkDone(await api('POST', '/books/bulk', { ids: [...picked], elimina: true }));
+      await bulkDone(await api('POST', '/books/bulk', { ids: [...picked], elimina: true }));
     },
   };
   $('#esito', el).addEventListener('change', e => { if (e.target.type !== 'checkbox') return; e.target.checked ? picked.add(+e.target.value) : picked.delete(+e.target.value); draw(); });
@@ -77,9 +81,10 @@ function waitFocus(at) {
   const old = $('.cerca input'); let n = 0;
   const i = setInterval(() => { const x = $('.cerca input'); if (x && x !== old) { clearInterval(i); x.focus(); x.setSelectionRange(at, at); } else if (++n > 60) clearInterval(i); }, 20);
 }
-function bulkDone(r) {
+// the message comes with the new list, so that nobody ticks books on the old one
+async function bulkDone(r) {
+  picked.clear(); await render();
   if (r.errori.length) toast(`${t('Libri modificati: {n}', { n: r.fatti })} ${t('Non riusciti: {n}', { n: r.errori.length })}. ${t(r.errori[0].errore)}`, true); else toast(t('Libri modificati: {n}', { n: r.fatti }));
-  picked.clear(); render();
 }
 async function bulkEdit(genres, shelves) {
   await ask({
@@ -88,7 +93,7 @@ async function bulkEdit(genres, shelves) {
     ready: d => { suggest(d.querySelector('[name=collana]'), names('series')); suggest(d.querySelector('[name=autore]'), names('authors')); },
     submit: async v => {
       const set = Object.fromEntries(['genere_id', 'posizione_id', 'stato_lettura', 'collana'].filter(k => v[k]).map(k => [k, k.endsWith('_id') ? +v[k] : v[k]]));
-      bulkDone(await api('POST', '/books/bulk', { ids: [...picked], set, ...(v.autore ? { aggiungi_autori: [{ nome: v.autore, ruolo: 'principale' }] } : {}), ...(v.parole ? { aggiungi_parole: v.parole } : {}) }));
+      await bulkDone(await api('POST', '/books/bulk', { ids: [...picked], set, ...(v.autore ? { aggiungi_autori: [{ nome: v.autore, ruolo: 'principale' }] } : {}), ...(v.parole ? { aggiungi_parole: v.parole } : {}) }));
     },
   });
 }
@@ -200,8 +205,12 @@ export async function show(el, m) {
 function coverDialog(b) {
   return ask({
     title: t('Copertina'), ok: t('Usa questa'),
-    body: h`${field('file', t('Immagine dal computer'), '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif"' })}${field('url', t('Oppure indirizzo di un’immagine'), '', { ph: 'https://' })}${b.copertina ? h`<button type="button" class="link" id="via">${t('Togli la copertina')}</button>` : ''}`,
-    ready: d => { $('#via', d)?.addEventListener('click', async () => { try { await api('DELETE', `/books/${b.id}/cover`); d.close(); render(); } catch (e) { fail(e); } }); },
+    body: h`${field('file', t('Immagine dal computer'), '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif"' })}<img class="prova" hidden alt="${t('Anteprima')}">${field('url', t('Oppure indirizzo di un’immagine'), '', { ph: 'https://' })}${b.copertina ? h`<button type="button" class="link" id="via">${t('Togli la copertina')}</button>` : ''}`,
+    ready: d => {
+      const img = $('.prova', d);
+      $('[name=file]', d).addEventListener('change', e => { URL.revokeObjectURL(img.src); const f = e.target.files[0]; img.hidden = !f; if (f) img.src = URL.createObjectURL(f); });
+      $('#via', d)?.addEventListener('click', async () => { try { await api('DELETE', `/books/${b.id}/cover`); d.close(); render(); } catch (e) { fail(e); } });
+    },
     submit: async (v, f) => {
       if (f.elements.file.files[0]) await upload(`/books/${b.id}/cover`, f.elements.file.files[0]);
       else if (v.url.trim()) await api('POST', `/books/${b.id}/cover-url`, { url: v.url.trim() });
@@ -225,8 +234,15 @@ export async function add(el, _m, q) {
     <div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}</div>
     <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" autofocus autocomplete="off" placeholder="${X[2]}"></label><button class="b p">${t('Cerca')}</button></form><div id="ris" aria-live="polite"></div>`);
   const f = $('form', el), box = $('#ris', el);
-  let run = 0;
+  let run = 0, asking = null;
   const lookup = async (code, rif) => {
+    // a barcode reader, or an impatient finger, presses Enter twice
+    const what = rif || code;
+    if (asking === what) return;
+    asking = what;
+    try { await ask_(code, rif); } finally { if (asking === what) asking = null; }
+  };
+  const ask_ = async (code, rif) => {
     const me = ++run;
     put(box, h`<p class="attesa">${t('Chiedo ai cataloghi…')}</p>`);
     try {
@@ -253,7 +269,7 @@ export async function add(el, _m, q) {
   f.onsubmit = async e => {
     e.preventDefault();
     const s = f.q.value.trim();
-    if (!s) return;
+    if (!s) { put(box, h`<p class="avviso male">${t('Scrivi un codice o qualche parola da cercare.')}</p>`); f.q.focus(); return; }
     if (/^(isbn[\s:-]*)?[\d\s.\-–]{8,}x?$/i.test(s)) return lookup(s);
     // "SHVL 804": letters and digits, one number, no more than a spine holds
     if (kind === 'disco' && s.length < 20 && /^[a-z]{1,6}[\s-]?\d[\d\s-]*$/i.test(s)) return lookup(s);
@@ -285,7 +301,7 @@ async function editor(el, b) {
     <fieldset><legend>${t('Titolo e autori')}</legend><div class="griglia">${field('titolo', t('Titolo'), b.titolo, { cls: 'due', attrs: 'required' + (isNew ? ' autofocus' : '') })}${field('sottotitolo', t('Sottotitolo'), b.sottotitolo, { cls: 'due' })}
       <div class="f due" id="persone"><span>${t('Autori e collaboratori')}</span>${(b.autori?.length ? b.autori : [{ nome: '', ruolo: 'principale' }]).map(pers)}<button type="button" class="b q" id="altra">${icon('piu')}${t('Aggiungi una persona')}</button></div>
       ${field('tipo_media', t('Tipo'), b.tipo_media, { options: opt.media.map(m => [m, t(MEDIA[m])]) })}${field('ean', t('Codice a barre (EAN)'), b.ean)}${field('isbn13', 'ISBN-13', b.isbn13, { cls: 'carta' })}${field('isbn10', 'ISBN-10', b.isbn10, { cls: 'carta' })}</div></fieldset>
-    <fieldset><legend>${t('Edizione')}</legend><div class="griglia">${field('editore', t('Editore'), (b.editori || []).map(e => e.nome ?? e).join('; '), { sugg: 1, help: t('Più editori: separali con un punto e virgola') })}${field('anno_pubblicazione', t('Anno'), b.anno_pubblicazione, { type: 'number' })}${field('luogo_pubblicazione', t('Luogo di pubblicazione'), b.luogo_pubblicazione)}${field('edizione', t('Edizione'), b.edizione)}${field('collana', t('Collana'), b.collana, { sugg: 1 })}${field('numero_serie', t('Numero nella collana'), b.numero_serie)}${field('lingua', t('Lingua'), b.lingua, { sugg: 1 })}${field('original_languages', t('Lingua originale'), b.original_languages, { sugg: 1 })}${field('numero_pagine', t('Pagine'), b.numero_pagine, { type: 'number', attrs: 'min="0"', cls: 'carta' })}${field('formato', t('Formato'), b.formato, { sugg: 1 })}${field('issn', 'ISSN', b.issn, { cls: 'carta' })}${field('dimensioni', t('Dimensioni'), b.dimensioni)}</div></fieldset>
+    <fieldset><legend>${t('Edizione')}</legend><div class="griglia">${field('editore', t('Editore'), (b.editori || []).map(e => e.nome ?? e).join('; '), { sugg: 1, help: t('Più editori: separali con un punto e virgola') })}${field('anno_pubblicazione', t('Anno'), b.anno_pubblicazione, { type: 'number' })}${field('luogo_pubblicazione', t('Luogo di pubblicazione'), b.luogo_pubblicazione, { attrs: 'maxlength="255"' })}${field('edizione', t('Edizione'), b.edizione)}${field('collana', t('Collana'), b.collana, { sugg: 1 })}${field('numero_serie', t('Numero nella collana'), b.numero_serie)}${field('lingua', t('Lingua'), b.lingua, { sugg: 1 })}${field('original_languages', t('Lingua originale'), b.original_languages, { sugg: 1 })}${field('numero_pagine', t('Pagine'), b.numero_pagine, { type: 'number', attrs: 'min="0"', cls: 'carta' })}${field('formato', t('Formato'), b.formato, { sugg: 1 })}${field('issn', 'ISSN', b.issn, { cls: 'carta' })}${field('dimensioni', t('Dimensioni'), b.dimensioni)}</div></fieldset>
     <fieldset id="film"><legend>${t('Film e audio')}</legend><div class="griglia">${field('numero_catalogo', t('Numero di catalogo'), b.numero_catalogo, { ph: 'SHVL 804' })}${field('paese', t('Paese'), b.paese)}${field('durata_minuti', t('Durata (minuti)'), b.durata_minuti, { type: 'number', attrs: 'min="0"' })}${field('interpreti', t('Interpreti'), b.interpreti)}${field('sottotitoli', t('Sottotitoli'), b.sottotitoli)}${field('classificazione_eta', t('Età consigliata'), b.classificazione_eta)}${field('codice_regione', t('Codice regione'), b.codice_regione)}${field('tracce', t('Tracce'), b.tracce, { cls: 'due', area: 1, help: t('Una per riga, per esempio: A1. So What (9:25)') })}</div></fieldset>
     <fieldset><legend>${t('Contenuto')}</legend><div class="griglia">${field('genere_id', t('Genere'), b.genere_id, { options: genreOptions(genres.items, t('Nessuno')) })}${field('classificazione_dewey', 'Dewey', b.classificazione_dewey, { sugg: 1, help: h`<span id="dw"></span>` })}${field('parole_chiave', t('Parole chiave'), b.parole_chiave, { cls: 'due', help: t('Separate da virgole') })}${field('descrizione', t('Descrizione'), b.descrizione, { cls: 'due', area: 1 })}</div></fieldset>
     <fieldset><legend>${t('La mia copia')}</legend>${checkbox('is_desiderata', t('Non ce l’ho ancora: è un desiderio'), b.is_desiderata)}<div class="griglia"><div>${field('posizione_id', t('Posizione'), b.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}<button type="button" class="b q" id="npos">${icon('piu')}${t('Nuova posizione')}</button><button type="button" class="b q" id="cons" hidden></button></div>${field('copie_totali', t('Copie'), b.is_desiderata ? 1 : b.copie_totali, { type: 'number', attrs: 'min="1" max="2000"' })}${field('prezzo', t('Prezzo'), b.prezzo, { attrs: 'inputmode="decimal"' })}${field('value', t('Valore'), b.value, { attrs: 'inputmode="decimal"' })}${field('data_acquisizione', t('Acquistato il'), b.data_acquisizione, { type: 'date' })}${field('from_where', t('Provenienza'), b.from_where, { ph: t('Libreria, regalo, mercatino') })}${field('condition_lt', t('Condizioni'), b.condition_lt)}</div></fieldset>
@@ -330,6 +346,8 @@ async function editor(el, b) {
   const wish = () => { F.copie_totali.disabled = F.is_desiderata.checked; };
   F.is_desiderata.addEventListener('change', wish); wish();
   $('#npos', form).onclick = async () => { const s = await shelfDialog(); if (s) { F.posizione_id.append(new Option(shelf(s), s.id, true, true)); changed = true; } };
+  // Enter after a name or a publisher ends the name, not the book
+  form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.sugg input')) e.preventDefault(); });
   form.onsubmit = async e => {
     e.preventDefault();
     const v = values(form), btn = $('button.p', form);

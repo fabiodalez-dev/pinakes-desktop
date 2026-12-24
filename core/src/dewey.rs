@@ -83,8 +83,9 @@ pub fn name(code: &str, locale: &str) -> Option<String> {
 
 pub fn search(q: &str, locale: &str) -> Vec<Entry> {
     let f = crate::text::fold(crate::text::trim(q));
+    let t = crate::search::terms(q);
     if f.is_empty() {
         return entries(locale).iter().filter(|e| level(&e.code) == Some(1)).cloned().collect();
     }
-    entries(locale).iter().filter(|e| e.code.starts_with(&f) || crate::text::fold(&e.name).contains(&f)).take(40).cloned().collect()
+    entries(locale).iter().filter(|e| e.code.starts_with(&f) || (!t.is_empty() && crate::search::matches(&e.name, &crate::text::fold(&e.name), &t))).take(40).cloned().collect()
 }

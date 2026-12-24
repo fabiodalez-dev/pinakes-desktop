@@ -41,6 +41,10 @@ const ALIASES: [(&str, &[&str]); 26] = [
 /// Empty stays empty: a missing language is not Italian by assumption.
 pub fn normalize(v: &str) -> String {
     let mut out: Vec<String> = vec![];
+    // "Italiano e Francese" is two languages when both halves are one
+    let known = |p: &str| { let l = text::trim(p).to_lowercase(); ALIASES.iter().any(|(n, a)| a.contains(&l.as_str()) || n.to_lowercase() == l) };
+    let joined = re!(r"(?i)\s+(?:e|and|et|und|og)\s+|[;/&]");
+    let v = v.split(',').map(|p| if joined.split(p).all(known) { joined.replace_all(p, ",").into_owned() } else { p.into() }).collect::<Vec<_>>().join(",");
     for p in v.split(',') {
         let p = text::trim(p);
         if p.is_empty() {

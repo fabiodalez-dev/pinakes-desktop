@@ -5,7 +5,7 @@ use pinakes_core::{App, Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::{ipc::{InvokeBody, Request}, http, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 type Lib<'a> = State<'a, Arc<App>>;
@@ -79,11 +79,23 @@ fn main() {
             });
         })
         .setup(|app| {
-            let dir = match std::env::var_os("PINAKES_DATA_DIR") {
+            let dir: std::path::PathBuf = match std::env::var_os("PINAKES_DATA_DIR") {
                 Some(d) => d.into(),
                 None => app.path().app_data_dir()?,
             };
-            app.manage(Arc::new(App::open(&dir)?));
+            match App::open(&dir) {
+                Ok(lib) => {
+                    app.manage(Arc::new(lib));
+                }
+                // without its library the window has nothing to show: say why and leave
+                Err(e) => {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                    let text = format!("{e}\n\n{}", dir.display());
+                    app.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![api, upload, save, open_link])

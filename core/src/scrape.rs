@@ -70,9 +70,11 @@ pub fn public(ip: IpAddr) -> bool {
             !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() || v.is_documentation()
                 || o[0] == 0 || (o[0] == 100 && (64..128).contains(&o[1])) || (o[0] == 192 && o[1] == 0 && o[2] == 0) || (o[0] == 198 && (18..20).contains(&o[1])) || o[0] >= 240)
         }
+        // an IPv6-only network reaches IPv4 hosts through this prefix: the real address is inside
+        IpAddr::V6(v) if v.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => { let o = v.octets(); public(IpAddr::V4([o[12], o[13], o[14], o[15]].into())) }
         IpAddr::V6(v) => match v.to_ipv4_mapped() {
             Some(m) => public(IpAddr::V4(m)),
-            None => !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xff80) == 0xfe80 || v.segments()[0] == 0x2002 || (v.segments()[0] == 0x64 && v.segments()[1] == 0xff9b) || v.segments()[0] == 0x3fff || v.segments()[..2] == [0x2001, 0xdb8] || v.segments()[..6] == [0; 6]),
+            None => !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xff80) == 0xfe80 || v.segments()[0] == 0x2002 || v.segments()[..2] == [0x64, 0xff9b] || v.segments()[0] == 0x3fff || v.segments()[..2] == [0x2001, 0xdb8] || v.segments()[..6] == [0; 6]),
         },
     }
 }
@@ -161,7 +163,8 @@ pub(crate) fn put(b: &mut Book, k: &str, v: impl Into<Value>) {
         Value::String(s) => {
             let s = if k == "descrizione" { text::html_to_plain(&s) } else { text::normalize_scraped(&s) };
             if s.is_empty() { return }
-            Value::String(s)
+            // the longest title Pinakes on the web can hold
+            Value::String(if k == "titolo" { s.chars().take(255).collect() } else { s })
         }
         v => v,
     };
@@ -504,12 +507,13 @@ fn marc21_book(m: &Marc) -> Option<Book> {
         for f in m.all(tag) {
             // $4 is the code, $e the word in the language of the catalogue
             let r = f.iter().filter(|x| x.0 == '4' || x.0 == 'e').map(|x| x.1.to_lowercase()).collect::<Vec<_>>().join(" ");
-            let role = if r.contains("trl") { "traduttore" } else if r.contains("ill") { "illustratore" } else if r.contains("edt") || r.contains("hrsg") || r.contains("red") { "curatore" } else if r.contains("clr") { "colorista" } else if r.contains("aut") || tag == "100" { "principale" } else { continue };
+            let role = if ["trl", "transl", "tradu", "übers"].iter().any(|x| r.contains(x)) { "traduttore" } else if r.contains("ill") { "illustratore" } else if r.contains("edt") || r.contains("hrsg") || r.contains("red") || (r.contains("editor") && !r.contains("director")) || r.contains("a cura") { "curatore" } else if r.contains("clr") { "colorista" } else if r.is_empty() || r.contains("aut") || r.contains("cmp") || r.contains("compos") || tag == "100" { "principale" } else { continue };
             person(&mut b, sub(f, 'a').unwrap_or(""), role);
         }
     }
     let p = if m.all("264").next().is_some() { "264" } else { "260" };
-    put(&mut b, "luogo_pubblicazione", text::clean_place(m.one(p, 'a')));
+    // "[S.l.]" in one field does not hide the place in the other
+    for t in ["264", "260"] { put(&mut b, "luogo_pubblicazione", text::clean_place(m.one(t, 'a'))); }
     let e = isbd(m.one(p, 'b'));
     if !e.is_empty() {
         b.insert("editori".into(), json!([e]));
@@ -542,7 +546,7 @@ fn unimarc_book(m: &Marc) -> Option<Book> {
     for tag in ["700", "701", "702"] {
         for f in m.all(tag) {
             let role = match sub(f, '4').unwrap_or(if tag == "702" { "" } else { "070" }).trim_start_matches(|c: char| !c.is_ascii_digit()) {
-                "070" => "principale",
+                "070" | "230" => "principale",
                 "730" => "traduttore",
                 "440" => "illustratore",
                 "340" | "651" => "curatore",
@@ -553,7 +557,7 @@ fn unimarc_book(m: &Marc) -> Option<Book> {
         }
     }
     let p = if m.all("214").next().is_some() { "214" } else { "210" };
-    put(&mut b, "luogo_pubblicazione", text::clean_place(m.one(p, 'a')));
+    for t in ["214", "210"] { put(&mut b, "luogo_pubblicazione", text::clean_place(m.one(t, 'a'))); }
     if !m.one(p, 'c').is_empty() {
         b.insert("editori".into(), json!([isbd(m.one(p, 'c'))]));
     }
@@ -879,7 +883,7 @@ pub fn image_kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 pub fn cover(web: &dyn Fetch, url: &str) -> Res<Vec<u8>> {
-    let p = web.get(url, None).map_err(|e| Error::new(502, "Copertina non scaricata.").with(json!({ "detail": e })))?;
+    let p = web.get(url, None).map_err(|e| if e == "too large" { Error::new(413, "L'immagine supera i 10 MB.") } else { Error::new(502, "Copertina non scaricata.").with(json!({ "detail": e })) })?;
     // Open Library answers "no cover" with a 43-byte picture
     if p.status != 200 || p.bytes.len() < 500 || image_kind(&p.bytes).is_none() {
         return Err(Error::new(422, "L'indirizzo non contiene un'immagine utilizzabile."));

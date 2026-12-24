@@ -59,6 +59,348 @@ PORT + PARTIAL by area: books 21, lending 20, scraping 16, series 13, exact-sear
 
 `tests/full-test.spec.js` counts once above (PARTIAL); its 171 tests are classified one by one in the last section: 77 PORT, 11 PARTIAL, 83 N/A.
 
+## Outcome
+
+The tests were rewritten, not translated line by line: each row says where the behaviour of that file is checked now, or why it is not. Plain names are tests of `core/tests/*.rs`; `e2e` names are Playwright tests of `e2e/*.spec.js`; in the third table and in the one on `full-test.spec.js`, R is `core/tests/port_c.rs` and E is `e2e/port_c.spec.js`. All of them run in CI.
+
+### What Pinakes Desktop does differently, on purpose
+
+| Pinakes on the web | Pinakes Desktop | why |
+|---|---|---|
+| a genre reserved for a shelf cannot be deleted | it can; the shelf stays and only loses the suggestion | at home the genre of a shelf is a hint, not a rule |
+| a book may have no copies | a book has at least one; what is not there is a wish | one place for what is owned and one for what is wanted |
+| a row with the number of a book and another title is refused, or updates that book | it is a new book, unless a code or title and author say otherwise | a number in a file may come from any program, and must never overwrite somebody else's book |
+| an empty cell clears the field | an empty cell changes nothing | a half-filled spreadsheet must not erase a collection |
+| a selection with a lent book is refused whole | the free books are done, the lent one is reported | |
+| deleting a book twice | the second time does nothing and is not an error | |
+| descriptions in HTML | descriptions in plain text | |
+| images up to 5 MB, encoded again | up to 10 MB, kept as they are | |
+| relevance order, stop words, counts next to filters, column chooser, accent colour, delimiter of the export | not there | |
+
+Not run, because they need the network or another program: real downloads and redirects of the catalogues (the answers are recorded), axe-core, other browser engines, two restores at the same instant.
+
+### PORT
+
+| file | where |
+|---|---|
+| `api-book-scraper-identifiers.unit.php` | done: a_code_becomes_isbns_only_when_it_is_one, the_codes_a_source_gives_are_its_own. Not carried: a barcode sent to one's own source (here it is asked for ISBNs only) |
+| `api-book-scraper-settings.unit.php` | done: a_source_of_ones_own_speaks_https. Also covered by library.rs settings_and_first_run |
+| `book-create-edit-351.spec.js` | done: a_book_comes_back_as_it_was_written, e2e "a book by hand" |
+| `book-field-types.unit.php` | done: a_book_comes_back_as_it_was_written (trim, submitted stato and copie_disponibili ignored). Not applicable: the default "acquisto", the 50 letter cut and the status labels, since tipo_acquisizione is not in the form and copies have no status |
+| `book-fields-form.spec.js` | done: a_book_comes_back_as_it_was_written, e2e "a book by hand" (3 copies). Not applicable: non_disponibile badge, status, 0 copies (a wish is the 0 case: library.rs wishes_are_not_part_of_the_collection) |
+| `book-form-regression-guards.spec.js` | done: e2e "publishers". Root genre repopulating a second list: not applicable, one list with whole paths |
+| `book-repository-delete-archived.unit.php` | done: deleting_twice_is_deleting_once. Not carried: clearing the position, which stays for a restore |
+| `bookdescription-render-313.unit.php` | done: descriptions_keep_their_paragraphs, e2e "a description shows its lines" |
+| `bookrepository-scraped-precedence.spec.js` | done: completing_keeps_what_is_there. Also lookup.rs completing_fills_gaps_and_changes_nothing_else |
+| `bulk-field-edit-380.unit.php` | done: many_books_change_together_or_not_at_all. Not applicable: import ownership, "genre only where empty" (no such mode) |
+| `catalog-borrowed-count-empty-copies.spec.js` | done: only_a_lent_book_is_lent, e2e "only the lent book" |
+| `collane-management.spec.js` | done: a_series_and_its_books, e2e "a series", e2e "the whole page at once" |
+| `contributor-autocomplete-config.unit.php` | done: an_author_is_found_surname_first, e2e "authors: picked by click" |
+| `contributor-roles-237.unit.php` | done: names_are_read_as_people, a_pen_name_finds_but_does_not_stand_in, entities_in_a_name_are_decoded. Not applicable: own/stale links per source (no provenance) |
+| `contributor-roundtrip-roles.unit.php` | done: roles_out_and_back. Difference: an empty role column never clears |
+| `csv-scraping-family-gate-380.unit.php` | not applicable: an import asks no catalogue; completing afterwards only fills gaps (completing_keeps_what_is_there) |
+| `data-integrity-audit.spec.js` | done: a_csv_goes_out_whole_and_comes_back, columns_with_the_same_meaning, genres_move_merge_and_go, merging_and_deleting_people_and_publishers, several_publishers. Empty author keeps authors: transfer.rs a_second_import_updates_and_never_erases. Not applicable: copies by status, same-name publishers (names are unique) |
+| `dewey-cascade-404.spec.js` | done: dewey_codes, e2e "a Dewey code deeper than the tables" |
+| `dewey-validator.unit.php` | done: dewey_codes. More in golden.rs |
+| `exact-quoted-search-501.unit.php` | done: quotes_make_a_term_exact, quoted_and_unquoted_searches, names_are_read_as_people, entities_in_a_name_are_decoded. More in golden.rs and library.rs searching |
+| `exact-search-core-501.unit.php` | done: quotes_make_a_term_exact, quoted_and_unquoted_searches. parseFilter: golden.rs. Not carried: order of results, garbled UTF-8 |
+| `fixtures/test_import_languages.csv` | done: a_csv_in_many_languages |
+| `fixtures/test_import_languages.tsv` | done: a_librarything_file_in_many_languages |
+| `flows-d3-author-publisher-merge-delete.unit.php` | done: merging_and_deleting_people_and_publishers, a_missing_duplicate_does_not_stop_a_merge. Not applicable: photo file, delete of many at once |
+| `flows-d3-bulk-enrichment-fairness.unit.php` | done: completing_keeps_what_is_there. Not applicable: persisted cursor (the page goes through the whole list once) |
+| `flows-d3-cover-download-size-cap.unit.php` | done: a_cover_too_large_says_so. Not carried: stopping the download early (needs a live server) |
+| `flows-d3-publisher-form-fields.unit.php` | done: a_publisher_card, e2e "cards of people and publishers". Not applicable: emails, tax code, address (not kept here) |
+| `genre-bugs.spec.js` | done: genres_move_merge_and_go, e2e "genres". Also library.rs genres_are_a_tree_of_three_levels |
+| `genre-cascade-delete.unit.php` | done: genres_move_merge_and_go, a_genre_with_a_shelf_can_go. Not applicable: cascade delete (absent) |
+| `genre-merge-rearrange.spec.js` | done: genres_move_merge_and_go, e2e "genres"; the merge by clicks: books.spec.js "genres: open the branch, add below, merge" |
+| `html-sanitizer.unit.php` | done: descriptions_keep_their_paragraphs, less_than_is_not_a_tag, e2e "a description shows its lines". Not applicable: the list of allowed tags |
+| `import-csv-e2e.spec.js` | done: an_import_changes_only_the_chosen_fields, an_import_leaves_the_year_alone_and_needs_no_title, a_tsv_overwrites_every_family, whole_libraries_come_in_without_errors, e2e "whole files". Difference: an empty series cell erases nothing |
+| `import-librarything-e2e.spec.js` | done: whole_libraries_come_in_without_errors, a_librarything_file_lends_only_what_is_lent, e2e "whole files" |
+| `import-upc-348.spec.js` | done: a_twelve_digit_barcode_gets_its_zero, e2e "whole files" |
+| `import-upc-normalization-348.unit.php` | done: a_twelve_digit_barcode_gets_its_zero |
+| `issue-153-scaffale-multichar.spec.js` | done: bookcases_with_long_codes, e2e "two bookcases" |
+| `issue-163-author-photo.spec.js` | not applicable: authors have no photo |
+| `issue-164-scan-enter.spec.js` | done: e2e "Enter with an empty search". Enter with a code: books.spec.js "by ISBN" |
+| `issue-165-cover-replace.spec.js` | done: a_cover_is_replaced_kept_and_removed, e2e "a cover". Also library.rs covers |
+| `issue-173-cover-save.spec.js` | done: a_cover_is_replaced_kept_and_removed, a_cover_from_inside_the_house_writes_no_file. Also lookup.rs covers_never_come_from_the_home_network. Not carried: a real redirect (needs a live server) |
+| `issue-179-series-autocomplete.spec.js` | done: e2e "a series", e2e "Enter in a name". Not applicable: universe, group, cycle |
+| `issue-380-bulk-edit.spec.js` | done: many_books_change_together_or_not_at_all, e2e "the whole page at once". Replacing people, other roles and publishers: in the API only, no control in the dialog |
+| `issue-501-quoted-new-author.spec.js` | done: quotes_tell_two_authors_apart, e2e "quotes add an author" |
+| `issue-74-author-autocomplete.spec.js` | done: e2e "authors: picked by click", e2e "Enter in a name" |
+| `issue-74-author-selection.spec.js` | done: e2e "authors: picked by click", quotes_tell_two_authors_apart |
+| `issue-83-90-csv-genre.spec.js` | done: a_csv_goes_out_whole_and_comes_back, e2e "genres" |
+| `librarything-search-index-conflicts.unit.php` | done: a_librarything_row_and_two_books, a_row_with_the_codes_of_two_books_is_refused |
+| `mobile-language-filter-282.unit.php` | done: languages_and_the_order_by_author, a_language_has_one_spelling. The filter value itself is exact, but stored names have one spelling |
+| `mobile-search-relevance.unit.php` | done: every_field_is_searched, a_star_alone_is_not_a_word. Not applicable: order by relevance |
+| `multi-publisher.spec.js` | done: several_publishers, e2e "publishers" |
+| `plugin-goodreads-cover.unit.php` | done: a_goodreads_cover |
+| `richtext-nl2br-313.unit.php` | done: descriptions_keep_their_paragraphs, e2e "a description shows its lines" |
+| `scrape-e2e-stub.unit.php` | not applicable: the recorded answers (scrape::Recorded, PINAKES_FIXTURES) do this job; lookup.rs uses them |
+| `scraping-form-25.spec.js` | done: e2e "a book by hand", e2e "a looked-up book". Also books.spec.js "by ISBN", "the form refuses and says where". Not applicable: panel of alternatives per source |
+| `scraping-service-pipeline.unit.php` | done: a_code_becomes_isbns_only_when_it_is_one, every_catalogue_is_asked_for_the_same_code. Also lookup.rs unknown_wrong_and_unreachable_are_three_answers. Not applicable: retrying a source that failed (not done here) |
+| `search-index-builder.unit.php` | done: small_words_and_signs_are_searched |
+| `search-relevance-weighting.unit.php` | done: every_field_is_searched, a_star_alone_is_not_a_word. Not applicable: order by relevance |
+| `security-audit-search-term-cap.unit.php` | done: a_repeated_word_counts_once. Not carried: cut of the text at 200 letters |
+| `security-audit-ssrf-hop-port.unit.php` | done: only_the_web_on_its_own_ports (the gate each redirect passes). Not carried: a real chain of redirects (needs a live server) |
+| `security-audit-ssrf-ip-ranges.unit.php` | done: only_public_addresses_are_public, a_public_address_behind_nat64_is_public |
+| `seeds/books-general.csv` | done: whole_libraries_come_in_without_errors |
+| `seeds/books-seed.sql` | done: a_series_and_its_books (volumes built in the test; the SQL file is not converted) |
+| `seeds/import-csv-20books.csv` | done: whole_libraries_come_in_without_errors, e2e "whole files" |
+| `seeds/import-librarything-20books.tsv` | done: whole_libraries_come_in_without_errors, a_librarything_file_lends_only_what_is_lent, e2e "whole files" |
+| `seeds/librarything-aldebaran.tsv` | done: a_librarything_series. Its "Year published" and "Language" columns are read neither by Pinakes nor here |
+| `series-collane-crud.spec.js` | done: a_series_and_its_books, series_are_in_alphabetical_order, volumes_go_by_number_then_by_word. Not applicable: cycles, groups, several series for a book |
+| `series-cycles.spec.js` | done: a_series_and_its_books, e2e "a series". Not applicable: groups, cycles, spin-offs |
+| `series-rename-same-row.unit.php` | done: renaming_a_series. Also library.rs publishers_and_series |
+| `settings-get-default-missing.unit.php` | done: a_setting_never_written_is_not_an_empty_one |
+| `swal-authors.spec.js` | done: e2e "cards of people and publishers", a_publisher_card, nobody_dies_before_being_born. Not applicable: delete of many at once, export of authors |
+| `swal-publishers.spec.js` | done: e2e "cards of people and publishers", a_publisher_card. Not applicable: email, delete of many at once. Not carried: errors when the server fails during a merge |
+| `swal-series-collane.spec.js` | done: e2e "a series" (merge and delete ask first), a_series_and_its_books. Not applicable: removing one book from the page of the series (done from the book) |
+| `theme-readable-accent.unit.php` | not applicable: no accent colour setting |
+| `upload-served-url.spec.js` | done: e2e "a cover", a_cover_is_replaced_kept_and_removed |
+| `z39-ssrf-protocols.unit.php` | done: only_the_web_on_its_own_ports |
+
+### PARTIAL, first half
+
+| file | where |
+|---|---|
+| `accessibility-cross-browser.spec.js` | done: e2e `every page: one title, landmarks, a name for every control`, `a dialog is reached, closed and left by keyboard`. axe-core and the other browser engines were not run |
+| `admin-features.spec.js` | done: e2e `settings stay after a reload`; ISBN lookup and one loan per copy already covered by books.spec.js `by ISBN…`, home.spec.js `a loan…` |
+| `admin-list-pagination-544.spec.js` | done: e2e `page after page: no book twice, and the new page starts from its top`. The second pager above the list does not exist in the desktop app |
+| `advisory-lock-contract.unit.php` | done: `the_same_code_in_any_field_is_the_same_edition` |
+| `atomic-book-create-356.spec.js` | done: `a_book_is_saved_whole_or_not_at_all`, `a_book_has_at_least_one_copy`, e2e `more copies from the form` |
+| `atomic-book-create-356.unit.php` | done: `a_book_is_saved_whole_or_not_at_all`, `a_book_has_at_least_one_copy` |
+| `attiva-context-translation.unit.php` | not applicable because the word "Attiva" is not a sentence of the desktop interface; i18n.test.mjs checks every sentence that is used |
+| `auth-custom-css-and-contributor-help.unit.php` | not applicable because there is no custom CSS and no contributor help text; translations covered by i18n.test.mjs |
+| `author-merge-integrity-pr323.unit.php` | done: `merging_authors_keeps_every_credit_once`, `an_author_named_twice_is_merged_once` |
+| `backup-partial-restore.unit.php` | done: `a_damaged_backup_replaces_nothing` |
+| `backup-restore-origins.unit.php` | done: `no_safety_copy_no_restore` |
+| `backup-restore.spec.js` | done: `a_damaged_backup_replaces_nothing`; the good restore also covered by transfer.rs `backup_and_restore` and home.spec.js `a backup brings everything back` |
+| `book-change-stamp.integration.php` | done: `renaming_marks_the_books_as_changed` |
+| `book-delete-live-queue.unit.php` | done: `a_returned_loan_does_not_hold_a_book`. Refusing the whole selection was not ported: library.rs `many_books_at_once` fixes the opposite rule |
+| `book-field-types-static.spec.js` | done: `copies_out_and_copies_here` (what is lent is never read from the form); field types covered by library.rs |
+| `book-form-comprehensive.spec.js` | done: `issn_year_and_series_mates`, e2e `the form: a title is needed, an ISSN is checked, both are kept`; genres by books.spec.js `by hand…` |
+| `bookclub-isbn-equivalence.unit.php` | done: `isbn_equivalence` |
+| `bookclub-publisher-dedup.unit.php` | done: `a_publisher_is_found_or_created_once` |
+| `bookclub-uq-bcbooks-and-isbn-checksum.unit.php` | done: `isbn_equivalence` |
+| `books-list-wanted-columns-558.spec.js` | done: e2e `the list shows what is out and what is at home`, `filters add up…`; there is no column chooser |
+| `books-list-wanted-columns-558.unit.php` | done: `series_and_places_count_like_numbers`, `lists_in_order_without_holes` |
+| `branch-fix-consistency.spec.js` | done: `a_librarything_row_and_back` |
+| `bulk-enrich.spec.js` | done: `what_is_left_to_complete`; there is no switch for automatic completion |
+| `catalog-articles-412.unit.php` | done: `lists_in_order_without_holes`, `genres_hold_what_is_below_them` |
+| `catalog-articles-controller-412.unit.php` | done: `the_books_of_one_person_only` |
+| `catalog-facets.spec.js` | done: e2e `filters add up, show as chips and go away one by one`, `the newer search wins over a slower one`, `lists_in_order_without_holes`; counts per facet do not exist |
+| `catalog-materialization-db.unit.php` | done: `the_order_by_author_follows_the_people`, `names_in_a_cell_and_on_a_cover` |
+| `catalog-reserved-category.spec.js` | done: `copies_out_and_copies_here`, e2e `filters add up…`; there are no reservations |
+| `code-quality.spec.js` | covered already by i18n.test.mjs (sentences and placeholders in all languages); the rest reads PHP source |
+| `contributor-plugin-compatibility-237.unit.php` | done: `a_pen_name_is_searched_but_never_guessed` |
+| `core-entity-hooks-140.unit.php` | done: `a_publisher_is_found_or_created_once`; plugin hooks do not exist |
+| `csv-formula-escape-roundtrip.unit.php` | done: `a_file_gives_back_what_was_written`. Titles starting with TAB or CR not ported: titles are trimmed on saving |
+| `danish-locale-279.unit.php` | covered already by i18n.test.mjs; also e2e `dates and page language follow the interface` |
+| `desiderata-csv-affirmative.unit.php` | done: `headers_and_yes_in_five_languages` |
+| `discogs-advanced.spec.js` | done: `a_record_stays_a_record`, e2e `only the records`; the lookup by home.rs `a_record_from_discogs` |
+| `exact-search-backend-501.unit.php` | done: `quotes_keep_the_accents_in_every_list`, `suggestions_and_codes_with_quotes` |
+| `exact-search-dedup-501.unit.php` | done: `a_name_goes_to_its_own_spelling`, `quotes_make_another_person`, `quotes_make_another_publisher`, `quoted_people_in_a_file` |
+| `exact-search-fulltext-501.unit.php` | done: `a_quoted_word_starts_a_word`; relevance order and stop words do not exist |
+| `extra-features.spec.js` | done: e2e `more copies from the form`, `from the wish list to the shelf` |
+| `film-cataloguing-539.spec.js` | done: e2e `a film has its card, a book does not`, `the_facts_of_a_film` |
+| `film-cataloguing-539.unit.php` | done: `what_is_a_film`, `the_facts_of_a_film` |
+| `flows-d3-catalogue-queries.unit.php` | done: `looking_creates_nothing_and_the_trash_is_left_alone`, `genres_hold_what_is_below_them` |
+| `flows-d3-import-rules-and-routes.unit.php` | done: `what_is_left_to_complete`, `import_errors_carry_the_text_as_it_is`, e2e `an import says which title went wrong, letter by letter`; the export has no choice of delimiter |
+| `flows-d3-librarything-import-matching.unit.php` | done: `a_number_of_librarything_never_overwrites_a_stranger`, `a_row_with_the_code_of_another_book_is_refused`, `the_same_number_with_another_title_is_another_book` |
+| `flows-d4-cms-reviews-misc.unit.php` | done: `genres_hold_what_is_below_them` (genre loops) |
+| `fr-bnf-merge-consistency.spec.js` | covered already by i18n.test.mjs and lookup.rs `real_answers` |
+| `full-test.spec.js` | covered already by books.spec.js and home.spec.js for books, ISBN lookup, authors, publishers, genres, import, shelves and loans; `settings stay after a reload` adds 11.1. Compared by phase, not test by test |
+| `helpers/branch-fix-harness.php` | not applicable because it is a helper; its rows are used in `a_librarything_row_and_back` |
+| `helpers/e2e-fixtures.js` | not applicable because it is a helper; e2e/lib.js does the same job |
+| `helpers/exact-search-501-seed.php` | not applicable because it is a helper; its names are used in the tests on quotes |
+| `helpers/exact-search-501.js` | not applicable because it is a helper; its names are used in the tests on quotes |
+| `helpers/exact-search-501.php` | not applicable because it is a helper; its names are used in the tests on quotes |
+| `home-available-count-288.unit.php` | done: `copies_out_and_copies_here`, `a_book_has_at_least_one_copy` |
+| `install-compat-standard.spec.js` | covered already by library.rs `settings_and_first_run`, i18n.test.mjs |
+| `install-french.spec.js` | covered already by library.rs `settings_and_first_run`, home.spec.js `settings and the other languages`; also e2e `dates and page language follow the interface` |
+| `issue-237-contributors.spec.js` | done: e2e `a person is found by pen name; every role stays in its place`, `a_pen_name_is_searched_but_never_guessed` |
+| `issue-237-regression.unit.php` | done: `an_imported_role_replaces_the_one_before`, `names_in_a_cell_and_on_a_cover`, `completing_adds_the_author_to_a_lone_translator` |
+| `issue-501-admin-lists.spec.js` | done: `quotes_keep_the_accents_in_every_list`, e2e `quotes keep the accents…` |
+| `issue-501-exact-quoted-search.spec.js` | done: e2e `quotes keep the accents…` |
+| `issue-501-name-pages.spec.js` | done: e2e `quotes keep the accents…`, `the_books_of_one_person_only` |
+| `issue-501-quoted-hint.spec.js` | done: e2e `the search says that quotes ask for the exact words` |
+| `issue-501-search-fields.spec.js` | done: `people_and_publishers_by_what_is_written_on_them` |
+| `issue-501-search-hint.spec.js` | done: e2e `the search says that quotes ask for the exact words` |
+| `issue-75-issn-series-volumes.spec.js` | done: `issn_year_and_series_mates` (its ISSN and series cases pass), e2e `the form…` |
+| `issues-301-306.unit.php` | done: `the_books_of_one_person_only`, `the_count_of_a_genre_includes_its_children` |
+| `issues-333-336-338.spec.js` | not applicable because what is kept is `is_completa`, and desktop series are flat |
+| `language-derived-stats.unit.php` | covered already by i18n.test.mjs |
+| `language-export-completeness.unit.php` | covered already by i18n.test.mjs |
+| `loan-bulk-extend-ui-281.spec.js` | done: e2e `a late loan with a new date is late no more`; there is no extension of several loans at once |
+| `loan-edge-cases.unit.php` | done: `copies_out_and_copies_here` |
+| `loan-extension-281.unit.php` | done: `a_new_due_date`, `a_returned_loan_keeps_its_dates`, `moving_the_date_keeps_the_notes` |
+| `loan-notification-availability.unit.php` | done: `copies_out_and_copies_here`, `a_day_is_written_one_way` |
+| `loan-overlap.spec.js` | done: `copies_out_and_copies_here` |
+| `loan-picker-locale-de-281.spec.js` | done: e2e `dates and page language follow the interface`, `a late loan with a new date…` (native date field) |
+| `loan-reservation-complete.spec.js` | done: `copies_out_and_copies_here`; no reservations, no approval, no late mark on a returned loan |
+
+### PARTIAL, second half
+
+| file | where |
+|---|---|
+| `loan-reservation-real-world-25.unit.php` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back. Maintenance copy: not applicable, a copy has no state |
+| `loan-reservation.spec.js` | done: E 14.2-14.5 |
+| `loan-review-0764.spec.js` | done: R the_due_date_of_a_loan_changes_with_care; E the due date of a loan |
+| `loan-review-0764.unit.php` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back. Maintenance copy and same physical copy: not applicable, copies are a count |
+| `loan-state-model.spec.js` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back. Late flag on a closed loan: not applicable, the two dates say it |
+| `loans-120-boundaries.spec.js` | done: R ninety_days_across_the_year (B03); E 14.2-14.5 (B01), the due date of a loan (B28). B12 B13 B14: not applicable, no inventory codes or copy states |
+| `loans-120-lifecycle.spec.js` | done: R a_loan_past_its_date... (L03 L13 L14 L28), the_due_date_of_a_loan... (L21). L22 L23: not applicable, no lost or maintenance state |
+| `migration-0.7.31-rating-cleanup.unit.php` | done: R stars_out_of_scale_become_none |
+| `migration-0.7.31.unit.php` | done: R every_part_of_a_book_is_searched, entities_in_an_imported_title_are_read |
+| `migration-0.7.36-rc.1.unit.php` | done: R a_cell_of_names_is_split_where_it_says, contributors_of_a_file, an_ampersand_written_as_entity_does_not_cut_a_name (was red, green since src changed). The separators in the original are ; and the vertical bar, not / as the matrix says |
+| `migration-0.7.59-rc.1.unit.php` | not applicable: the "complete" flag of a series is dropped (reading rule 3) |
+| `migration-0.7.71-rc.1.unit.php` | done: R books_stand_by_the_surname_of_the_author, the_first_credited_author_decides_the_order, a_co_author_comes_before_a_translator |
+| `migration-0.9.7-beta.3.unit.php` | not applicable: a book has one genre, there is no separate sub-genre column |
+| `mobile-admin-books-layout.spec.js` | done: E a narrow window, 18.2 a book without a cover. Row of chips with a remove cross in light and dark: not ported, the form has rows with a button and colours were not measured |
+| `mobile-api-copies-series.spec.js` | done: R series_and_numbers, merging_people_and_publishers, a_genre_answers_for_its_branch_and_goes_only_when_empty; merge on rename covered by library.rs publishers_and_series. Copies with code and state, series tree: not applicable |
+| `mobile-api-imports.spec.js` | done: R a_wrong_row_says_its_line, covers_from_the_web (no ISBN); E a wrong row is told by its line; LibraryThing covered by transfer.rs librarything_as_it_comes. Import history and cancel of a running import: not applicable, one import is one operation |
+| `mobile-api-staff-book-filters.unit.php` | done: R filters_combine |
+| `mobile-api-staff.spec.js` | done: R what_is_sent_changes_and_the_rest_stays, a_loan_field_that_is_not_sent_stays, two_authors_do_not_take_the_same_name, covers_from_the_web; delete while lent covered by library.rs lending. Copy codes: not applicable |
+| `mobile-api-staff.unit.php` | done: R what_is_sent_changes_and_the_rest_stays, a_title_is_not_endless, a_book_is_owned_under_any_form_of_its_isbn, covers_from_the_web (javascript: address), a_copy_that_is_not_one_changes_nothing (traversal). Copies at most 100: mobile API only, not applicable |
+| `mobile-api.spec.js` | done: R filters_combine (a second delete is accepted by choice, not refused), every_part_of_a_book_is_searched; filters covered by library.rs lists_are_paged_sorted_and_filtered; wishes by library.rs wishes_are_not_part_of_the_collection |
+| `mobile-collections.integration.php` | done: R books_stand_by_the_surname_of_the_author, a_translator_is_not_the_author |
+| `multilang-install-i18n.spec.js` | done: R a_new_library_has_genres_in_its_language; E 21.1-21.4 five languages, none mixed |
+| `multiple-copy-loans-238.spec.js` | done: E 14.2-14.5 (both copies to one person) |
+| `multiple-copy-loans-238.unit.php` | done: R a_loan_past_its_date...; replayed submit with one copy is the refused third loan. Same physical copy: not applicable |
+| `multisource-scraping.spec.js` | done: R looked_up_saved_and_not_twice; E what the catalogues say, a record has the words of a record; order of the sources covered by lookup.rs real_answers |
+| `nikola-loan-workflow.spec.js` | done: E 14.2-14.5 (subtitle in the suggestions). Inventory code: not applicable |
+| `openurl-isbn-forms.unit.php` | done: R a_book_is_owned_under_any_form_of_its_isbn. "Exact column wins with two records": not ported, two books with the same code are refused |
+| `overdue-copy-invariant-366.unit.php` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back |
+| `overdue-copy-read-models-366.unit.php` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back |
+| `persistent-seed-crud.spec.js` | done: R series_and_numbers. Hierarchy, types, secondary membership: not applicable (rule 3) |
+| `plugin-audit-hardening-regressions.unit.php` | done: R answers_of_strangers_are_read_with_care; Dewey names covered by library.rs dewey. Author photo: not applicable. The abort during a real transfer in scrape::Web is not exercised, it needs a network |
+| `plugin-settings-save-failure-reported.unit.php` | done: R settings_are_never_half_saved |
+| `pr100-media-types.spec.js` | done: R a_record_is_not_a_book, the_export_holds_the_books_chosen; E a record has the words of a record |
+| `pr100-review-fixes.spec.js` | done: R a_record_is_not_a_book, the_export_holds_the_books_chosen; E a record has the words of a record. Catalogue number only in the notes: not applicable, it has a field |
+| `pr132-fix-regressions.spec.js` | done: R series_and_numbers; E 19.2 hostile names |
+| `pr166-167-coverage.spec.js` | done: R covers_from_the_web, a_copy_that_is_not_one_changes_nothing; E a double Enter, an empty code (was red, green since src changed), the dialog that replaces the library rests on Cancel; round trip covered by transfer.rs backup_and_restore. Two restores at once: not ported, no way to make it repeatable from outside |
+| `pr323-behavioral-contracts.unit.php` | done: R descriptions_become_plain, a_title_is_listed_once |
+| `quick-search-order-463.unit.php` | done: R numbers_in_titles_stand_in_their_order, danish_letters_stand_after_z_in_danish. Exact title first and shared limit: not applicable (rule 5) |
+| `reicat-sbn.spec.js` | done: E what the catalogues say fills the form |
+| `resource-sync-canonical-loc.unit.php` | done: R the_first_credited_author_decides_the_order. NULL order and ties: not applicable, the order is always written |
+| `review-0.9.7-beta4-imports.unit.php` | done: R a_number_in_a_file_never_decides_alone, the_same_title_by_somebody_else_is_another_book, a_corrected_title_comes_back_on_its_book, another_isbn_is_another_edition, covers_from_the_web |
+| `scrape-edition-editor-alignment.unit.php` | done: R sbn_and_open_library_name_the_roles, a_service_of_ones_own_in_two_languages, unimarc_codes; beyond KEEP, the MARC part: marc_records_name_the_roles, a_composer_is_an_author, an_unknown_place_leaves_the_other_field |
+| `security-audit-librarything-staging.unit.php` | not applicable: there is no staged file, the bytes are sent again with the confirmation; TSV accepted: covered by transfer.rs librarything_as_it_comes |
+| `security-audit-proxy-image.unit.php` | done: R covers_from_the_web (over 10 MB, by its real size), answers_of_strangers_are_read_with_care. Announced size, pinning and redirects of scrape::Web: not ported, they need a network |
+| `security-audit-swal-title-escaping.unit.php` | done: E 19.2 hostile names |
+| `security-hardening-files-updater.unit.php` | done: R formulas_go_out_as_text_and_come_back, a_copy_that_is_not_one_changes_nothing |
+| `security-hardening-network.unit.php` | done: R answers_of_strangers_are_read_with_care. Trailing-dot host alias: not applicable, no curl RESOLVE list |
+| `security-hardening-plugins.unit.php` | done: R percent_and_underscore_are_letters, a_copy_that_is_not_one_changes_nothing. Shared cover file: not applicable, each book has its own |
+| `security-hardening.spec.js` | done: E many books, a genre without a name, 19.2 hostile names, 2.3 |
+| `seo-audit.unit.php` | done: R languages_by_any_name, two_languages_joined_by_and. ISO codes, unknown gives none: not applicable, the desktop keeps names and unknown text |
+| `settings-themes-hardening.unit.php` | done: R settings_are_never_half_saved. Palette: not applicable, no accent colour |
+| `smoke-install.spec.js` | done: E 3.1-3.5 6.1-6.4, a genre without a name |
+| `stack-090-review-fixes.spec.js` | done: R each_word_keeps_its_own_rule |
+| `swal-books.spec.js` | done: E the form: no title, many books, 9.1 9.2, 18.2, 19.4, an empty code; malformed ISBN and leaving covered by books.spec.js. Volumes, copy state, "add copies" on a duplicate: not applicable |
+| `swal-settings-admin-tools.spec.js` | done: E 13.1-13.5 (deleting a shelf), 11.1. List of backups: not applicable, a backup is a file the person keeps |
+| `sweetalert2-comprehensive.spec.js` | done: E nothing in the archive goes without a yes, 13.1-13.5 |
+| `sweetalert2-popups.spec.js` | done: E 19.4, many books, nothing in the archive (each fails on a native dialog) |
+| `tinymce-url-prefix-299.spec.js` | done: E an address in a description stays as it was written |
+| `toggles-all.spec.js` | not applicable: there is no bulk-enrich switch, completing is a button |
+| `uppy-image-preview.spec.js` | done: E uppy-image-preview. Author photo: not applicable |
+| `user-import.spec.js` | done: R files_of_old_spreadsheets |
+| `uwe-412-followup.spec.js` | done: E 18.1 24.3... |
+| `z39-reicat-book-identifiers.unit.php` | not applicable: no BID, polo or level fields; partial save covered by R what_is_sent_changes_and_the_rest_stays |
+
+### `full-test.spec.js`, by number
+
+| test | where |
+|---|---|
+| `number` | outcome |
+| `2.2` | done: E 2.2 |
+| `2.3` | done: E 2.3 |
+| `3.1` | done: E 3.1-3.5 6.1-6.4 |
+| `3.2` | done: E 3.1-3.5 6.1-6.4 |
+| `3.4` | done: E 3.1-3.5 6.1-6.4 |
+| `3.5` | done: E 3.1-3.5 6.1-6.4 |
+| `3.3` | done: E 3.1-3.5 6.1-6.4. Three dependent selects: not applicable, one list of whole branches |
+| `4.1` | done: R looked_up_saved_and_not_twice; by click covered by books.spec.js "by ISBN" |
+| `4.2` | done: R looked_up_saved_and_not_twice; E what the catalogues say fills the form |
+| `4.3` | done: R looked_up_saved_and_not_twice; E the form: no title, a code already there |
+| `5.3` | done: R looked_up_saved_and_not_twice |
+| `5.4` | done: R looked_up_saved_and_not_twice |
+| `6.1` | done: E 3.1-3.5 6.1-6.4. Late answer of a cascade: not applicable |
+| `6.2` | done: E 3.1-3.5 6.1-6.4. Late answer of a cascade: not applicable |
+| `6.3` | done: E 3.1-3.5 6.1-6.4. Late answer of a cascade: not applicable |
+| `6.4` | done: E 3.1-3.5 6.1-6.4. Late answer of a cascade: not applicable |
+| `7.1` | done: E 7.1-7.6 |
+| `7.2` | done: E 7.1-7.6 |
+| `7.3` | done: E 7.1-7.6 |
+| `7.5` | done: E 7.1-7.6 |
+| `7.6` | done: E 7.1-7.6 |
+| `7.4` | done: R merging_people_and_publishers; E 7.1-7.6 |
+| `8.1` | done: E 8.1-8.4 |
+| `8.2` | done: E 8.1-8.4 |
+| `8.4` | done: E 8.1-8.4 |
+| `8.3` | done: R merging_people_and_publishers; E 8.1-8.4 |
+| `9.1` | done: E 9.1 9.2 |
+| `9.2` | done: E 9.1 9.2 (count of the result); the covers themselves in R covers_from_the_web, the recorded answers hold no picture |
+| `10.1` | done: E 10.1-10.3 |
+| `10.2` | done: E 10.1-10.3 |
+| `10.3` | done: E 10.1-10.3 |
+| `10.4` | done: R the_export_holds_the_books_chosen |
+| `11.1 (partial)` | done: E 11.1. Accent colour: not applicable |
+| `13.1` | done: R shelves_take_words; E 13.1-13.5 |
+| `13.2` | done: R shelves_take_words; E 13.1-13.5 |
+| `13.3` | done: E 13.1-13.5 |
+| `13.4` | done: E 13.1-13.5 |
+| `13.5` | done: E 13.1-13.5 |
+| `14.2 (partial)` | done: E 14.2-14.5 |
+| `14.3 (partial)` | done: E 14.2-14.5 |
+| `14.4` | done: E 14.2-14.5 |
+| `14.5` | done: R a_loan_past_its_date...; E 14.2-14.5 |
+| `16.2 (partial)` | done: R a_loan_past_its_date_keeps_its_copy_until_it_comes_back |
+| `17.1` | covered already by books.spec.js "search: title, author, keyword, phrase, filter" |
+| `17.2` | done: E 7.1-7.6; covered also by the same case of books.spec.js |
+| `17.3` | done: E 3.1-3.5 6.1-6.4 (last lines) |
+| `17.4` | done: E 17.4 18.14; R a_genre_answers_for_its_branch... |
+| `18.1` | done: E 18.1 24.3... |
+| `18.2` | done: E 18.2 |
+| `18.4` | done: E 18.4 |
+| `18.5` | done: E 18.5 the question mark, 18.5 the keys that are there |
+| `18.6` | done: E 18.6; the id column is empty by design, so the titles are compared |
+| `18.7` | done: R a_genre_answers_for_its_branch_and_goes_only_when_empty |
+| `18.9 (partial)` | done: E 18.1 24.3... (free text, not a list of six) |
+| `18.10` | done: R a_book_has_at_least_one_page_or_none_said |
+| `18.11` | done: R descriptions_become_plain |
+| `18.12` | done: R books_stand_by_the_surname_of_the_author |
+| `18.13` | done: E 3.1-3.5 6.1-6.4 (chip) |
+| `18.14 (partial)` | done: E 17.4 18.14 |
+| `18.16` | done: R a_genre_answers_for_its_branch_and_goes_only_when_empty |
+| `18.17` | done: R empty_is_not_a_value |
+| `18.19` | done: R empty_is_not_a_value |
+| `18.18` | done: R shelves_take_words |
+| `19.2` | done: E 19.2 |
+| `19.4` | done: E 19.4; codes freed: covered by library.rs deleted_books_go_to_the_trash_and_free_their_code |
+| `21.1 (partial)` | done: E 21.1-21.4. The LibraryThing heading and "Comme Neuf": not applicable, the condition is free text |
+| `21.2` | done: E 21.1-21.4. The LibraryThing heading and "Comme Neuf": not applicable, the condition is free text |
+| `21.3 (partial)` | done: E 21.1-21.4. The LibraryThing heading and "Comme Neuf": not applicable, the condition is free text |
+| `21.4 (partial)` | done: E 21.1-21.4. The LibraryThing heading and "Comme Neuf": not applicable, the condition is free text |
+| `23.1` | done: E 23.1-23.8 |
+| `23.3` | done: E 23.1-23.8 |
+| `23.4` | done: E 23.1-23.8 |
+| `23.5` | done: E 23.1-23.8 |
+| `23.6` | done: E 23.1-23.8 |
+| `23.7` | done: E 23.1-23.8 |
+| `23.2` | done: R several_authors_and_publishers |
+| `23.8` | done: R several_authors_and_publishers; E 23.1-23.8 (the publisher opens the list filtered by it) |
+| `23.9` | done: R several_authors_and_publishers; E 23.1-23.8 (the publisher opens the list filtered by it) |
+| `23.10 (partial)` | covered already by the page of e2e/lib.js, which fails on console and page errors |
+| `24.1 (partial)` | done: R empty_is_not_a_value |
+| `24.3` | done: E 18.1 24.3... |
+| `24.6` | done: E 18.1 24.3... |
+| `24.7` | done: E 18.1 24.3... |
+| `24.8` | done: E 18.1 24.3... |
+| `24.9` | done: E 18.1 24.3... |
+| `24.4` | done: E 24.4 the place takes 255 letters |
+| `24.5` | done: R empty_is_not_a_value |
+| `24.26` | done: E 24.26 (the note is left as typed), what the catalogues say fills the form. Import into a half-filled form: not applicable, the lookup comes before the form |
+
 ## PORT (75 files)
 
 | file | target | area | test cases to carry over |

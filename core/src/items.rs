@@ -130,13 +130,39 @@ pub fn from_musicbrainz(r: &Value) -> Option<Book> {
     b.contains_key("titolo").then_some(b)
 }
 
+const DZ: &str = "https://api.deezer.com";
+
+/// What Deezer knows of a record. Its date is that of the digital edition, so the year is left out.
+fn from_deezer(r: &Value) -> Option<Book> {
+    let mut b = Book::new();
+    put(&mut b, "titolo", s(&r["title"]));
+    let main: Vec<String> = list(&r["contributors"]).filter(|c| c["role"] == "Main").map(|c| s(&c["name"]).to_string()).collect();
+    let who = if main.is_empty() { vec![s(&r["artist"]["name"]).to_string()] } else { main };
+    credited(&mut b, who.into_iter().filter(|n| !n.is_empty() && n != "Various Artists"));
+    if !s(&r["label"]).is_empty() { b.insert("editori".into(), json!([s(&r["label"])])); }
+    b.insert("tipo_media".into(), json!("disco"));
+    put(&mut b, "parole_chiave", list(&r["genres"]["data"]).map(|g| s(&g["name"])).collect::<Vec<_>>().join(", "));
+    let time = |t: &Value| t["duration"].as_i64().unwrap_or(0);
+    let tracks: Vec<String> = list(&r["tracks"]["data"]).enumerate().map(|(i, t)| format!("{}. {} ({})", i + 1, s(&t["title"]), clock(time(t)))).collect();
+    if !tracks.is_empty() { b.insert("tracce".into(), json!(tracks.join("\n"))); }
+    let total: i64 = list(&r["tracks"]["data"]).map(time).sum();
+    if total > 0 { b.insert("durata_minuti".into(), json!((total + 30) / 60)); }
+    put(&mut b, "copertina_url", s(&r["cover_xl"]));
+    b.contains_key("titolo").then_some(b)
+}
+
 /// A large cover when the catalogue that knew the record had none.
 fn deezer(web: &dyn Fetch, b: &Book) -> Option<String> {
     let (title, who) = (s(b.get("titolo")?), b.get("autori").map(|a| s(&a[0]["nome"]).to_string()).unwrap_or_default());
-    let d = get_json(web, &format!("https://api.deezer.com/search/album?q={}&limit=10", enc(&format!("{who} {title}"))), None).ok()??;
-    let same = |a: &str, b: &str| text::fold(a) == text::fold(b);
+    let cover = |x: &Value| Some(s(&x["cover_xl"]).to_string()).filter(|u| !u.is_empty());
+    let by_code = b.get("ean").and_then(|e| get_json(web, &format!("{DZ}/album/upc:{}", s(e)), None).ok().flatten());
+    if let Some(u) = by_code.as_ref().and_then(cover) { return Some(u); }
+    let d = get_json(web, &format!("{DZ}/search/album?q={}&limit=10", enc(&format!("{who} {title}"))), None).ok()??;
+    // "London Calling (Remastered)" has the cover of "London Calling"
+    let bare = |t: &str| text::fold(t.split(" (").next().unwrap_or(t));
+    let same = |a: &str, b: &str| bare(a) == bare(b);
     let hit = list(&d["data"]).find(|x| same(s(&x["title"]), title) && (who.is_empty() || same(s(&x["artist"]["name"]), &who)))?;
-    Some(s(&hit["cover_xl"]).to_string()).filter(|u| !u.is_empty())
+    cover(hit)
 }
 
 // ---- Wikidata --------------------------------------------------------------
@@ -238,12 +264,19 @@ pub fn by_code(web: &dyn Fetch, code: &str, keys: &Keys) -> Res<Value> {
         (Some(e), Some(n)) => format!("barcode:{e} OR barcode:{n} OR barcode:0{n}"),
         _ => format!("catno:\"{}\"", text::trim(code).replace(['"', '\\'], "")),
     };
-    let found = get_json(web, &format!("{MB}?query={}&limit=1&fmt=json", enc(&q)), None).map_err(down)?.unwrap_or_default();
-    let id = s(&found["releases"][0]["id"]).to_string();
-    if id.is_empty() {
-        return Err(failed.map(down).unwrap_or_else(none));
-    }
-    let mut v = by_ref(web, &format!("musicbrainz:{id}"), keys)?;
+    let first = get_json(web, &format!("{MB}?query={}&limit=1&fmt=json", enc(&q)), None).map_err(down).and_then(|d| match s(&d.unwrap_or_default()["releases"][0]["id"]) {
+        "" => Err(none()),
+        id => by_ref(web, &format!("musicbrainz:{id}"), keys),
+    });
+    // MusicBrainz is often too busy to answer
+    let mut v = match (first, &ean) {
+        (Ok(v), _) => v,
+        (Err(e), Some(n)) => match get_json(web, &format!("{DZ}/album/upc:{n}"), None).ok().flatten().as_ref().and_then(from_deezer) {
+            Some(b) => answer(web, Some(b), "Deezer")?,
+            None => return Err(failed.map(down).unwrap_or(e)),
+        },
+        (Err(e), None) => return Err(failed.map(down).unwrap_or(e)),
+    };
     if let Some(e) = ean { v["libro"]["ean"] = json!(e); }
     Ok(v)
 }
@@ -256,6 +289,7 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
             answer(web, discogs(web, &format!("/releases/{i}"), t).map_err(down)?.as_ref().and_then(from_discogs), "Discogs")
         }
         Some(("musicbrainz", i)) if re!(r"\A[0-9a-f-]{36}\z").is_match(i) => answer(web, get_json(web, &format!("{MB}/{i}?inc=artists+labels+recordings+release-groups+genres&fmt=json"), None).map_err(down)?.as_ref().and_then(from_musicbrainz), "MusicBrainz"),
+        Some(("deezer", i)) if re!(r"\A\d{1,15}\z").is_match(i) => answer(web, get_json(web, &format!("{DZ}/album/{i}"), None).map_err(down)?.as_ref().and_then(from_deezer), "Deezer"),
         Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata"),
         _ => Err(none()),
     }
@@ -294,7 +328,12 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
             Ok(d) => for x in list(&d) {
                 out.push(json!({ "rif": format!("musicbrainz:{}", s(&x["id"])), "titolo": x["title"], "autore": mb_artists(x).collect::<Vec<_>>().join(", "), "editore": x["label-info"][0]["label"]["name"], "anno": year(s(&x["date"])), "formato": mb_format(x), "paese": x["country"], "numero_catalogo": x["label-info"][0]["catalog-number"], "fonte": "MusicBrainz" }));
             },
-            Err(e) => return Err(down(failed.unwrap_or(e))),
+            Err(e) => match get_json(web, &format!("{DZ}/search/album?q={}&limit=15", enc(&q)), None) {
+                Ok(Some(d)) if d["data"].is_array() => for x in list(&d["data"]) {
+                    out.push(json!({ "rif": format!("deezer:{}", x["id"]), "titolo": x["title"], "autore": x["artist"]["name"], "fonte": "Deezer" }));
+                },
+                _ => return Err(down(failed.unwrap_or(e))),
+            },
         }
     }
     // the fewer words that were not asked for, the nearer the item; ties keep the order of the catalogue

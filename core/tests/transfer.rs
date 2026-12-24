@@ -217,3 +217,31 @@ fn a_title_alone_is_not_added_twice() {
     // the same title by somebody is another book
     assert_eq!(import(&l, "", "titolo;autori\nSolo titolo;Bruno Neri\n")["nuovi"], 1);
 }
+#[test]
+fn a_backup_holds_no_keys_and_reads_nothing_outside() {
+    use std::io::{Read, Write};
+    let l = lib();
+    let id = l.book(json!({ "titolo": "Uno", "isbn13": "9788807900389" }));
+    l.put("/api/settings", json!({ "discogs_token": "SEGRETO-1", "google_key": "SEGRETO-2", "custom_key": "SEGRETO-3", "nome": "Casa" }));
+    let unzip = |b: &[u8]| {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b.to_vec())).unwrap();
+        (0..z.len()).map(|i| { let mut f = z.by_index(i).unwrap(); let mut v = vec![]; f.read_to_end(&mut v).unwrap(); (f.name().to_string(), v) }).collect::<Vec<_>>()
+    };
+    let files = unzip(&l.file("/api/backup"));
+    let db = &files[0].1;
+    assert!(!db.windows(7).any(|w| w == b"SEGRETO"), "the keys are not in the copy");
+    assert_eq!(l.get("/api/settings")["google_key"], "SEGRETO-2");
+    // the same copy, with a cover that points at another file of this computer
+    std::fs::write(l.1.join("privato.png"), PNG).unwrap();
+    let p = l.1.join("finto.db");
+    std::fs::write(&p, db).unwrap();
+    rusqlite::Connection::open(&p).unwrap().execute("UPDATE libri SET copertina = '../privato.png'", []).unwrap();
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    z.start_file(&files[0].0, zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(&std::fs::read(&p).unwrap()).unwrap();
+    let (s, v) = l.send("/api/restore", &z.finish().unwrap().into_inner());
+    assert_eq!(s, 200, "{v}");
+    assert!(l.get(&format!("/api/books/{id}"))["copertina"].is_null());
+    assert_eq!(unzip(&l.file("/api/backup")).len(), 1);
+    assert_eq!(l.get("/api/settings")["discogs_token"], "SEGRETO-1", "the keys of this computer stay");
+}
