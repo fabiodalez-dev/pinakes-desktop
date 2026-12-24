@@ -37,7 +37,7 @@ One folder, with the database `biblioteca.db` and the covers:
 - Windows: `%APPDATA%\it.fabiodalez.pinakes.desktop`
 - Linux: `~/.local/share/it.fabiodalez.pinakes.desktop`
 
-*Import and export → Save a copy* writes everything in one file, to keep elsewhere or to move to another computer. Personal API keys are left out of it.
+*Import and export → Save a copy* writes everything in one file, to keep elsewhere or to move to another computer. Personal API keys, and the address of your own service, are left out of it.
 
 ## Build
 

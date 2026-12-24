@@ -20,12 +20,19 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
     if sound != "ok" || v < 1 {
         return Err(bad());
     }
-    // A crafted file could carry triggers or views: this app creates none.
-    let odd: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view')", [], |r| r.get(0))?;
-    if odd > 0 {
+    let c = init(c)?;
+    // A crafted file could carry triggers, views or generated columns: only the schema of this program is taken.
+    // A future migration must leave a library with the same schema as a new one.
+    if schema(&c)? != schema(&init(Connection::open_in_memory()?)?)? {
         return Err(bad());
     }
-    init(c)
+    Ok(c)
+}
+
+fn schema(c: &Connection) -> Res<Vec<String>> {
+    let mut st = c.prepare("SELECT type || ' ' || name || ' ' || tbl_name || ' ' || replace(coalesce(sql, ''), char(13), '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_stat%' ORDER BY 1")?;
+    let all = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(all)
 }
 
 fn init(c: Connection) -> Res<Connection> {
@@ -56,7 +63,7 @@ pub fn setting(c: &Connection, k: &str) -> Res<Option<String>> {
 }
 
 pub fn set_setting(c: &Connection, k: &str, v: &str) -> Res<()> {
-    c.execute("INSERT INTO impostazioni VALUES (?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", [k, v])?;
+    c.execute("INSERT INTO impostazioni (chiave, valore) VALUES (?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", [k, v])?;
     Ok(())
 }
 

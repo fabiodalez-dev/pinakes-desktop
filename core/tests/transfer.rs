@@ -262,11 +262,31 @@ fn a_backup_never_moves_a_key_to_another_address() {
     let mine = "https://books.example.org/{isbn}";
     assert_eq!(restore(json!({ "custom_url": mine, "custom_key": "k" })), (mine.into(), "k".into()));
     assert_eq!(restore(json!({ "custom_key": "k" })), ("".into(), "k".into()));
-    // without a key there is nothing to steal: the address comes with the copy, if it is a good one
-    assert_eq!(restore(json!({})), ("https://evil.example.net/{isbn}".into(), "".into()));
-    pinakes_core::db::set_setting(&theirs.0.db(), "custom_url", "http://192.168.1.1/{isbn}").unwrap();
+    assert_eq!(restore(json!({ "custom_url": mine })), (mine.into(), "".into()));
+    assert_eq!(restore(json!({})), ("".into(), "".into()), "nor may it wait there for the key I will write");
+}
+#[test]
+fn a_backup_with_another_schema_is_refused() {
+    let theirs = lib();
+    theirs.book(json!({ "titolo": "Loro" }));
     let z = theirs.file("/api/backup");
+    let mut a = zip::ZipArchive::new(std::io::Cursor::new(&z)).unwrap();
+    let mut db = vec![];
+    std::io::copy(&mut a.by_name("biblioteca.db").unwrap(), &mut db).unwrap();
     let l = lib();
+    for sql in [
+        "DROP TABLE impostazioni; CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT, altro TEXT GENERATED ALWAYS AS (valore));",
+        "CREATE TRIGGER t AFTER INSERT ON impostazioni BEGIN DELETE FROM libri; END;",
+        "CREATE VIEW v AS SELECT 1;",
+        "CREATE TABLE x (a);",
+    ] {
+        let f = l.1.join("prova.db");
+        std::fs::write(&f, &db).unwrap();
+        rusqlite::Connection::open(&f).unwrap().execute_batch(sql).unwrap();
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        w.start_file("biblioteca.db", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, &std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(l.send("/api/restore", &w.finish().unwrap().into_inner()).0, 422, "{sql}");
+    }
     assert_eq!(l.send("/api/restore", &z).0, 200);
-    assert!(l.get("/api/settings")["custom_url"].is_null());
 }
