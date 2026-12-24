@@ -127,7 +127,7 @@ export const checkbox = (name, label, on) => h`<label class="check"><input type=
 /** Suggestions under a text input. What is typed is always accepted: suggestions only help. */
 export function suggest(input, source, pick) {
   const box = input.closest('.sugg'), ul = document.createElement('ul');
-  let n = 0, sel = -1, items = [], timer;
+  let n = 0, sel = -1, items = [], timer, leaving;
   ul.role = 'listbox'; ul.hidden = true; ul.id = `s${++seq}`; box.append(ul);
   Object.entries({ role: 'combobox', autocomplete: 'off', 'aria-expanded': 'false', 'aria-controls': ul.id, 'aria-autocomplete': 'list' }).forEach(([k, v]) => input.setAttribute(k, v));
   const close = () => { clearTimeout(timer); n++; ul.hidden = true; sel = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
@@ -144,8 +144,9 @@ export function suggest(input, source, pick) {
     ul.hidden = !items.length; input.setAttribute('aria-expanded', String(!!items.length));
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 120); });
-  input.addEventListener('focus', () => { if (!input.value) look(); });
-  input.addEventListener('blur', () => setTimeout(close, 120));
+  // who comes back before the list has closed keeps it: closing would also stop the search just begun
+  input.addEventListener('focus', () => { clearTimeout(leaving); if (!input.value) look(); });
+  input.addEventListener('blur', () => { clearTimeout(leaving); leaving = setTimeout(close, 120); });
   input.addEventListener('keydown', e => {
     if (ul.hidden) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : items.length + (sel < 0))) % items.length; mark(); }

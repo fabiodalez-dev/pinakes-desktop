@@ -303,6 +303,19 @@ test('13.1-13.5 a bookcase, a shelf, a book on it', async ({ app, lib }) => {
   expect((await lib.api('GET', '/books/' + id)).posizione_id).toBeNull();
 });
 
+// the list closes a moment after the field is left: that must not stop the search of who came back
+test('suggestions come for a field left and taken again at once', async ({ app, lib }) => {
+  for (const titolo of ['Ritrovabile', 'Un altro']) await lib.api('POST', '/books', { titolo });
+  await app.open('/prestiti');
+  await btn(app, 'Nuovo prestito').click();
+  await dlg(app).getByRole('combobox', { name: 'Libro' }).evaluate(i => {
+    i.focus(); i.blur(); i.focus();
+    i.value = 'ritrov'; i.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  // only the book that was asked for: the empty field had shown them all
+  await expect(dlg(app).getByRole('option')).toHaveText([/Ritrovabile/]);
+});
+
 // full-test 14.2-14.4, loan-reservation, nikola-loan-workflow, loans-120-boundaries B01 B28, multiple-copy-loans-238
 test('14.2-14.5 a loan from the page of the loans', async ({ app, lib }) => {
   const { id } = await lib.api('POST', '/books', { titolo: 'Prestabile', sottotitolo: 'Con il sottotitolo', copie_totali: 2 });
