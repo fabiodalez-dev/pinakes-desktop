@@ -16,6 +16,12 @@ impl Fetch for Fake {
     }
 }
 
+/// Wikidata gives ten answers a minute to a program that does not say where it comes from.
+#[test]
+fn the_program_says_who_it_is() {
+    assert!(scrape::UA.starts_with("PinakesDesktop/") && scrape::UA.contains("(https://"), "{}", scrape::UA);
+}
+
 /// A catalogue that asks for patience is no broken connection: the person is told to wait.
 #[test]
 fn too_many_requests() {

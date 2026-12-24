@@ -345,6 +345,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             })?;
             ok(settings(&app.db())?)
         }
+        ("GET", ["settings", "discogs"]) => {
+            let k = keys(app)?;
+            ok(json!({ "stato": k.discogs.map_or("assente", |t| items::token_state(&*app.web, &t)) }))
+        }
         ("GET", ["options"]) => {
             let c = app.db();
             ok(json!({ "lingue": lang::NATIVE, "media": media::TYPES, "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])?,

@@ -265,6 +265,36 @@ fn keys_stay_in_this_computer() {
     assert_eq!(l.get("/api/settings")["nome"], "Casa Rossi");
     let _ = App::open(&l.1).unwrap();
 }
+/// Wikidata says "too busy" inside an answer that looks good: that is not a film nobody knows.
+struct Busy(Mutex<u32>, u32);
+impl Fetch for Busy {
+    fn get(&self, url: &str, _: Key) -> Result<Page, String> {
+        let mut n = self.0.lock().unwrap();
+        *n += 1;
+        let v = if *n <= self.1 { json!({ "error": { "code": "cirrussearch-too-busy-error", "info": "Search is currently too busy." } }) }
+            else if url.contains("list=search") { json!({ "query": { "search": [{ "title": "Q596623" }] } }) }
+            else { json!({ "entities": { "Q596623": { "labels": { "it": { "value": "Il Gattopardo" } }, "claims": {} } } }) };
+        Ok(Page { status: 200, bytes: v.to_string().into_bytes() })
+    }
+}
+#[test]
+fn a_busy_wikidata_is_asked_again() {
+    let v = items::search(&Busy(Mutex::new(0), 1), "dvd", "Il gattopardo", &Keys::default()).unwrap();
+    assert_eq!(v["items"][0]["titolo"], "Il Gattopardo", "{v}");
+    let e = items::search(&Busy(Mutex::new(0), 99), "dvd", "Il gattopardo", &Keys::default()).unwrap_err();
+    assert_eq!(e.status, 502);
+}
+#[test]
+fn a_token_is_tried() {
+    let is = |a: Vec<(&'static str, u16, Value)>| items::token_state(&fake(a), "segreto");
+    assert_eq!(is(vec![("api.discogs.com", 200, json!({ "results": [] }))]), "ok");
+    assert_eq!(is(vec![("api.discogs.com", 401, json!({}))]), "rifiutato");
+    for s in [0, 429, 500] { assert_eq!(is(vec![("api.discogs.com", s, json!({}))]), "muto"); }
+    let w = fake(vec![("api.discogs.com", 200, json!({}))]);
+    items::token_state(&w, "segreto");
+    let asked = w.1.lock().unwrap();
+    assert!(asked.iter().all(|a| a.1 == "Discogs token=segreto" && !a.0.contains("segreto")), "never in the address: {asked:?}");
+}
 #[test]
 fn deezer_answers_when_musicbrainz_is_busy() {
     let album: Value = serde_json::from_slice(&std::fs::read(fixtures().join("api.deezer.com_album_upc_5099749534728")).unwrap()).unwrap();

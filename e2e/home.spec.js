@@ -149,6 +149,33 @@ test('a backup brings everything back', async ({ app, lib }) => {
   await app.toast('Biblioteca ripristinata');
   expect((await lib.api('GET', '/books')).total).toBe(n);
 });
+test('the Discogs token: where to get it, and whether it is good', async ({ app }) => {
+  await app.open('/aggiungi?tipo=disco');
+  await app.getByRole('link', { name: 'Aggiungi il token' }).click();
+  await app.evaluate(() => { window.open = u => { window.opened = u; }; });
+  await app.getByRole('button', { name: 'Crea il token sul sito di Discogs' }).click();
+  expect(await app.evaluate(() => window.opened)).toBe('https://www.discogs.com/settings/developers');
+  let stato, asked = 0;
+  await app.route('**/api/settings/discogs', r => { asked++; return r.fulfill({ json: { stato } }); });
+  for (const [k, w] of [['rifiutato', 'Discogs rifiuta il token'], ['muto', 'Discogs ora non risponde'], ['ok', 'Discogs accetta il token.']]) {
+    stato = k;
+    await app.getByLabel('Token di Discogs').fill('prova-' + k);
+    await app.locator('form button.p').click();
+    await app.toast(w);
+    await expect(app.getByLabel('Token di Discogs')).toHaveValue('prova-' + k);
+  }
+  // a token that did not change is not tried again
+  await app.getByLabel('Nome della biblioteca').fill('Casa');
+  await app.locator('form button.p').click();
+  await expect(app.locator('#toasts')).toContainText('Salvato.');
+  expect(asked).toBe(3);
+  await app.open('/aggiungi?tipo=disco');
+  await expect(app.getByRole('link', { name: 'Aggiungi il token' })).toHaveCount(0);
+  await app.open('/impostazioni');
+  await app.getByLabel('Token di Discogs').fill('');
+  await app.locator('form button.p').click();
+  await app.toast('Salvato.');
+});
 test('settings and the other languages', async ({ app }) => {
   await app.open('/impostazioni');
   await app.getByLabel('Token di Discogs').fill('abc'); await app.getByLabel('Nome della biblioteca').fill('Casa Rossi');

@@ -179,9 +179,29 @@ fn first_year(e: &Value) -> Option<i64> {
 fn label(e: &Value, l: &str) -> String {
     [l, "mul", "en", "it"].iter().map(|l| s(&e["labels"][*l]["value"])).find(|x| !x.is_empty()).unwrap_or("").into()
 }
+/// Whether Discogs takes the token. Its search is only for who has one.
+pub fn token_state(web: &dyn Fetch, token: &str) -> &'static str {
+    match discogs(web, "/database/search?type=release&per_page=1&q=a", token) {
+        Ok(Some(_)) => "ok",
+        Err(e) if e == "token" => "rifiutato",
+        _ => "muto",
+    }
+}
+
+/// Wikidata can say "too busy" with a good status: asked again a moment later, and never taken for "nothing found".
+fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
+    for turn in 0..3 {
+        if turn > 0 { std::thread::sleep(std::time::Duration::from_millis(700)); }
+        let d = get_json(web, &format!("{WD}{what}"), None)?.unwrap_or_default();
+        let code = s(&d["error"]["code"]);
+        if code == "ratelimited" { return Err("HTTP 429".into()); }
+        if !(code.contains("busy") || code == "maxlag" || code.starts_with("internal_api_error")) { return Ok(d); }
+    }
+    Err("HTTP 503".into())
+}
 fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
     if q.is_empty() { return Ok(json!({})); }
-    Ok(get_json(web, &format!("{WD}wbgetentities&ids={}&props={props}&languages={l}%7Cen%7Cit%7Cmul", q.join("%7C")), None)?.unwrap_or_default()["entities"].take())
+    Ok(wikidata(web, &format!("wbgetentities&ids={}&props={props}&languages={l}%7Cen%7Cit%7Cmul", q.join("%7C")))?["entities"].take())
 }
 
 fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
@@ -305,7 +325,7 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
     let l = if keys.lingua.is_empty() { "it" } else { keys.lingua.as_str() };
     if kind == "dvd" {
         // films, series, short, animated and documentary films
-        let d = get_json(web, &format!("{WD}query&list=search&srlimit=12&srsearch={}", enc(&format!("{q} haswbstatement:P31=Q11424|P31=Q5398426|P31=Q24862|P31=Q202866|P31=Q93204|P31=Q506240|P31=Q29168811|P31=Q1259759"))), None).map_err(down)?.unwrap_or_default();
+        let d = wikidata(web, &format!("query&list=search&srlimit=12&srsearch={}", enc(&format!("{q} haswbstatement:P31=Q11424|P31=Q5398426|P31=Q24862|P31=Q202866|P31=Q93204|P31=Q506240|P31=Q29168811|P31=Q1259759")))).map_err(down)?;
         let found: Vec<String> = list(&d["query"]["search"]).map(|x| s(&x["title"]).to_string()).filter(|i| i.starts_with('Q')).collect();
         let e = entities(web, &found, "labels%7Cclaims", l).map_err(down)?;
         let by: Vec<String> = found.iter().filter_map(|i| ids(&e[i], "P57").into_iter().next()).collect();

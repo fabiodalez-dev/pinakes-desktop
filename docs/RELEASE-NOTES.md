@@ -1,4 +1,4 @@
-Pinakes Desktop 0.1.2: when a catalogue receives too many searches in a short time, the application says to wait a minute, and no longer blames the connection. The library you already have stays as it is.
+Pinakes Desktop 0.1.3: the settings lead to the page where Discogs gives its free token, and say at once whether the token is good. Many films can be looked up one after the other, and a catalogue that is busy is asked again instead of being taken for one that knows nothing. The library you already have stays as it is.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 

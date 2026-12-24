@@ -190,14 +190,20 @@ export async function settings(el) {
   const s = await get('/settings');
   put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
     <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
-    <fieldset><legend>${t('Cataloghi')}</legend><p>${t('Interrogo Open Library, il Servizio Bibliotecario Nazionale e le biblioteche nazionali di Francia, Germania e Svezia; se nessuno conosce il libro, anche Library of Congress, K10plus e BIBSYS. Per i dischi MusicBrainz e Deezer, per i film Wikidata e Wikipedia. Non serve nessun account.')}</p><br><div class="griglia">${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('Facoltativa: aggiunge Google Books alle fonti'), attrs: 'autocomplete="off"' })}${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('Facoltativo: cerca i dischi prima su Discogs. Si crea gratis nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off"' })}${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Facoltativa: un servizio che risponde in JSON') })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off"' })}</div></fieldset>
+    <fieldset><legend>${t('Cataloghi')}</legend><p>${t('Interrogo Open Library, il Servizio Bibliotecario Nazionale e le biblioteche nazionali di Francia, Germania e Svezia; se nessuno conosce il libro, anche Library of Congress, K10plus e BIBSYS. Per i dischi MusicBrainz e Deezer, per i film Wikidata e Wikipedia. Non serve nessun account.')}</p><br><div class="griglia">${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('Facoltativa: aggiunge Google Books alle fonti'), attrs: 'autocomplete="off"' })}${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('Facoltativo: cerca i dischi prima su Discogs. Si crea gratis nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off"' })}${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Facoltativa: un servizio che risponde in JSON') })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off"' })}</div><button type="button" class="link" id="token">${t('Crea il token sul sito di Discogs')}</button></fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
+  $('#token', el).onclick = () => openLink('https://www.discogs.com/settings/developers');
   $('form', el).onsubmit = async e => {
     e.preventDefault();
-    try { await api('PUT', '/settings', values(e.target)); await restart(); toast(t('Salvato.')); } catch (x) { const { showError } = await import('./lib.js'); showError(e.target, x); }
+    const v = values(e.target), fresh = v.discogs_token?.trim() && v.discogs_token.trim() !== s.discogs_token;
+    try {
+      await api('PUT', '/settings', v); await restart(); toast(t('Salvato.'));
+      // a wrong token is told here, not at the next record
+      if (fresh) { const k = (await get('/settings/discogs')).stato; toast(k === 'ok' ? t('Discogs accetta il token.') : k === 'rifiutato' ? t('Discogs rifiuta il token: controlla di averlo copiato intero.') : t('Il token è salvato, ma Discogs ora non risponde: non ho potuto provarlo.'), k !== 'ok'); }
+    } catch (x) { const { showError } = await import('./lib.js'); showError(e.target, x); }
   };
 }
 export async function trash(el) {

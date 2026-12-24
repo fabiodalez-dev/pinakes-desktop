@@ -225,6 +225,7 @@ let draft = null;
 export async function add(el, _m, q) {
   const wish = q.get('desiderio') === '1', kind = ['disco', 'dvd'].includes(q.get('tipo')) ? q.get('tipo') : 'libro';
   const to = k => '#/aggiungi?' + new URLSearchParams({ ...(k === 'libro' ? {} : { tipo: k }), ...(wish ? { desiderio: 1 } : {}) });
+  const hint = kind === 'disco' && !(await get('/settings')).discogs_token;
   const X = {
     libro: [t('Aggiungi un libro'), t('Scrivi o leggi con un lettore di codici a barre l’ISBN sul retro del libro, oppure cerca il titolo.'), t('ISBN, titolo o autore')],
     disco: [t('Aggiungi un disco'), t('CD, vinili e cassette: il codice a barre, il numero di catalogo sul dorso, oppure artista e titolo.'), t('Codice a barre, catalogo, artista o titolo')],
@@ -232,7 +233,7 @@ export async function add(el, _m, q) {
   }[kind];
   put(el, h`<div class="testa"><div><h1>${wish ? t('Aggiungi un desiderio') : X[0]}</h1><p>${X[1]}</p></div><a class="b" href="#/nuovo?${new URLSearchParams({ ...(kind === 'libro' ? {} : { tipo: kind }), ...(wish ? { desiderio: 1 } : {}) })}">${t('Inserisci a mano')}</a></div>
     <div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}</div>
-    <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" autofocus autocomplete="off" placeholder="${X[2]}"></label><button class="b p">${t('Cerca')}</button></form><div id="ris" aria-live="polite"></div>`);
+    <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" autofocus autocomplete="off" placeholder="${X[2]}"></label><button class="b p">${t('Cerca')}</button></form>${hint ? h`<p>${t('Con un token gratuito cerco i dischi prima su Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>` : ''}<div id="ris" aria-live="polite"></div>`);
   const f = $('form', el), box = $('#ris', el);
   let run = 0, asking = null;
   const lookup = async (code, rif) => {

@@ -17,7 +17,7 @@ pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, key: Key) -> Result<Page, String>;
 }
 
-const UA: &str = concat!("PinakesDesktop/", env!("CARGO_PKG_VERSION"));
+pub const UA: &str = concat!("PinakesDesktop/", env!("CARGO_PKG_VERSION"), " (https://github.com/fabiodalez-dev/Pinakes)");
 const MAX: u64 = 10 * 1024 * 1024;
 
 pub struct Web(ureq::Agent, Mutex<HashMap<String, Instant>>);

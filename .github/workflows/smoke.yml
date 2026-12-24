@@ -84,4 +84,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -sS -m 40 'http://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&maximumRecords=1&recordSchema=marcxml&query=pica.isb%3D9783518188132' | head -c 1500
+          curl -sS -m 40 'http://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&maximumRecords=1&recordSchema=marcxml&query=pica.isb%3D9783518188132' -o k10plus.xml || echo '::warning::K10plus does not answer'
+          head -c 1500 k10plus.xml || true
