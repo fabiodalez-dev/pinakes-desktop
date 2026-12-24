@@ -1,0 +1,198 @@
+//! Labels for spines and shelves as a PDF in real millimetres: one a page for a label printer, or
+//! many on an A4 sheet of stickers.
+use crate::{catalog, db, isbn, text, App, Error, Reply, Req, Res};
+use krilla::{geom::{PathBuilder, Point, Rect}, num::NormalizedF32, page::PageSettings, paint::Fill, color::rgb, surface::Surface, text::{Font, TextDirection}, Document};
+use serde_json::{json, Value};
+
+const REGULAR: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+const BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
+const MM: f32 = 72.0 / 25.4;
+
+/// Name, width, height, then for a sheet: columns, rows, left and top margin, gap between columns.
+type Shape = (&'static str, f32, f32, Option<(usize, usize, f32, f32, f32)>);
+/// The six sizes Pinakes offers, then the sticker sheets sold for home printers (all A4).
+pub const SHAPES: [Shape; 12] = [
+    ("25x38", 25.0, 38.0, None), ("50x25", 50.0, 25.0, None), ("70x36", 70.0, 36.0, None), ("25x40", 25.0, 40.0, None), ("34x48", 34.0, 48.0, None), ("52x30", 52.0, 30.0, None),
+    ("a4-3x8", 70.0, 36.0, Some((3, 8, 0.0, 4.5, 0.0))), ("a4-3x7", 63.5, 38.1, Some((3, 7, 7.2, 15.15, 2.55))), ("a4-2x7", 99.1, 38.1, Some((2, 7, 4.65, 15.15, 2.5))),
+    ("a4-4x10", 52.5, 29.7, Some((4, 10, 0.0, 0.0, 0.0))), ("a4-5x13", 38.1, 21.2, Some((5, 13, 4.7, 10.7, 2.5))), ("a4-4x12", 45.7, 21.2, Some((4, 12, 9.85, 21.3, 2.5))),
+];
+
+enum Block { Text(String, bool), Bars(Vec<u8>) }
+/// What a label says, each line with its share of the height.
+type Label = Vec<(Block, f32)>;
+
+/// The bars a reader understands: the ISBN when there is one, else the number of the item here.
+pub fn bars(b: &Value) -> (String, Vec<u8>) {
+    let code = b["isbn13"].as_str().or(b["ean"].as_str()).filter(|c| c.len() == 13).map(String::from).or_else(|| b["isbn10"].as_str().and_then(isbn::to13));
+    // EAN13 takes the twelve digits and adds the check digit itself
+    if let Some((c, e)) = code.and_then(|c| barcoders::sym::ean13::EAN13::new(&c[..12]).ok().map(|e| (c, e))) {
+        return (c, e.encode());
+    }
+    let own = format!("LIB-{:06}", b["id"].as_i64().unwrap_or(0));
+    let e = barcoders::sym::code128::Code128::new(format!("\u{181}{own}")).map(|e| e.encode()).unwrap_or_default();
+    (own, e)
+}
+
+fn place(b: &Value) -> String {
+    let p = b["posizione"].as_str().unwrap_or("");
+    match b["posizione_progressiva"].as_i64() { Some(n) if !p.is_empty() => format!("{p} · {n}"), _ => p.into() }
+}
+
+fn book(b: &Value, show: &dyn Fn(&str) -> bool, name: &str) -> Label {
+    let mut l: Label = vec![];
+    let mut add = |on: bool, t: String, bold: bool, w: f32| if on && !t.is_empty() { l.push((Block::Text(t, bold), w)) };
+    add(show("nome"), text::collapse(name), true, 0.8);
+    let title = [b["titolo"].as_str().filter(|_| show("titolo")), b["sottotitolo"].as_str().filter(|_| show("sottotitolo"))];
+    add(true, title.into_iter().flatten().collect::<Vec<_>>().join(" — "), true, 1.5);
+    let who: Vec<&str> = b["autori"].as_array().into_iter().flatten().filter(|a| a["ruolo"] == "principale").filter_map(|a| a["nome"].as_str()).collect();
+    let by = [who.join(", "), b["editori"][0]["nome"].as_str().unwrap_or("").to_string()];
+    add(show("autore"), by.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" — "), false, 1.0);
+    if show("codice") {
+        let (c, e) = bars(b);
+        if !e.is_empty() { l.push((Block::Bars(e), 3.0)) }
+        l.push((Block::Text(c, false), 0.7));
+    }
+    let mut add = |on: bool, t: String, bold: bool, w: f32| if on && !t.is_empty() { l.push((Block::Text(t, bold), w)) };
+    add(show("dewey"), b["classificazione_dewey"].as_str().map(|d| format!("Dewey {d}")).unwrap_or_default(), false, 0.7);
+    add(show("posizione"), place(b), true, 1.0);
+    l
+}
+
+struct Fonts(Font, Font, ttf_parser::Face<'static>, ttf_parser::Face<'static>);
+
+impl Fonts {
+    fn new() -> Option<Self> {
+        Some(Fonts(Font::new(REGULAR.to_vec().into(), 0)?, Font::new(BOLD.to_vec().into(), 0)?, ttf_parser::Face::parse(REGULAR, 0).ok()?, ttf_parser::Face::parse(BOLD, 0).ok()?))
+    }
+    fn width(&self, t: &str, bold: bool, size: f32) -> f32 {
+        let f = if bold { &self.3 } else { &self.2 };
+        t.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).unwrap_or(1200) as f32).sum::<f32>() / f.units_per_em() as f32 * size
+    }
+    /// Breaks between words, and inside one only when it is longer than the line.
+    fn wrap(&self, t: &str, bold: bool, size: f32, max: f32) -> Vec<String> {
+        let mut out: Vec<String> = vec![String::new()];
+        for w in t.split_whitespace() {
+            let last = out.last_mut().unwrap();
+            let joined = if last.is_empty() { w.to_string() } else { format!("{last} {w}") };
+            if self.width(&joined, bold, size) <= max { *last = joined; continue }
+            if !last.is_empty() { out.push(String::new()) }
+            for c in w.chars() {
+                let last = out.last_mut().unwrap();
+                if !last.is_empty() && self.width(&format!("{last}{c}"), bold, size) > max { out.push(c.into()) } else { last.push(c) }
+            }
+        }
+        out
+    }
+    /// The largest size at which the text stays in its box.
+    fn fit(&self, t: &str, bold: bool, w: f32, h: f32) -> (f32, Vec<String>) {
+        let mut size = (h * 0.8).min(28.0);
+        loop {
+            let l = self.wrap(t, bold, size, w);
+            let whole = t.split_whitespace().all(|x| self.width(x, bold, size) <= w);
+            if (l.len() as f32 * size * 1.18 <= h && (whole || size <= 5.0)) || size <= 3.0 { return (size, l) }
+            size -= 0.25;
+        }
+    }
+}
+
+fn draw(s: &mut Surface, f: &Fonts, l: &Label, x: f32, y: f32, w: f32, h: f32) {
+    let pad = (w.min(h) * 0.06).clamp(1.0 * MM, 3.0 * MM);
+    let (x, mut y, w, h) = (x + pad, y + pad, w - pad * 2.0, h - pad * 2.0);
+    let gap = h * 0.03;
+    let free = h - gap * (l.len().max(1) - 1) as f32;
+    let total: f32 = l.iter().map(|b| b.1).sum();
+    for (b, weight) in l {
+        let bh = free * weight / total;
+        match b {
+            Block::Text(t, bold) => {
+                let (size, lines) = f.fit(t, *bold, w, bh);
+                let step = size * 1.18;
+                let max = ((bh / step).floor() as usize).max(1);
+                let mut top = y + (bh - step * lines.len().min(max) as f32) / 2.0 + size * 0.93;
+                for line in lines.iter().take(max) {
+                    let at = x + (w - f.width(line, *bold, size)) / 2.0;
+                    s.draw_text(Point::from_xy(at, top), if *bold { f.1.clone() } else { f.0.clone() }, size, line, false, TextDirection::Auto);
+                    top += step;
+                }
+            }
+            Block::Bars(e) => {
+                // ten empty modules on each side: without them a reader sees nothing
+                let m = w / (e.len() + 20) as f32;
+                let mut p = PathBuilder::new();
+                let mut i = 0;
+                while i < e.len() {
+                    let n = e[i..].iter().take_while(|v| **v == 1).count();
+                    if n > 0 { if let Some(r) = Rect::from_xywh(x + (10 + i) as f32 * m, y, n as f32 * m, bh) { p.push_rect(r) } }
+                    i += n.max(1);
+                }
+                if let Some(p) = p.finish() { s.draw_path(&p) }
+            }
+        }
+        y += bh + gap;
+    }
+}
+
+pub fn pdf(app: &App, r: &Req) -> Res<Reply> {
+    let c = app.db();
+    let bad = |k: &str| Error::new(422, "Valore non valido.").with(json!({ "field": k }));
+    let (w, h, sheet) = match r.q("misura") {
+        "" => (25.0, 38.0, None),
+        "altra" => {
+            let n = |k: &str| r.q(k).replace(',', ".").parse::<f32>().ok().filter(|v| (10.0..=200.0).contains(v)).ok_or_else(|| Error::new(422, "Scegli misure tra 10 e 200 millimetri.").with(json!({ "field": k })));
+            (n("larghezza")?, n("altezza")?, None)
+        }
+        n => SHAPES.iter().find(|s| s.0 == n).map(|s| (s.1, s.2, s.3)).ok_or_else(|| bad("misura"))?,
+    };
+    let labels: Vec<Label> = if r.q("cosa") == "scaffali" {
+        let only: Vec<&str> = r.q("ids").split(',').filter(|s| !s.is_empty()).collect();
+        catalog::entities(&c, "shelves", "")?["items"].as_array().unwrap().iter().filter(|p| only.is_empty() || only.contains(&p["id"].to_string().as_str())).map(|p| {
+            let t = |k: &str| p[k].as_str().unwrap_or("").to_string();
+            [(t("stanza"), false, 0.8), (t("scaffale"), true, 1.8), (t("mensola"), true, 1.2)].into_iter().filter(|x| !x.0.is_empty()).map(|(t, b, w)| (Block::Text(t, b), w)).collect()
+        }).collect()
+    } else {
+        let show = |k: &str| r.query.get("mostra").is_none_or(|m| m.split(',').any(|x| x == k));
+        let name = db::setting(&c, "nome")?.unwrap_or_default();
+        catalog::list(&c, r, true)?["items"].as_array().unwrap().iter().filter(|b| b["is_desiderata"] != 1).flat_map(|b| {
+            let n = if r.q("copie") == "1" { b["copie_totali"].as_i64().unwrap_or(1).max(1) } else { 1 };
+            (0..n).map(|_| book(b, &show, &name)).collect::<Vec<_>>()
+        }).filter(|l| !l.is_empty()).collect()
+    };
+    if labels.is_empty() {
+        return Err(Error::new(422, "Non c'è nessuna etichetta da stampare."));
+    }
+    if labels.len() > 10_000 {
+        return Err(Error::new(422, "Troppe etichette in una volta: scegli meno libri."));
+    }
+    let oops = || Error::new(500, "Operazione non riuscita.");
+    let f = Fonts::new().ok_or_else(oops)?;
+    let mut doc = Document::new();
+    let black = || Some(Fill { paint: rgb::Color::new(0, 0, 0).into(), opacity: NormalizedF32::ONE, rule: Default::default() });
+    match sheet {
+        None => for l in &labels {
+            let mut p = doc.start_page_with(PageSettings::from_wh(w * MM, h * MM).ok_or_else(oops)?);
+            let mut s = p.surface();
+            s.set_fill(black());
+            draw(&mut s, &f, l, 0.0, 0.0, w * MM, h * MM);
+            s.finish();
+            p.finish();
+        },
+        Some((cols, rows, left, top, gap)) => {
+            // a sheet already begun: the first free sticker is not always the first one
+            let skip = r.q("salta").parse::<usize>().unwrap_or(0).min(cols * rows - 1);
+            let cells: Vec<Option<&Label>> = std::iter::repeat_n(None, skip).chain(labels.iter().map(Some)).collect();
+            for page in cells.chunks(cols * rows) {
+                let mut p = doc.start_page_with(PageSettings::from_wh(210.0 * MM, 297.0 * MM).ok_or_else(oops)?);
+                let mut s = p.surface();
+                s.set_fill(black());
+                for (i, l) in page.iter().enumerate() {
+                    let Some(l) = l else { continue };
+                    draw(&mut s, &f, l, (left + (i % cols) as f32 * (w + gap)) * MM, (top + (i / cols) as f32 * h) * MM, w * MM, h * MM);
+                }
+                s.finish();
+                p.finish();
+            }
+        }
+    }
+    let bytes = doc.finish().map_err(|_| oops())?;
+    Ok(Reply::File { name: format!("etichette-{}.pdf", catalog::today()), mime: "application/pdf".into(), bytes })
+}

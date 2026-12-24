@@ -1,0 +1,13 @@
+[package]
+name = "pinakes-devserver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Test-only server: the same library and interface in a browser, on 127.0.0.1"
+
+[dependencies]
+pinakes-core = { path = "../core" }
+serde_json.workspace = true
+tiny_http = "0.12"

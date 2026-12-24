@@ -1,0 +1,28 @@
+// Every sentence of the interface and of the library exists in every language, with its blanks.
+import { readdirSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const root = new URL('..', import.meta.url).pathname, read = p => readFileSync(root + p, 'utf8');
+const all = (re, s) => [...s.matchAll(re)].map(m => m[1].replace(/\\'/g, "'"));
+const keys = new Set();
+for (const f of readdirSync(root + 'ui/js')) {
+  const s = read('ui/js/' + f);
+  all(/\bt\('((?:[^'\\]|\\.)*)'/g, s).forEach(k => keys.add(k));
+  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND) = \{(.*?)\};/gs)) all(/'([A-Z][^']*)'/g, m[1]).forEach(k => keys.add(k));
+  for (const m of s.matchAll(/fixed\(\[(.*?)\]/g)) all(/'([^']*)'/g, m[1]).forEach(k => keys.add(k));
+  all(/\|\| '([A-Z]\w+)'/g, s).forEach(k => keys.add(k));
+}
+for (const f of readdirSync(root + 'core/src').filter(f => f.endsWith('.rs'))) {
+  const s = read('core/src/' + f);
+  // messages are the capitalised sentences given to the two error makers, also through an if
+  for (const m of s.matchAll(/(?:Error::new\(\d+,|\(\d{3},|\bbad\(|"avviso":)([^;]{0,400})/g)) all(/"([A-Z][^"\\]*[ ][^"\\]*)"/g, m[1]).filter(k => !/^(SELECT|INSERT|UPDATE|DELETE) /.test(k)).forEach(k => keys.add(k));
+}
+const blanks = s => (s.match(/\{\w+\}/g) || []).sort().join();
+
+for (const l of ['en', 'fr', 'de', 'da']) test(`all sentences are in ${l}`, () => {
+  const w = JSON.parse(read(`ui/i18n/${l}.json`));
+  assert.deepEqual([...keys].filter(k => !w[k]), [], 'missing');
+  assert.deepEqual(Object.keys(w).filter(k => blanks(k) !== blanks(w[k])), [], 'blanks');
+  assert.deepEqual(Object.keys(w).filter(k => !keys.has(k)), [], 'no longer used');
+});

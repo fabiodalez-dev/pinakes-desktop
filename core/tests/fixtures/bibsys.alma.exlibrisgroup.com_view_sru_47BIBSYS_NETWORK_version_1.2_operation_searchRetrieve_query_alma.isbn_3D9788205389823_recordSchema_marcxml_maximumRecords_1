@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+  <version>1.2</version>
+  <numberOfRecords>1</numberOfRecords>
+  <records>
+    <record>
+      <recordSchema>marcxml</recordSchema>
+      <recordPacking>xml</recordPacking>
+      <recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <leader>02284cam a2200481 c 4500</leader>
+          <controlfield tag="001">990925880184702201</controlfield>
+          <controlfield tag="005">20260903170911.0</controlfield>
+          <controlfield tag="007">ta</controlfield>
+          <controlfield tag="007">cr||||||||||||</controlfield>
+          <controlfield tag="008">150915s2009    no#||||| |||||000|0|nob|^</controlfield>
+          <datafield ind1=" " ind2=" " tag="020">
+            <subfield code="a">9788205389823</subfield>
+            <subfield code="q">ib.</subfield>
+            <subfield code="c">Nkr 429.00</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="035">
+            <subfield code="a">092588018-47bibsys_network</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="035">
+            <subfield code="a">(NO-TrBIB)092588018</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="035">
+            <subfield code="a">(NO-OsBA)0246958</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="035">
+            <subfield code="a">(NO-TrBIB)151632510</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="040">
+            <subfield code="a">NO-OsNB</subfield>
+            <subfield code="b">nob</subfield>
+            <subfield code="e">katreg</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="041">
+            <subfield code="h">swe</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="042">
+            <subfield code="a">norbibl</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="044">
+            <subfield code="c">no</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="080">
+            <subfield code="a">641.5</subfield>
+          </datafield>
+          <datafield ind1="7" ind2="4" tag="082">
+            <subfield code="a">641.5</subfield>
+            <subfield code="q">NO-OsNB</subfield>
+            <subfield code="2">5/nor</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="100">
+            <subfield code="a">Bergenström, Anna</subfield>
+            <subfield code="d">1940-</subfield>
+            <subfield code="0">(NO-TrBIB)90264884</subfield>
+          </datafield>
+          <datafield ind1="1" ind2="0" tag="245">
+            <subfield code="a">Under valnøttreet</subfield>
+            <subfield code="c">Anna Bergenström, Fanny Bergenström ; oversettelse: Ann Høydalsnes</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="246">
+            <subfield code="a">Under valnötsträdet</subfield>
+            <subfield code="i">Originaltittel</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="260">
+            <subfield code="a">Oslo</subfield>
+            <subfield code="b">Gyldendal</subfield>
+            <subfield code="c">2009</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="300">
+            <subfield code="a">429 s.</subfield>
+            <subfield code="b">ill.</subfield>
+            <subfield code="c">26 cm</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="500">
+            <subfield code="a">Undertittel på omslaget: De beste råvarene, retter fra hele verden</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="533">
+            <subfield code="a">Elektronisk reproduksjon</subfield>
+            <subfield code="b">[Norge]</subfield>
+            <subfield code="c">Nasjonalbiblioteket Digital</subfield>
+            <subfield code="d">2015-08-20</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="583">
+            <subfield code="a">Langtidslagret</subfield>
+            <subfield code="b">aa</subfield>
+            <subfield code="c">2026</subfield>
+            <subfield code="d">permanent</subfield>
+            <subfield code="2">spanor</subfield>
+            <subfield code="5">NO-OsNB</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="653">
+            <subfield code="a">kokebøker</subfield>
+            <subfield code="a">matoppskrifter</subfield>
+            <subfield code="a">råvarer</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="700">
+            <subfield code="a">Høydalsnes, Ann</subfield>
+            <subfield code="4">trl</subfield>
+          </datafield>
+          <datafield ind1="1" ind2=" " tag="700">
+            <subfield code="a">Bergenström, Fanny</subfield>
+            <subfield code="0">(NO-TrBIB)90879213</subfield>
+          </datafield>
+          <datafield ind1="0" ind2=" " tag="740">
+            <subfield code="a">De beste råvarene, retter fra hele verden</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Forlagets beskrivelse (lang)</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/content/?isbn=9788205389823</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Omslagsbilde</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/files/images/large/3/2/9788205389823.jpg</subfield>
+            <subfield code="q">image/jpeg</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Originalt bilde</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/files/images/original/3/2/9788205389823.jpg</subfield>
+            <subfield code="q">image/jpeg</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Forlagets beskrivelse (kort)</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/?isbn=8205389829</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Omslagsbilde</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/files/images/small/3/2/9788205389823.jpg</subfield>
+            <subfield code="q">image/jpeg</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="1" tag="856">
+            <subfield code="3">Fulltekst</subfield>
+            <subfield code="u">https://urn.nb.no/URN:NBN:no-nb_digibok_2015082048007</subfield>
+            <subfield code="y">Nettbiblioteket</subfield>
+            <subfield code="z">Digital representasjon</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="2" tag="856">
+            <subfield code="3">Forlagets beskrivelse (kort)</subfield>
+            <subfield code="u">https://contents.bibs.aws.unit.no/?isbn=9788205389823</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_UBA</subfield>
+            <subfield code="6">990925880184702209</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_GLOMDAL</subfield>
+            <subfield code="6">999919680791902299</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_UBTO</subfield>
+            <subfield code="6">990925880184702205</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_HIB</subfield>
+            <subfield code="6">999919809842602221</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_NB</subfield>
+            <subfield code="6">990925880184702202</subfield>
+            <subfield code="9">D</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1="0" ind2="1" tag="852">
+            <subfield code="a">47BIBSYS_NTNU_UB</subfield>
+            <subfield code="6">990925880184702203</subfield>
+            <subfield code="9">P</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="901">
+            <subfield code="a">90</subfield>
+          </datafield>
+          <datafield ind1=" " ind2=" " tag="913">
+            <subfield code="a">Norbok</subfield>
+            <subfield code="b">NB</subfield>
+          </datafield>
+          <datafield ind1="4" ind2="1" tag="940">
+            <subfield code="3">Fulltekst</subfield>
+            <subfield code="u">https://urn.nb.no/URN:NBN:no-nb_digibok_2015082048007</subfield>
+            <subfield code="y">Nettbiblioteket</subfield>
+            <subfield code="z">Digital representasjon</subfield>
+            <subfield code="5">Felt for visning av Nettbibliotek-lenker i Oria</subfield>
+          </datafield>
+        </record>
+      </recordData>
+      <recordIdentifier>990925880184702201</recordIdentifier>
+      <recordPosition>1</recordPosition>
+    </record>
+  </records>
+  <extraResponseData xmlns:xb="http://www.exlibris.com/repository/search/xmlbeans/">
+    <xb:exact>true</xb:exact>
+    <xb:responseDate>2026-12-24T13:28:31+0100</xb:responseDate>
+  </extraResponseData>
+</searchRetrieveResponse>

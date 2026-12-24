@@ -1,0 +1,416 @@
+//! One in-process entry point for the interface: method + path -> reply.
+use crate::{catalog, db, dewey, exchange, isbn, items, labels, lang, media, scrape, App, Error, Reply, Req, Res};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
+/// Settings the interface may write.
+const SETTINGS: [&str; 9] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "giorni_prestito", "ultimo_backup"];
+const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
+
+fn ok(v: Value) -> Res<Reply> {
+    Ok(Reply::Json(200, v))
+}
+fn not_found() -> Error {
+    Error::new(404, "Elemento non trovato.")
+}
+fn num(s: &str) -> Res<i64> {
+    s.parse().map_err(|_| not_found())
+}
+
+/// Runs one change as a whole: it is either all kept or all undone.
+fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
+    let c = app.db();
+    let t = c.unchecked_transaction()?;
+    let v = f(&t)?;
+    t.commit()?;
+    Ok(v)
+}
+
+fn settings(c: &Connection) -> Res<Value> {
+    let mut v = json!({});
+    for k in SETTINGS {
+        v[k] = json!(db::setting(c, k)?);
+    }
+    Ok(v)
+}
+
+fn drop_cover(app: &App, name: Option<&str>) {
+    if let Some(n) = name.filter(|n| exchange::safe_name(n)) {
+        let _ = std::fs::remove_file(app.dir.join("copertine").join(n));
+    }
+}
+
+fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
+    if bytes.len() > 10 * 1024 * 1024 {
+        return Err(Error::new(413, "L'immagine supera i 10 MB."));
+    }
+    let (ext, _) = scrape::image_kind(bytes).ok_or_else(|| Error::new(422, "Il file non è un'immagine JPEG, PNG, GIF o WebP."))?;
+    let old = catalog::get(&app.db(), id)?;
+    let name = format!("{id}-{}.{ext}", chrono::Utc::now().timestamp_micros());
+    std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
+    let saved = tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", params![name, id])?));
+    if !matches!(saved, Ok(1)) {
+        drop_cover(app, Some(&name));
+        saved?;
+        return Err(not_found());
+    }
+    drop_cover(app, old["copertina"].as_str());
+    catalog::get(&app.db(), id)
+}
+
+/// Saves a book and then, outside the transaction, its cover. A cover that cannot be
+/// downloaded is a warning: the book is already safe.
+fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
+    let id = tx(app, |c| catalog::save(c, id, b))?;
+    let mut warn = Value::Null;
+    if let Some(u) = b["copertina_url"].as_str().filter(|u| !u.is_empty()) {
+        if let Err(e) = scrape::cover(&*app.web, u).and_then(|i| set_cover(app, id, &i)) {
+            warn = json!(e.msg);
+        }
+    }
+    let mut v = catalog::get(&app.db(), id)?;
+    if !warn.is_null() {
+        v["avviso"] = warn;
+    }
+    Ok(v)
+}
+
+fn keys(app: &App) -> Res<scrape::Keys> {
+    let c = app.db();
+    let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty())) };
+    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")? })
+}
+
+/// Fills the gaps of an item from the catalogues. What is already written stays.
+/// With `by_title` an item without a code, or with one nobody knows, is looked for by its title.
+fn enrich(app: &App, id: i64, by_title: bool) -> Res<Value> {
+    let (web, k) = (&*app.web, keys(app)?);
+    let b = catalog::get(&app.db(), id)?;
+    let t = |f: &str| b[f].as_str();
+    let kind = t("tipo_media").unwrap_or("libro");
+    let nameless = [t("isbn13"), t("isbn10"), t("ean")].contains(&t("titolo"));
+    let book = t("isbn13").or(t("isbn10")).or(t("ean").filter(|e| isbn::typed(e).is_some()));
+    let known = match (book, t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
+        (Some(i), _) => scrape::by_isbn(web, i, &k),
+        (_, Some(c)) => items::by_code(web, c, &k),
+        _ => Err(Error::new(422, "Il libro non ha un ISBN.")),
+    };
+    let (mut sure, mut guessed) = (true, false);
+    let found = match known {
+        Err(e) if by_title && !nameless && [404, 422].contains(&e.status) => {
+            let title = t("titolo").unwrap_or("");
+            let who = b["autori"].as_array().unwrap().iter().find(|a| a["ruolo"] == "principale").and_then(|a| a["nome"].as_str());
+            let q = format!("{title} {}", who.unwrap_or(""));
+            let disc = ["disco", "dvd"].contains(&kind);
+            let l = if disc { items::search(web, kind, if kind == "dvd" { title } else { &q }, &k)? } else { scrape::by_text(web, &q, &k)? };
+            let year = b["anno_pubblicazione"].as_i64();
+            let (x, s) = scrape::pick(l["items"].as_array().unwrap(), title, who, b["editori"][0]["nome"].as_str(), year).ok_or_else(|| Error::new(404, "Nessun catalogo riconosce questo titolo."))?;
+            (sure, guessed) = (s, true);
+            if disc { items::by_ref(web, x["rif"].as_str().unwrap_or(""), &k)? } else { scrape::by_isbn(web, x["isbn"].as_str().unwrap_or(""), &k)? }
+        }
+        r => r?,
+    };
+    // the lookup took seconds: read the item again, it may have been edited meanwhile
+    let b = catalog::get(&app.db(), id)?;
+    let coded = ["isbn10", "isbn13", "ean"].iter().any(|k| !b[*k].is_null());
+    let (mut set, mut filled) = (json!({}), vec![]);
+    for (k, v) in found["libro"].as_object().unwrap() {
+        let empty = match k.as_str() {
+            "autori" | "editori" => b[k].as_array().is_none_or(|a| a.is_empty()),
+            "copertina_url" => b["copertina"].is_null(),
+            "titolo" => nameless,
+            // a code found through the title is taken unless another item here already has it
+            "isbn10" | "isbn13" | "ean" => guessed && !coded && owned(app, v.as_str().unwrap_or(""))?.is_null(),
+            // a list rarely says that a row is a record
+            "tipo_media" => b[k] == "libro" && v != "libro" && book.is_none(),
+            k => b[k].is_null(),
+        };
+        if empty && !v.is_null() {
+            set[k] = v.clone();
+            filled.push(k.clone());
+        }
+    }
+    if filled.is_empty() {
+        return Ok(json!({ "libro": b, "completati": [], "sicuro": sure }));
+    }
+    Ok(json!({ "libro": save_book(app, Some(id), &set)?, "completati": filled, "sicuro": sure }))
+}
+
+fn bulk(app: &App, b: &Value) -> Res<Value> {
+    let ids: Vec<i64> = b["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect();
+    if ids.is_empty() {
+        return Err(Error::new(422, "Nessun libro selezionato."));
+    }
+    let (mut done, mut errors) = (0, vec![]);
+    let c = app.db();
+    let t = c.unchecked_transaction()?;
+    for id in ids {
+        t.execute_batch("SAVEPOINT uno")?;
+        let r = (|| -> Res<()> {
+            if b["elimina"] == true {
+                return catalog::delete(&t, id);
+            }
+            let old = catalog::get(&t, id)?;
+            let mut set = if b["set"].is_object() { b["set"].clone() } else { json!({}) };
+            for (add, list) in [("aggiungi_autori", "autori"), ("aggiungi_editori", "editori")] {
+                if let Some(new) = b[add].as_array() {
+                    let mut all: Vec<Value> = old[list].as_array().unwrap().iter().map(|a| json!({ "id": a["id"], "ruolo": a["ruolo"] })).collect();
+                    all.extend(new.iter().cloned());
+                    set[list] = json!(all);
+                }
+            }
+            if let Some(w) = b["aggiungi_parole"].as_str() {
+                let mut all: Vec<String> = vec![];
+                for p in old["parole_chiave"].as_str().unwrap_or("").split(',').chain(w.split(',')).map(crate::text::collapse) {
+                    if !p.is_empty() && !all.iter().any(|x| x.to_lowercase() == p.to_lowercase()) {
+                        all.push(p);
+                    }
+                }
+                set["parole_chiave"] = json!(all.join(", "));
+            }
+            catalog::save(&t, Some(id), &set).map(|_| ())
+        })();
+        match r {
+            Ok(()) => done += 1,
+            Err(e) => {
+                t.execute_batch("ROLLBACK TO uno")?;
+                errors.push(json!({ "id": id, "errore": e.msg }));
+            }
+        }
+        t.execute_batch("RELEASE uno")?;
+    }
+    t.commit()?;
+    Ok(json!({ "fatti": done, "errori": errors }))
+}
+
+pub fn route(app: &App, r: &Req) -> Res<Reply> {
+    let p: Vec<&str> = r.path.trim_matches('/').split('/').skip(1).collect();
+    let m = r.method.as_str();
+    match (m, p.as_slice()) {
+        // ---- books
+        ("GET", ["books"]) => ok(catalog::list(&app.db(), r, false)?),
+        ("POST", ["books"]) => Ok(Reply::Json(201, save_book(app, None, &r.json()?)?)),
+        ("POST", ["books", "bulk"]) => ok(bulk(app, &r.json()?)?),
+        // what "complete the library" goes through
+        ("GET", ["books", "incomplete"]) => ok(json!({ "ids": catalog::rows(&app.db(), "SELECT id FROM libri l WHERE deleted_at IS NULL AND (copertina IS NULL OR anno_pubblicazione IS NULL OR titolo IN (isbn13, isbn10, ean) OR (descrizione IS NULL AND tracce IS NULL) OR NOT EXISTS (SELECT 1 FROM libri_autori WHERE libro_id = l.id) OR NOT EXISTS (SELECT 1 FROM libri_editori WHERE libro_id = l.id)) ORDER BY id", &[])?.iter().map(|r| r["id"].clone()).collect::<Vec<_>>() })),
+        ("GET", ["books", id]) => ok(catalog::get(&app.db(), num(id)?)?),
+        ("PUT", ["books", id]) => ok(save_book(app, Some(num(id)?), &r.json()?)?),
+        ("DELETE", ["books", id]) => {
+            tx(app, |c| catalog::delete(c, num(id)?))?;
+            ok(json!({}))
+        }
+        ("POST", ["books", id, "restore"]) => {
+            tx(app, |c| catalog::restore(c, num(id)?))?;
+            ok(catalog::get(&app.db(), num(id)?)?)
+        }
+        ("POST", ["books", id, "enrich"]) => ok(enrich(app, num(id)?, r.q("titolo") == "1")?),
+        ("POST", ["books", id, "cover"]) => ok(set_cover(app, num(id)?, &r.body)?),
+        ("POST", ["books", id, "cover-url"]) => {
+            let img = scrape::cover(&*app.web, r.json()?["url"].as_str().unwrap_or(""))?;
+            ok(set_cover(app, num(id)?, &img)?)
+        }
+        ("DELETE", ["books", id, "cover"]) => {
+            let b = catalog::get(&app.db(), num(id)?)?;
+            tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [num(id)?])?))?;
+            drop_cover(app, b["copertina"].as_str());
+            ok(catalog::get(&app.db(), num(id)?)?)
+        }
+        // a cover found on the internet, shown before the book is saved
+        ("GET", ["covers", "remote"]) => {
+            let bytes = scrape::cover(&*app.web, r.q("url"))?;
+            let mime = scrape::image_kind(&bytes).map(|k| k.1).unwrap_or("").into();
+            Ok(Reply::File { name: "copertina".into(), mime, bytes })
+        }
+        ("GET", ["covers", id]) => {
+            let name: Option<String> = app.db().query_row("SELECT copertina FROM libri WHERE id = ?", [num(id)?], |r| r.get(0))?;
+            let name = name.filter(|n| exchange::safe_name(n)).ok_or_else(not_found)?;
+            let bytes = std::fs::read(app.dir.join("copertine").join(&name)).map_err(|_| not_found())?;
+            let mime = scrape::image_kind(&bytes).map(|k| k.1).unwrap_or("application/octet-stream").into();
+            Ok(Reply::File { name, mime, bytes })
+        }
+        // ---- trash
+        ("DELETE", ["trash"]) | ("DELETE", ["trash", _]) => {
+            let only = p.get(1).map(|i| num(i)).transpose()?;
+            let gone = tx(app, |c| {
+                let x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
+                for b in &x {
+                    c.execute("DELETE FROM libri WHERE id = ?", [b["id"].as_i64()])?;
+                }
+                Ok(x)
+            })?;
+            gone.iter().for_each(|b| drop_cover(app, b["copertina"].as_str()));
+            ok(json!({ "eliminati": gone.len() }))
+        }
+        // ---- catalogues on the internet
+        ("GET", ["lookup"]) => {
+            let (k, code) = (keys(app)?, r.q("isbn"));
+            let mut v = if !r.q("rif").is_empty() { items::by_ref(&*app.web, r.q("rif"), &k)? }
+                // a barcode that is no ISBN is on a record, or on something no free catalogue knows
+                else if isbn::typed(code).is_none() && (isbn::normalize_ean(code).is_some() || r.q("tipo") == "disco") { items::by_code(&*app.web, code, &k)? }
+                else { scrape::by_isbn(&*app.web, code, &k)? };
+            v["posseduto"] = owned(app, v["libro"]["ean"].as_str().unwrap_or(code))?;
+            ok(v)
+        }
+        ("GET", ["lookup", "search"]) => {
+            let mut v = if ["disco", "dvd"].contains(&r.q("tipo")) { items::search(&*app.web, r.q("tipo"), r.q("q"), &keys(app)?)? } else { scrape::by_text(&*app.web, r.q("q"), &keys(app)?)? };
+            for i in v["items"].as_array_mut().unwrap() {
+                i["posseduto"] = owned(app, i["isbn"].as_str().unwrap_or(""))?;
+            }
+            ok(v)
+        }
+        ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
+        // ---- loans
+        ("GET", ["loans"]) => ok(catalog::loans(&app.db(), r)?),
+        ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT persona, max(contatto) AS contatto FROM prestiti GROUP BY lower(persona) ORDER BY max(id) DESC", &[])? })),
+        ("POST", ["loans"]) => {
+            let b = r.json()?;
+            Ok(Reply::Json(201, json!({ "id": tx(app, |c| catalog::lend(c, &b))? })))
+        }
+        ("PUT", ["loans", id]) => {
+            let (id, b) = (num(id)?, r.json()?);
+            let due = b["data_scadenza"].as_str().filter(|s| !s.is_empty());
+            if due.is_some_and(|d| !catalog::is_date(d)) {
+                return Err(Error::new(422, "Data non valida.").with(json!({ "field": "data_scadenza" })));
+            }
+            tx(app, |c| {
+                let from: String = c.query_row("SELECT data_prestito FROM prestiti WHERE id = ?", [id], |r| r.get(0))?;
+                if due.is_some_and(|d| *d < *from) {
+                    return Err(Error::new(422, "La data di rientro precede quella del prestito.").with(json!({ "field": "data_scadenza" })));
+                }
+                c.execute("UPDATE prestiti SET data_scadenza = ?, note = ?, contatto = ? WHERE id = ?", params![due, b["note"].as_str(), b["contatto"].as_str(), id])?;
+                Ok(())
+            })?;
+            ok(json!({}))
+        }
+        ("POST", ["loans", id, "return"]) => {
+            let b = r.json()?;
+            tx(app, |c| catalog::give_back(c, num(id)?, &b))?;
+            ok(json!({}))
+        }
+        ("DELETE", ["loans", id]) => {
+            let n = tx(app, |c| Ok(c.execute("DELETE FROM prestiti WHERE id = ?", [num(id)?])?))?;
+            if n == 0 { Err(not_found()) } else { ok(json!({})) }
+        }
+        // ---- figures, files, settings
+        ("GET", ["stats"]) => {
+            use chrono::Datelike;
+            ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
+        }
+        ("GET", ["labels"]) => labels::pdf(app, r),
+        ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
+        ("GET", ["export"]) => exchange::export(app, &app.db(), r),
+        ("POST", ["import"]) => ok(exchange::import(&app.db(), &r.body, &exchange::Families::from(r), r.q("esegui") == "1")?),
+        ("GET", ["backup"]) => {
+            let bytes = exchange::backup(app)?;
+            Ok(Reply::File { name: format!("pinakes-backup-{}.zip", catalog::today()), mime: "application/zip".into(), bytes })
+        }
+        ("POST", ["restore"]) => ok(exchange::restore(app, &r.body)?),
+        ("GET", ["settings"]) => {
+            let mut v = settings(&app.db())?;
+            v["versione"] = json!(env!("CARGO_PKG_VERSION"));
+            v["cartella"] = json!(app.dir.display().to_string());
+            ok(v)
+        }
+        ("PUT", ["settings"]) => {
+            let b = r.json()?;
+            tx(app, |c| {
+                for (k, v) in b.as_object().into_iter().flatten().filter(|(k, _)| SETTINGS.contains(&k.as_str())) {
+                    let v = v.as_str().map(crate::text::trim).unwrap_or("");
+                    if k == "lingua" && !LOCALES.contains(&v) {
+                        return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
+                    }
+                    if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {
+                        return Err(Error::new(422, "L'indirizzo deve iniziare con https://").with(json!({ "field": k })));
+                    }
+                    db::set_setting(c, k, v)?;
+                    if k == "lingua" {
+                        db::seed_genres(c, v)?;
+                    }
+                }
+                Ok(())
+            })?;
+            ok(settings(&app.db())?)
+        }
+        ("GET", ["options"]) => {
+            let c = app.db();
+            ok(json!({ "lingue": lang::NATIVE, "media": media::TYPES, "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])?,
+                "parole": catalog::rows(&c, "SELECT DISTINCT parole_chiave AS nome FROM libri WHERE parole_chiave <> '' AND deleted_at IS NULL", &[])? }))
+        }
+        ("GET", ["dewey"]) => {
+            let l = db::setting(&app.db(), "lingua")?.unwrap_or_default();
+            ok(json!({ "items": dewey::search(r.q("q"), &l).iter().take(40).map(|e| json!({ "codice": e.code, "nome": e.name })).collect::<Vec<_>>() }))
+        }
+        ("GET", ["dewey", code]) => {
+            let l = db::setting(&app.db(), "lingua")?.unwrap_or_default();
+            if !dewey::is_valid(code) {
+                return Err(Error::new(422, "Codice Dewey non valido."));
+            }
+            ok(json!({ "items": dewey::chain(code).iter().map(|c| json!({ "codice": c, "nome": dewey::name(c, &l) })).collect::<Vec<_>>() }))
+        }
+        // ---- order on the shelves
+        ("GET", ["shelves", "suggest"]) => ok(json!({ "posizione": catalog::suggest_shelf(&app.db(), num(r.q("genere"))?)? })),
+        ("PUT", ["shelves", "order"]) => {
+            let b = r.json()?;
+            tx(app, |c| {
+                for (n, i) in b["ids"].as_array().into_iter().flatten().enumerate() {
+                    c.execute("UPDATE posizioni SET ordine = ? WHERE id = ?", params![n as i64 + 1, i.as_i64()])?;
+                }
+                Ok(())
+            })?;
+            ok(json!({}))
+        }
+        ("PUT", ["shelves", id, "order"]) => {
+            let b = r.json()?;
+            let ids: Vec<i64> = b["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect();
+            tx(app, |c| catalog::arrange(c, num(id)?, &ids, b["per"].as_str().unwrap_or("")))?;
+            ok(json!({}))
+        }
+        // ---- people, publishers, series, shelves, genres
+        (_, [kind, rest @ ..]) if KINDS.contains(kind) => match (m, rest) {
+            ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"))?),
+            ("POST", []) => {
+                let b = r.json()?;
+                let c = tx(app, |c| {
+                    // adding an author who is already there gives back the same person
+                    if *kind == "authors" && b["nome"].is_string() && !crate::text::trim(b["nome"].as_str().unwrap()).is_empty() {
+                        let id = catalog::author_id(c, b["nome"].as_str().unwrap())?;
+                        let mut rest = b.clone();
+                        rest.as_object_mut().unwrap().remove("nome");
+                        return catalog::entity_save(c, kind, Some(id), &rest);
+                    }
+                    catalog::entity_save(c, kind, None, &b)
+                })?;
+                Ok(Reply::Json(201, catalog::entity_get(&app.db(), kind, c)?))
+            }
+            ("POST", ["merge"]) => {
+                let b = r.json()?;
+                let others: Vec<i64> = b["altri"].as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect();
+                let keep = b["tieni"].as_i64().ok_or_else(not_found)?;
+                tx(app, |c| catalog::entity_merge(c, kind, keep, &others))?;
+                ok(catalog::entity_get(&app.db(), kind, keep)?)
+            }
+            ("GET", [id]) => ok(catalog::entity_get(&app.db(), kind, num(id)?)?),
+            ("PUT", [id]) => {
+                let (id, b) = (num(id)?, r.json()?);
+                // a series renamed to another one's name is now that other one
+                let id = tx(app, |c| catalog::entity_save(c, kind, Some(id), &b))?;
+                ok(catalog::entity_get(&app.db(), kind, id)?)
+            }
+            ("DELETE", [id]) => {
+                tx(app, |c| catalog::entity_delete(c, kind, num(id)?))?;
+                ok(json!({}))
+            }
+            _ => Err(not_found()),
+        },
+        _ => Err(not_found()),
+    }
+}
+
+/// The book already on the shelf for this ISBN, in either form.
+fn owned(app: &App, i: &str) -> Res<Value> {
+    let (a, b) = isbn::typed(i).map(|i| isbn::variants(&i)).unwrap_or_default();
+    let c = app.db();
+    let x = catalog::rows(&c, "SELECT id, titolo, is_desiderata FROM libri WHERE deleted_at IS NULL AND (isbn10 = ?1 OR isbn13 = ?2 OR ean = ?2) LIMIT 1", &[a, b.or_else(|| isbn::normalize_ean(i))].map(|v| v.map(rusqlite::types::Value::Text).unwrap_or(rusqlite::types::Value::Null)))?;
+    Ok(x.into_iter().next().unwrap_or(Value::Null))
+}

@@ -1,0 +1,105 @@
+//! Catalogue answers recorded from the real services (core/examples/record.rs).
+mod common;
+use common::*;
+use pinakes_core::scrape::{self, Fetch, Key, Keys, Page};
+use serde_json::{json, Value};
+
+/// Answers made by hand, by piece of address.
+struct Fake(Vec<(&'static str, u16, &'static str)>);
+impl Fetch for Fake {
+    fn get(&self, url: &str, _: Key) -> Result<Page, String> {
+        match self.0.iter().find(|(k, _, _)| url.contains(k)) {
+            Some((_, 0, _)) => Err("down".into()),
+            Some((_, s, b)) => Ok(Page { status: *s, bytes: b.as_bytes().to_vec() }),
+            None => Ok(Page { status: 404, bytes: vec![] }),
+        }
+    }
+}
+
+// scraping-*, issue-74-scraping-authors, sbn-client, open-library
+#[test]
+fn real_answers() {
+    let l = lib();
+    let b = |i: &str| l.get(&format!("/api/lookup?isbn={i}"))["libro"].clone();
+    let has = |b: &Value, n: &str, r: &str| b["autori"].as_array().unwrap().iter().any(|a| a["nome"] == n && a["ruolo"] == r);
+    let p = b("88-07-90038-6");
+    assert!(p["titolo"] == "Il fu Mattia Pascal" && p["editori"][0] == "Feltrinelli" && p["anno_pubblicazione"] == 2019 && p["luogo_pubblicazione"] == "Milano" && p["lingua"] == "Italiano" && p["isbn13"] == "9788807900389", "{p}");
+    assert!(has(&p, "Luigi Pirandello", "principale") && has(&p, "Antonio Gagliardi", "curatore"), "{p}");
+    let c = b("9782070360024");
+    assert!(c["titolo"].as_str().unwrap().to_lowercase().contains("tranger") && has(&c, "Albert Camus", "principale") && c["lingua"] == "Français", "{c}");
+    let f = b("9783518368541");
+    assert!(f["titolo"] == "Homo faber" && f["sottotitolo"] == "ein Bericht" && has(&f, "Max Frisch", "principale") && f["lingua"] == "Deutsch", "{f}");
+    assert_eq!(b("9780141439518")["titolo"], "Pride and Prejudice");
+    let s = l.get("/api/lookup/search?q=nome%20della%20rosa%20eco");
+    assert!(s["items"].as_array().unwrap().len() > 5);
+}
+
+#[test]
+fn what_is_looked_up_can_be_saved() {
+    let l = lib();
+    let r = l.get("/api/lookup?isbn=9788806219352");
+    let mut b = r["libro"].clone();
+    b.as_object_mut().unwrap().remove("copertina_url");
+    let id = l.book(b);
+    assert_eq!(l.titles("/api/books?q=levi").len(), 1);
+    assert_eq!(l.get("/api/lookup?isbn=9788806219352")["posseduto"]["id"], id, "the second time it says I have it");
+}
+
+#[test]
+fn unknown_wrong_and_unreachable_are_three_answers() {
+    let l = lib();
+    assert_eq!(l.no("GET", "/api/lookup?isbn=9788807900388", Value::Null).0, 422);
+    assert_eq!(l.no("GET", "/api/lookup?isbn=9791259920553", Value::Null).0, if pinakes_core::isbn::is_isbn13("9791259920553") { 404 } else { 422 });
+    assert_eq!(l.no("GET", "/api/lookup?isbn=9780306406157", Value::Null).0, 404);
+    let e = scrape::by_isbn(&Fake(vec![("", 0, "")]), "9780306406157", &Keys::default()).unwrap_err();
+    assert_eq!(e.status, 502);
+    // one service down does not hide what another one knows
+    let v = scrape::by_isbn(&Fake(vec![("opac.sbn.it", 0, ""), ("openlibrary.org/isbn", 200, r#"{"title":"Error Correction","publish_date":"May 1981","number_of_pages":320,"physical_format":"Mass Market Paperback"}"#)]), "9780306406157", &Keys::default()).unwrap();
+    assert!(v["libro"]["titolo"] == "Error Correction" && v["libro"]["anno_pubblicazione"] == 1981 && !v["errori"].as_array().unwrap().is_empty(), "{v}");
+}
+
+// api-book-scraper-identifiers, api-book-scraper-settings
+#[test]
+fn a_source_of_ones_own() {
+    let k = || Keys { custom_url: Some("https://books.example.org/{isbn}".into()), custom_key: Some("segreta".into()), ..Default::default() };
+    struct Strict;
+    impl Fetch for Strict {
+        fn get(&self, url: &str, key: Key) -> Result<Page, String> {
+            if url.starts_with("https://books.example.org") {
+                assert_eq!(key, Some(("X-API-Key", "segreta")));
+                assert_eq!(url, "https://books.example.org/9780306406157");
+                let b = r#"{"success":true,"data":{"titolo":"Codici","autori":["Rossi, Mario"],"traduttore":["Anna Bianchi","Altro"],"numero_pagine":"120","edition":2,"prezzo":"12,50"}}"#;
+                return Ok(Page { status: 200, bytes: b.into() });
+            }
+            assert!(key.is_none(), "the key goes to nobody else");
+            Ok(Page { status: 404, bytes: vec![] })
+        }
+    }
+    let b = scrape::by_isbn(&Strict, "9780306406157", &k()).unwrap()["libro"].clone();
+    assert!(b["titolo"] == "Codici" && b["autori"][0]["nome"] == "Mario Rossi" && b["numero_pagine"] == 120 && b["prezzo"] == 12.5 && b["lingua"].is_null(), "{b}");
+    for no in [r#"{"error":"x"}"#, r#"{"success":false,"data":{"title":"A"}}"#, "[]", r#"{"data":{}}"#] {
+        let f = Fake(vec![("books.example.org", 200, no)]);
+        assert_eq!(scrape::by_isbn(&f, "9780306406157", &k()).unwrap_err().status, 404, "{no}");
+    }
+}
+
+#[test]
+fn completing_fills_gaps_and_changes_nothing_else() {
+    let l = lib();
+    let id = l.book(json!({ "titolo": "Il mio titolo", "isbn13": "9788807900389", "numero_pagine": 1 }));
+    let r = l.post(&format!("/api/books/{id}/enrich"), Value::Null);
+    assert!(!r["completati"].as_array().unwrap().is_empty());
+    let b = l.get(&format!("/api/books/{id}"));
+    assert!(b["titolo"] == "Il mio titolo" && b["numero_pagine"] == 1 && b["anno_pubblicazione"] == 2019 && b["editori"][0]["nome"] == "Feltrinelli", "{b}");
+    let id = l.book(json!({ "titolo": "Senza codice" }));
+    assert_eq!(l.no("POST", &format!("/api/books/{id}/enrich"), Value::Null).0, 422);
+}
+
+// ssrf-guard-*
+#[test]
+fn covers_never_come_from_the_home_network() {
+    for u in ["http://127.0.0.1/a.png", "http://localhost/a.png", "http://192.168.1.1/a.png", "http://10.0.0.1/", "http://169.254.169.254/latest", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://2130706433/", "http://0x7f.1/", "file:///etc/passwd", "http://user:p@example.org/", "http://example.org:22/", "http://100.64.0.1/", "http://[64:ff9b::7f00:1]/"] {
+        let r = scrape::Web::new().get(u, None);
+        assert!(r.is_err(), "{u}");
+    }
+}

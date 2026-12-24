@@ -1,0 +1,7 @@
+{
+  "name": "pinakes-desktop-tests",
+  "private": true,
+  "description": "Only the tests of the interface: the application needs no JavaScript packages.",
+  "scripts": { "test": "node --test e2e/i18n.test.mjs && playwright test" },
+  "devDependencies": { "@playwright/test": "1.60.0" }
+}

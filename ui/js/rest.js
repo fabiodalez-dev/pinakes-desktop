@@ -1,0 +1,212 @@
+import { $, $$, api, ask, by, checkbox, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, money, names, openLink, put, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { go, render, restart } from './app.js';
+import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
+
+// ---- loans -----------------------------------------------------------------
+export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a></td>` : ''}<td>${l.persona}${l.contatto ? h`<br>${l.contatto}` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button><button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button>`}<button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+export function wireLoans(el) {
+  const act = f => async e => { try { if (await f(e.currentTarget.dataset) !== false) render(); } catch (x) { fail(x); } };
+  $$('[data-rit]', el).forEach(b => b.onclick = act(async d => { await api('POST', `/loans/${d.rit}/return`, { data: '' }); toast(t('Restituzione registrata.')); }));
+  $$('[data-del]', el).forEach(b => b.onclick = act(async d => await sure(t('Eliminare questo prestito?'), t('Sparisce anche dallo storico.'), t('Elimina')) ? api('DELETE', `/loans/${d.del}`) : false));
+  $$('[data-mod]', el).forEach(b => b.onclick = act(async d => {
+    const l = (await get('/loans')).items.find(x => x.id == d.mod);
+    return !!await ask({ title: t('Modifica prestito'), body: h`${field('data_scadenza', t('Rientro previsto'), l.data_scadenza, { type: 'date' })}${field('contatto', t('Contatto'), l.contatto)}${field('note', t('Note'), l.note, { area: 1 })}`, submit: v => api('PUT', `/loans/${d.mod}`, v) });
+  }));
+}
+export async function lendDialog(b) {
+  const days = +(await get('/settings')).giorni_prestito || 30;
+  const due = new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  return ask({
+    title: b ? t('Presta «{t}»', { t: b.titolo }) : t('Nuovo prestito'), ok: t('Presta'),
+    body: h`${b ? '' : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('note', t('Note'), '')}`,
+    ready: d => {
+      const f = $('form', d);
+      if (!b) suggest(f.libro, async q => (await get('/books', { q, desiderata: 0, per: 12 })).items.map(x => ({ label: x.titolo + (x.sottotitolo ? `. ${x.sottotitolo}` : ''), note: by(x), id: x.id })), x => { f.libro.dataset.id = x.id; f.libro.dataset.v = f.libro.value; });
+      suggest(f.persona, async q => (await get('/loans/people')).items.filter(x => x.persona.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x.persona, note: x.contatto, c: x.contatto })), x => { if (x.c && !f.contatto.value) f.contatto.value = x.c; });
+    },
+    submit: async (v, f) => {
+      const id = b?.id ?? (f.libro.value === f.libro.dataset.v ? +f.libro.dataset.id : 0);
+      if (!id) throw new Error(t('Scegli un libro.'));
+      await api('POST', '/loans', { ...v, libro_id: id }); toast(t('Prestito registrato.'));
+    },
+  });
+}
+export async function loans(el, _m, q) {
+  const s = q.get('stato') || 'aperti', r = await get('/loans', { stato: s === 'tutti' ? '' : s });
+  put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('I libri che hai dato ad amici e parenti.')}</p></div><button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div>
+    <div class="chips">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#/prestiti?stato=${k}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
+    ${r.items.length ? loanTable(r.items, true) : h`<div class="vuoto"><h2>${s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}`);
+  $('#n', el).onclick = async () => { if (await lendDialog()) render(); };
+  wireLoans(el);
+}
+
+// ---- people, publishers, genres, series ------------------------------------
+const KIND = { autori: ['authors', 'Autori', 'autore'], editori: ['publishers', 'Editori', 'editore'], generi: ['genres', 'Generi', 'genere'], collane: ['series', 'Collane', 'collana'] };
+export async function archive(el, m, q) {
+  const k = KIND[m[1]] ? m[1] : 'autori', [api_, , filter] = KIND[k];
+  const r = await get('/' + api_, { q: q.get('q') || '' });
+  const head = h`<div class="testa"><h1>${t(KIND[k][1])}</h1><button class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button></div><div class="chips">${Object.entries(KIND).map(([x, v]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/archivio/${x}" ${x === k ? h`aria-current="true"` : ''}>${t(v[1])}</a>`)}</div>`;
+  if (k === 'generi') return genres(el, head, r.items);
+  const MAX = 300;
+  put(el, h`${head}<form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${q.get('q')}" placeholder="${t('Cerca')}"></label><button class="b" type="button" id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
+    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.slice(0, MAX).map(x => h`<tr><td><input type="checkbox" value="${x.id}" aria-label="${t('Seleziona')} ${x.nome}"></td><td><a href="#/libri?${filter}=${x.id}${k === 'collane' ? '&sort=collana' : ''}">${k === 'autori' ? shown(x) : x.nome}</a>${x.descrizione || x.note ? h`<br>${x.descrizione || x.note}` : ''}</td><td class="num">${count(x.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>${r.items.length > MAX ? h`<p class="avviso">${t('Mostro i primi {n}: cerca un nome per trovare gli altri.', { n: MAX })}</p>` : ''}` : h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p></p></div>`}`);
+  const f = $('form', el);
+  f.onsubmit = e => { e.preventDefault(); go(`/archivio/${k}?q=${encodeURIComponent(f.q.value)}`); };
+  const FORM = x => k === 'autori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('pseudonimo', t('Pseudonimo'), x?.pseudonimo)}<div class="griglia">${field('data_nascita', t('Nascita'), x?.data_nascita)}${field('data_morte', t('Morte'), x?.data_morte)}</div>${field('nazionalita', t('Nazionalità'), x?.nazionalita)}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('biografia', t('Biografia'), x?.biografia, { area: 1 })}`
+    : k === 'editori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('note', t('Note'), x?.note, { area: 1 })}` : h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('descrizione', t('Descrizione'), x?.descrizione, { area: 1 })}`;
+  const open = x => ask({ title: x ? t('Modifica') : t('Aggiungi'), body: FORM(x), submit: v => api(x ? 'PUT' : 'POST', `/${api_}${x ? '/' + x.id : ''}`, v) }).then(o => { if (o) { toast(t('Salvato.')); render(); } });
+  $('#n', el).onclick = () => open();
+  $$('[data-mod]', el).forEach(b => b.onclick = () => open(r.items.find(x => x.id == b.dataset.mod)));
+  $$('[data-del]', el).forEach(b => b.onclick = () => remove(api_, r.items.find(x => x.id == b.dataset.del), k === 'collane' ? t('I libri restano, senza collana.') : t('L’operazione non si può annullare.')));
+  const sel = () => $$('tbody input:checked', el).map(c => r.items.find(x => x.id == c.value));
+  el.addEventListener('change', e => { if (e.target.type === 'checkbox') $('#unisci', el).disabled = sel().length < 2; });
+  $('#unisci', el).onclick = () => merge(api_, sel(), x => k === 'autori' ? shown(x) : x.nome);
+}
+async function remove(kind, x, text) {
+  if (!await sure(t('Eliminare «{t}»?', { t: x.nome || shelf(x) }), text, t('Elimina'))) return;
+  try { await api('DELETE', `/${kind}/${x.id}`); toast(t('Eliminato.')); render(); } catch (e) { fail(e); }
+}
+function merge(kind, items, label) {
+  return ask({
+    title: t('Unisci'), ok: t('Unisci'), body: h`<p>${t('I libri passano tutti alla voce che scegli; le altre spariscono.')}</p>${field('tieni', t('Voce da tenere'), items[0].id, { options: items.map(x => [x.id, `${label(x)} (${x.libri})`]) })}`,
+    submit: v => api('POST', `/${kind}/merge`, { tieni: +v.tieni, altri: items.map(x => x.id).filter(i => i !== +v.tieni) }),
+  }).then(o => { if (o) { toast(t('Voci unite.')); render(); } });
+}
+const opened = new Set();
+function genres(el, head, items) {
+  const { kids, flat } = genreTree(items);
+  const branch = p => kids[p]?.length ? h`<ul class="albero">${kids[p].map(g => h`<li>${kids[g.id]?.length ? h`<button class="b ico q apre" data-apri="${g.id}" aria-expanded="${String(opened.has(g.id))}" aria-label="${t('Sottogeneri di {t}', { t: g.nome })}">${icon('giu')}</button>` : ''}<div><a href="#/libri?genere=${g.id}">${g.nome}</a><small>${count(g.libri)}</small><button class="b ico q" data-sub="${g.id}" aria-label="${t('Aggiungi sottogenere a {t}', { t: g.nome })}" ${flat.find(x => x.id === g.id).path.length > 2 ? h`hidden` : ''}>${icon('piu')}</button><button class="b ico q" data-mod="${g.id}" aria-label="${t('Modifica')} ${g.nome}">${icon('matita')}</button><button class="b ico q" data-uni="${g.id}" aria-label="${t('Unisci')} ${g.nome}">${icon('unisci')}</button><button class="b ico q" data-del="${g.id}" aria-label="${t('Elimina')} ${g.nome}">${icon('cestino')}</button></div>${kids[g.id]?.length ? h`<div class="rami" ${opened.has(g.id) ? '' : h`hidden`}>${branch(g.id)}</div>` : ''}</li>`)}</ul>` : '';
+  put(el, h`${head}${items.length ? branch(0) : h`<div class="vuoto"><h2>${t('Nessun genere')}</h2><p></p></div>`}`);
+  $$('[data-apri]', el).forEach(b => b.onclick = () => { const id = +b.dataset.apri, on = !opened.has(id); on ? opened.add(id) : opened.delete(id); b.setAttribute('aria-expanded', String(on)); $(':scope > .rami', b.parentElement).hidden = !on; });
+  const tree = (none, skip) => [['', none], ...flat.filter(g => g.path.length < 3 && g.id !== skip).map(g => [g.id, g.path.join(' › ')])];
+  const open = (x, parent) => ask({ title: x ? t('Modifica') : t('Nuovo genere'), body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('parent_id', t('Dentro'), x ? x.parent_id : parent, { options: tree(t('Primo livello'), x?.id) })}`, submit: v => api(x ? 'PUT' : 'POST', '/genres' + (x ? '/' + x.id : ''), { nome: v.nome, parent_id: v.parent_id ? +v.parent_id : null }) }).then(o => { if (o) { toast(t('Salvato.')); render(); } });
+  $('#n', el).onclick = () => open();
+  const of = (k, f) => $$(`[data-${k}]`, el).forEach(b => b.onclick = () => f(items.find(x => x.id == b.dataset[k])));
+  of('sub', x => open(null, x.id)); of('mod', x => open(x)); of('del', x => remove('genres', x, t('L’operazione non si può annullare.')));
+  of('uni', x => ask({ title: t('Unisci «{t}»', { t: x.nome }), ok: t('Unisci'), body: h`<p>${t('I libri e i sottogeneri passano al genere che scegli.')}</p>${field('tieni', t('Voce da tenere'), '', { options: flat.filter(g => g.id !== x.id).map(g => [g.id, g.path.join(' › ')]) })}`, submit: v => api('POST', '/genres/merge', { tieni: +v.tieni, altri: [x.id] }) }).then(o => { if (o) { toast(t('Voci unite.')); render(); } }));
+}
+/** Moves a row with the pointer; the arrow buttons do the same from the keyboard. */
+function sortable(body, done) {
+  let row = null;
+  $$('tr', body).forEach(r => { r.draggable = true; r.ondragstart = e => { row = r; e.dataTransfer.effectAllowed = 'move'; r.classList.add('presa'); }; r.ondragend = () => { r.classList.remove('presa'); if (row) done(); row = null; }; });
+  body.ondragover = e => { const over = e.target.closest('tr'); if (!row || !over || over.parentElement !== body) return; e.preventDefault(); if (over !== row) { const b = over.getBoundingClientRect(); over[e.clientY > b.top + b.height / 2 ? 'after' : 'before'](row); } };
+  body.addEventListener('click', e => {
+    const b = e.target.closest('[data-su],[data-giu]'); if (!b) return;
+    const r = b.closest('tr'), other = 'su' in b.dataset ? r.previousElementSibling : r.nextElementSibling;
+    if (!other) return;
+    'su' in b.dataset ? other.before(r) : other.after(r);
+    b.focus(); done();
+  });
+}
+const arrows = n => h`<button class="b ico q" data-su aria-label="${t('Sposta su')} ${n}">${icon('sopra')}</button><button class="b ico q" data-giu aria-label="${t('Sposta giù')} ${n}">${icon('sotto')}</button>`;
+export async function shelves(el) {
+  const [{ items }, genres] = await Promise.all([get('/shelves'), get('/genres')]), rooms = [...new Set(items.map(s => s.stanza))];
+  put(el, h`<div class="testa"><div><h1>${t('Scaffali')}</h1><p>${t('Stanza, scaffale e mensola: per ritrovare un libro senza cercarlo.')}</p></div><div class="azioni">${items.length ? h`<button class="b" id="et">${icon('tag')}${t('Etichette')}</button>` : ''}<a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a><button class="b p" id="n">${icon('piu')}${t('Nuova posizione')}</button></div></div>
+    ${items.length ? rooms.map(r => h`<section class="sez"><h2>${r || t('Senza stanza')}</h2><div class="tabw"><table class="tab"><thead><tr><th>${t('Scaffale')}</th><th>${t('Mensola')}</th><th>${t('Genere')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody data-stanza>${items.filter(s => s.stanza === r).map(s => h`<tr data-id="${s.id}"><td><a href="#/scaffali/${s.id}">${s.scaffale}</a></td><td>${s.mensola}</td><td>${genres.items.find(g => g.id === s.genere_id)?.nome}</td><td class="num">${count(s.libri)}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(shelf(s))}<button class="b ico" data-mod="${s.id}" aria-label="${t('Modifica')} ${shelf(s)}">${icon('matita')}</button><button class="b ico" data-del="${s.id}" aria-label="${t('Elimina')} ${shelf(s)}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div></section>`) : h`<div class="vuoto"><h2>${t('Nessuno scaffale')}</h2><p>${t('Crea il primo, poi assegna i libri dalla loro scheda o selezionandoli nell’elenco.')}</p></div>`}`);
+  $('#n', el).onclick = async () => { if (await shelfDialog()) render(); };
+  $('#et', el)?.addEventListener('click', () => labelDialog({ scaffali: true }));
+  $$('[data-stanza]', el).forEach(b => sortable(b, () => api('PUT', '/shelves/order', { ids: $$('[data-stanza] tr', el).map(r => +r.dataset.id) }).catch(fail)));
+  $$('[data-mod]', el).forEach(b => b.onclick = async () => { if (await shelfDialog(items.find(s => s.id == b.dataset.mod))) render(); });
+  $$('[data-del]', el).forEach(b => b.onclick = () => remove('shelves', items.find(s => s.id == b.dataset.del), t('I libri restano, senza posizione.')));
+}
+/** One shelf, with its books in the order they stand. */
+export async function oneShelf(el, m) {
+  const id = +m[1], s = await get(`/shelves/${id}`), q = { posizione: id, sort: 'posizione', per: 200 };
+  let items = [], r;
+  do { r = await get('/books', { ...q, page: r ? r.page + 1 : 1 }); items = items.concat(r.items); } while (items.length < r.total && r.items.length);
+  put(el, h`<div class="testa"><div><h1>${shelf(s)}</h1><p>${t('Risultati: {n}', { n: count(items.length) })}. ${t('Trascina le righe per metterle nell’ordine in cui stanno sullo scaffale.')}</p></div><div class="azioni"><a class="b" href="#/scaffali">${t('Tutti gli scaffali')}</a>${items.length ? h`<button class="b" id="et">${icon('tag')}${t('Etichette')}</button><button class="b" id="inv">${icon('file')}${t('Inventario')}</button>` : ''}</div></div>
+    ${items.length ? h`<div class="barra"><span>${t('Riordina per')}</span>${[['autore', t('Autore')], ['titolo', t('Titolo')], ['anno', t('Anno')], ['dewey', 'Dewey']].map(([k, l]) => h`<button class="b" data-per="${k}">${l}</button>`)}</div>
+    <div class="tabw"><table class="tab"><thead><tr><th class="num">${t('N.')}</th><th></th><th>${t('Titolo')}</th><th>${t('Dewey')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map((b, i) => h`<tr data-id="${b.id}"><td class="num">${i + 1}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.classificazione_dewey}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}</div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Assegna i libri dalla loro scheda, o selezionali nell’elenco e scegli Modifica.')}</p><div class="azioni"><a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a></div></div>`}`);
+  const body = $('tbody', el);
+  if (!body) return;
+  sortable(body, () => { const rows = $$('tr', body); rows.forEach((r, i) => { r.cells[0].textContent = i + 1; }); api('PUT', `/shelves/${id}/order`, { ids: rows.map(r => +r.dataset.id) }).catch(fail); });
+  $$('[data-per]', el).forEach(b => b.onclick = async () => { try { await api('PUT', `/shelves/${id}/order`, { per: b.dataset.per }); toast(t('Scaffale riordinato.')); render(); } catch (e) { fail(e); } });
+  $('#et', el).onclick = () => labelDialog({ posizione: id });
+  $('#inv', el).onclick = () => save('/export?' + new URLSearchParams({ formato: 'completo', posizione: id, sort: 'posizione' })).then(ok => ok && toast(t('File esportato.'))).catch(fail);
+}
+
+// ---- figures ---------------------------------------------------------------
+export async function stats(el, _m, q) {
+  const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
+  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
+  const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
+  put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>
+    <ul class="cifre"><li><b>${count(T.libri)}</b>${t('titoli')}</li><li><b>${count(T.copie)}</b>${t('copie')}</li><li><b>${count(T.letti)}</b>${t('letti')}</li><li><b>${count(T.pagine_lette)}</b>${t('pagine lette')}</li>${T.voto ? h`<li><b>${money(T.voto)}</b>${t('voto medio')}</li>` : ''}${T.valore ? h`<li><b>${money(T.valore)}</b>${t('valore stimato')}</li>` : ''}</ul>
+    <section><div class="testa"><h2>${t('Letti nel {n}: {m}', { n: y, m: count(read) })}</h2><div class="azioni"><a class="b ico" href="#/statistiche?anno=${y - 1}" aria-label="${y - 1}">${icon('su')}</a><a class="b ico" href="#/statistiche?anno=${y + 1}" aria-label="${y + 1}">${icon('giu')}</a></div></div>
+      <div class="mesi">${month.map((n, i) => h`<div><b>${n || ''}</b><i style="height:${n / top * 75}%"></i>${new Date(2024, i, 15).toLocaleDateString(locale, { month: 'short' })}</div>`)}</div></section>
+    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: t(MEDIA[x.nome]) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>`);
+}
+
+// ---- files -----------------------------------------------------------------
+const FAM = { titolo: 'Titolo', sottotitolo: 'Sottotitolo', autori: 'Autori', contributori: 'Altri collaboratori', editore: 'Editore', anno: 'Anno', edizione: 'Edizione', lingua: 'Lingua', pagine: 'Pagine', genere: 'Genere', dewey: 'Dewey', parole_chiave: 'Parole chiave', descrizione: 'Descrizione', formato: 'Formato', collana: 'Collana', prezzo: 'Prezzo', isbn: 'ISBN', ean: 'EAN', posizione: 'Posizione', supporto: 'Tracce, interpreti e durata', personali: 'Letture, voti e note' };
+export async function files(el) {
+  const [s, todo] = await Promise.all([get('/settings'), get('/books/incomplete')]);
+  put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
+    <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing.')}</p><br>
+      <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
+    <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. Le cerco nei cataloghi per codice o per titolo, senza toccare quello che hai scritto tu.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
+    <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')}</p><button class="b p" id="esp">${t('Esporta')}</button></div>
+      <div class="riquadro"><h2>${t('Copia di sicurezza')}</h2><p>${t('Un solo file con libri, copertine e prestiti. Tienilo su un altro disco.')} ${s.ultimo_backup ? t('Ultima copia: {d}', { d: day(s.ultimo_backup) }) : t('Non ne hai ancora fatta una.')}</p><div class="azioni"><button class="b p" id="bk">${t('Salva una copia')}</button><label class="b" id="rip"><input type="file" class="sr" accept=".zip">${t('Ripristina')}</label></div></div></section>`);
+  const box = $('#ant', el), drop = $('#imp', el);
+  $('#mod', el).onclick = () => save('/export?formato=modello').catch(fail);
+  $('#tutti', el)?.addEventListener('click', () => complete(todo.ids));
+  $('input', drop).onchange = e => { if (e.target.files[0]) preview(e.target.files[0]); e.target.value = ''; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('sopra'); };
+  drop.ondragleave = () => drop.classList.remove('sopra');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('sopra'); if (e.dataTransfer.files[0]) preview(e.dataTransfer.files[0]); };
+  const errors = r => r.errori.length ? h`<details class="avviso male"><summary>${t('Righe con problemi: {n}', { n: r.errori.length })}</summary><ul>${r.errori.slice(0, 100).map(x => h`<li>${t('Riga {n}', { n: x.riga })}${x.titolo ? `, ${x.titolo}` : ''}: ${t(x.errore)}</li>`)}</ul></details>` : '';
+  const codes = r => h`${r.senza_titolo ? h`<p class="avviso">${t('Righe con il solo codice: {n}. Il titolo arriva dai cataloghi.', { n: r.senza_titolo })}</p>` : ''}${r.isbn_errati.length ? h`<details class="avviso"><summary>${t('ISBN non validi, che non importo: {n}', { n: r.isbn_errati.length })}</summary><ul>${r.isbn_errati.slice(0, 100).map(x => h`<li>${t('Riga {n}', { n: x.riga })}, ${x.titolo}: ${x.valore}</li>`)}</ul></details>` : ''}`;
+  async function preview(file) {
+    put(box, h`<p class="attesa">${t('Leggo il file…')}</p>`);
+    try {
+      const r = await upload('/import', file);
+      put(box, h`<br><h2>${file.name}</h2><p>${r.formato === 'librarything' ? t('Esportazione di LibraryThing') : /\.(xls\w?|ods)$/i.test(file.name) ? t('Foglio di calcolo') : t('Elenco CSV')}. ${t('Nuovi: {n}', { n: r.nuovi })}, ${t('già presenti: {n}', { n: r.aggiornati })}.</p>${errors(r)}${codes(r)}
+        ${r.anteprima.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Autore')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th></th></tr></thead><tbody>${r.anteprima.slice(0, 8).map(x => h`<tr><td>${x.titolo}</td><td>${x.autore}</td><td>${x.editore}</td><td>${x.anno}</td><td>${x.nuovo ? t('Nuovo') : t('Già presente')}</td></tr>`)}</tbody></table></div>` : ''}
+        <form><br>${r.aggiornati ? h`${checkbox('aggiorna', t('Aggiorna i libri già presenti'), true)}<details><summary>${t('Scegli che cosa aggiornare')}</summary><div class="griglia">${Object.entries(FAM).map(([k, l]) => checkbox('f_' + k, t(l), true))}</div></details><p>${t('Le celle vuote non cancellano mai quello che c’è già.')}</p>` : ''}${checkbox('completa', t('Poi cerca copertine e dati mancanti nei cataloghi'), r.formato !== 'librarything')}<br><button class="b p" ${r.nuovi + r.aggiornati ? '' : h`disabled`}>${t('Importa')}</button></form>`);
+      $('form', box).onsubmit = async e => {
+        e.preventDefault();
+        const v = values(e.target);
+        const q = { esegui: 1, ...(r.aggiornati && !v.aggiorna ? { aggiorna: 0 } : {}), ...(r.aggiornati ? { campi: Object.keys(FAM).filter(k => v['f_' + k]).join(',') } : {}) };
+        $('button', e.target).disabled = true;
+        try {
+          const d = await upload('/import?' + new URLSearchParams(q), file);
+          put(box, h`<p class="avviso">${t('Importazione finita.')} ${t('Nuovi: {n}', { n: d.nuovi })}, ${t('aggiornati: {n}', { n: d.aggiornati })}${d.saltati ? h`, ${t('saltati: {n}', { n: d.saltati })}` : ''}. <a href="#/libri">${t('Vedi i libri')}</a></p>${errors(d)}`);
+          if (v.completa && d.ids.length) await complete(d.ids);
+        } catch (x) { fail(x); $('button', e.target).disabled = false; }
+      };
+    } catch (e) { put(box, h`<p class="avviso male">${e.message}</p>`); }
+  }
+  $('#esp', el).onclick = () => exportDialog();
+  $('#bk', el).onclick = async () => { try { if (await save('/backup')) { await api('PUT', '/settings', { ultimo_backup: today() }); toast(t('Copia salvata.')); render(); } } catch (e) { fail(e); } };
+  $('#rip input', el).onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f || !await sure(t('Ripristinare questa copia?'), t('Sostituisce tutta la biblioteca attuale, che prima viene salvata in un file accanto.'), t('Ripristina'))) return;
+    try { const r = await upload('/restore', f); toast(t('Biblioteca ripristinata. Libri: {n}', { n: count(r.libri) })); await restart(); } catch (x) { fail(x); }
+  };
+}
+
+// ---- settings and trash ----------------------------------------------------
+export async function settings(el) {
+  const s = await get('/settings');
+  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
+    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
+    <fieldset><legend>${t('Cataloghi')}</legend><p>${t('Interrogo Open Library, il Servizio Bibliotecario Nazionale e le biblioteche nazionali di Francia, Germania e Svezia; se nessuno conosce il libro, anche Library of Congress, K10plus e BIBSYS. Per i dischi MusicBrainz e Deezer, per i film Wikidata e Wikipedia. Non serve nessun account.')}</p><br><div class="griglia">${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('Facoltativa: aggiunge Google Books alle fonti'), attrs: 'autocomplete="off"' })}${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('Facoltativo: cerca i dischi prima su Discogs. Si crea gratis nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off"' })}${field('custom_url', t('Fonte personale'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Facoltativa: un servizio che risponde in JSON') })}${field('custom_key', t('Chiave della fonte personale'), s.custom_key, { attrs: 'autocomplete="off"' })}</div></fieldset>
+    <button class="b p">${t('Salva')}</button></form>
+    <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
+    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+  $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
+  $('form', el).onsubmit = async e => {
+    e.preventDefault();
+    try { await api('PUT', '/settings', values(e.target)); await restart(); toast(t('Salvato.')); } catch (x) { const { showError } = await import('./lib.js'); showError(e.target, x); }
+  };
+}
+export async function trash(el) {
+  const r = await get('/books', { cestino: 1, per: 200 });
+  put(el, h`<div class="testa"><div><h1>${t('Cestino')}</h1><p>${t('Risultati: {n}', { n: count(r.total) })}</p></div>${r.total ? h`<button class="b d" id="svuota">${t('Svuota il cestino')}</button>` : ''}</div>
+    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Eliminato il')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.map(b => h`<tr><td>${b.titolo}<br>${by(b)}</td><td>${day(b.deleted_at)}</td><td><div class="azioni"><button class="b" data-rip="${b.id}">${t('Recupera')}</button><button class="b d" data-via="${b.id}">${t('Elimina per sempre')}</button></div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Il cestino è vuoto')}</h2><p></p></div>`}`);
+  $$('[data-rip]', el).forEach(b => b.onclick = async () => { try { await api('POST', `/books/${b.dataset.rip}/restore`); toast(t('Libro recuperato.')); render(); } catch (e) { fail(e); } });
+  const gone = async p => { if (await sure(t('Eliminare per sempre?'), t('L’operazione non si può annullare.'), t('Elimina per sempre'))) try { await api('DELETE', p); render(); } catch (e) { fail(e); } };
+  $$('[data-via]', el).forEach(b => b.onclick = () => gone('/trash/' + b.dataset.via));
+  $('#svuota', el)?.addEventListener('click', () => gone('/trash'));
+}
+export { shelfGrid, names };

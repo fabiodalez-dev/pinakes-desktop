@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The main window may only call the library itself",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

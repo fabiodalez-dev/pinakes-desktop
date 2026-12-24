@@ -1,0 +1,33 @@
+// A new library for each file of tests, answered by the recorded catalogues: no network.
+const { test: base, expect } = require('@playwright/test');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const ROOT = path.join(__dirname, '..');
+
+const test = base.extend({
+  lib: [async ({ browser }, use, info) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinakes-e2e-')), port = 8420 + info.parallelIndex;
+    const exe = path.join(ROOT, 'target', process.env.PROFILE || 'debug', 'pinakes-devserver' + (process.platform === 'win32' ? '.exe' : ''));
+    const p = spawn(exe, [port, dir, path.join(ROOT, 'ui')], { env: { ...process.env, PINAKES_FIXTURES: path.join(ROOT, 'core/tests/fixtures') } });
+    await new Promise((ok, no) => { p.stdout.on('data', d => /ready/.test(d) && ok()); p.stderr.on('data', d => no(new Error(String(d)))); p.on('exit', c => no(new Error('devserver ' + c))); });
+    const url = `http://127.0.0.1:${port}/`;
+    const api = async (method, p, body) => { const r = await fetch(url + 'api' + p, { method, body: body && JSON.stringify(body) }); const v = await r.json(); if (!r.ok) throw new Error(`${method} ${p}: ${JSON.stringify(v)}`); return v; };
+    await api('PUT', '/settings', { lingua: 'it' });
+    await use({ url, api, dir });
+    p.removeAllListeners('exit'); p.kill();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }, { scope: 'worker' }],
+  // a page that writes an error in the console fails its test
+  app: async ({ page, lib }, use) => {
+    const wrong = [];
+    page.on('pageerror', e => wrong.push(e.message));
+    page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && !/ApiError/.test(m.text()) && wrong.push(m.text()));
+    page.open = async h => { await page.goto('about:blank'); await page.goto(lib.url + '#' + h); await expect(page.locator('main h1').first()).toBeVisible(); };
+    page.toast = t => expect(page.locator('#toasts')).toContainText(t);
+    page.save_ = async f => { const [d] = await Promise.all([page.waitForEvent('download'), f()]); return fs.readFileSync(await d.path()); };
+    await use(page);
+    expect(wrong).toEqual([]);
+  },
+});
+const sheet = n => path.join(ROOT, 'core/tests/fixtures', n);
+module.exports = { test, expect, sheet };

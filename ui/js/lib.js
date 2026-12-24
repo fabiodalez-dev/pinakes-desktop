@@ -1,0 +1,176 @@
+// Small helpers shared by every screen: safe HTML, calls to the library, translations, dialogs.
+const TAURI = window.__TAURI__;
+class Html { constructor(s) { this.s = s; } }
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const val = v => v == null || v === false || v === true ? '' : v instanceof Html ? v.s : Array.isArray(v) ? v.map(val).join('') : String(v).replace(/[&<>"']/g, c => ESC[c]);
+/** Every interpolated value is escaped unless it is itself an h`` template. */
+export const h = (s, ...v) => new Html(s.reduce((o, x, i) => o + x + (i < v.length ? val(v[i]) : ''), ''));
+export const put = (el, x) => { el.innerHTML = val(x); return el; };
+export const $ = (s, e = document) => e.querySelector(s);
+export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
+
+let words = {};
+export let locale = 'it';
+export async function setLocale(l) {
+  locale = l;
+  words = l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json();
+  document.documentElement.lang = l;
+}
+export const t = (s, p) => (words[s] ?? s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
+export const day = s => s ? new Date(s.slice(0, 10) + 'T12:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+export const count = n => new Intl.NumberFormat(locale).format(n ?? 0);
+export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+
+export class ApiError extends Error {
+  constructor(status, b) { super(t(b?.error || 'Operazione non riuscita.')); this.status = status; this.data = b?.data; }
+}
+const check = (status, body) => { if (status >= 400) throw new ApiError(status, body); return body; };
+export async function api(method, path, body) {
+  if (TAURI) { const r = await TAURI.core.invoke('api', { method, path: '/api' + path, body }); return check(r.status, r.body); }
+  const r = await fetch('/api' + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  return check(r.status, await r.json());
+}
+export const get = (p, q) => api('GET', p + (q ? '?' + new URLSearchParams(q) : ''));
+export async function upload(path, file) {
+  const buf = await file.arrayBuffer();
+  if (TAURI) { const r = await TAURI.core.invoke('upload', new Uint8Array(buf), { headers: { 'x-path': '/api' + path } }); return check(r.status, r.body); }
+  const r = await fetch('/api' + path, { method: 'POST', body: buf });
+  return check(r.status, await r.json());
+}
+/** Saves a file made by the library. Resolves to false when the person cancels. */
+export async function save(path) {
+  if (TAURI) return !!await TAURI.core.invoke('save', { path: '/api' + path }).catch(e => { throw new Error(t(String(e))); });
+  const a = Object.assign(document.createElement('a'), { href: '/api' + path, download: '' });
+  document.body.append(a); a.click(); a.remove();
+  return true;
+}
+export const openLink = url => TAURI ? TAURI.core.invoke('open_link', { url }) : window.open(url, '_blank', 'noopener');
+const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
+export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
+
+const P = {
+  casa: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', libri: 'M4 4h4v16H4zM8 4h4v16H8zM13.5 5l3.8-1 4 15.4-3.9 1z', piu: 'M12 5v14M5 12h14',
+  cuore: 'M12 20.5 4.2 12.8a5 5 0 0 1 7.1-7l.7.7.7-.7a5 5 0 0 1 7.1 7z', mano: 'M4 8h13l-3-3M20 16H7l3 3', gente: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 3.500a4 4 0 0 1 0 7M18 15c2.500.8 4 3 4 6',
+  luogo: 'M4 3v18M20 3v18M4 8h16M4 15h16M8 8V5M11 8V4M15 15v-4', grafico: 'M4 20V10M10 20V4M16 20v-7M22 20H2', file: 'M12 3v12M7 10l5 5 5-5M4 20h16', ruota: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
+  cestino: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', cerca: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4', matita: 'M4 20l1-4L16 5l3 3L8 19z', x: 'M6 6l12 12M18 6 6 18', filtro: 'M3 5h18l-7 8v6l-4-2v-4z',
+  griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
+};
+export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
+const STAR = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.500 2.900 6.200 6.700.8-5 4.600 1.300 6.700L12 17.500l-5.900 3.300 1.300-6.700-5-4.600 6.700-.8z"/></svg>');
+export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}</button>`)}</div>`;
+export const rating = n => n ? h`<span class="voto" role="img" aria-label="${t('{n} su 5', { n })}">${'★'.repeat(n)}</span>` : '';
+
+export const people = (b, r) => b.autori.filter(a => a.ruolo === r);
+/** Pen name first, as Pinakes shows it. */
+export const shown = a => a.pseudonimo ? `${a.pseudonimo} (${a.nome})` : a.nome;
+export const by = b => { const m = people(b, 'principale'); return (m.length ? m : people(b, 'co-autore')).map(a => a.pseudonimo || a.nome).join(', '); };
+const bare = b => h`<div class="senza"><span>${b.titolo}</span><small>${b.autori ? by(b) : ''}</small></div>`;
+// the drawn cover lies under the picture: it is what stays when the picture does not arrive
+export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tipo_media === 'disco' ? 'quadra' : ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
+document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
+export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}" alt="" loading="lazy">` : h`<div class="mini"></div>`;
+
+export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };
+const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' } };
+/** The states of an item in its own words: a record is heard, a film is seen. */
+export const statesOf = kind => ({ ...STATES, ...WORDS[kind] });
+export const MEDIA = { libro: 'Libro', disco: 'Disco', audiolibro: 'Audiolibro', dvd: 'Film', altro: 'Altro' };
+/** What the first author of an item is called: an artist, a director. */
+export const MAKER = { disco: 'Artista', dvd: 'Regia', audiolibro: 'Autore', libro: 'Autore', altro: 'Autore' };
+export const HOUSE = { disco: 'Etichetta discografica', dvd: 'Produzione' };
+export const ROLES = { principale: 'Autore', 'co-autore': 'Co-autore', traduttore: 'Traduttore', illustratore: 'Illustratore', curatore: 'Curatore', colorista: 'Colorista' };
+export const state = b => b.prestate ? h`<span class="stato fuori">${t('In prestito')}</span>` : b.is_desiderata ? h`<span class="stato">${t('Desiderato')}</span>` : h`<span class="stato ${b.stato_lettura}">${t(statesOf(b.tipo_media)[b.stato_lettura])}</span>`;
+
+export function toast(msg, bad, action) {
+  const el = put(document.createElement('div'), h`<span>${msg}</span>${action ? h`<button type="button">${action[0]}</button>` : ''}`);
+  if (bad) el.className = 'male';
+  $('button', el)?.addEventListener('click', () => { el.remove(); action[1](); });
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), bad || action ? 9000 : 4000);
+}
+export const fail = e => { console.error(e); toast(e.message || String(e), true); };
+
+/** Opens a dialog with a form. `submit` receives the values; an error it throws stays in the dialog. */
+export function ask({ title, body, ok = t('Salva'), danger, submit, ready }) {
+  return new Promise(done => {
+    const d = put(document.createElement('dialog'), h`<h2 id="dt">${title}</h2><form novalidate>${body}<p class="avviso male" role="alert" hidden></p><div class="azioni"><button type="button" class="b" data-no>${t('Annulla')}</button><button class="b ${danger ? 'd' : 'p'}">${ok}</button></div></form>`);
+    d.setAttribute('aria-labelledby', 'dt');
+    document.body.append(d);
+    let out = null;
+    $('[data-no]', d).onclick = () => d.close();
+    d.addEventListener('close', () => { d.remove(); done(out); });
+    $('form', d).onsubmit = async e => {
+      e.preventDefault();
+      const b = $('.azioni .b:last-child', d);
+      b.disabled = true;
+      try { out = submit ? await submit(values(e.target), e.target) ?? true : true; d.close(); }
+      catch (x) { const p = $('.avviso', d); p.hidden = false; p.textContent = x.message; b.disabled = false; }
+    };
+    d.showModal();
+    ready?.(d);
+  });
+}
+export const sure = (title, text, ok) => ask({ title, body: h`<p>${text}</p>`, ok, danger: true });
+export const values = f => { const o = Object.fromEntries(new FormData(f)); $$('input[type=checkbox][name]', f).forEach(c => { o[c.name] = c.checked ? 1 : 0; }); return o; };
+
+let seq = 0;
+export function field(name, label, v, o = {}) {
+  const id = `f${++seq}`;
+  const at = new Html(`id="${id}" name="${val(name)}"${o.ph ? ` placeholder="${val(o.ph)}"` : ''}${o.type ? ` type="${o.type}"` : ''}${o.attrs ? ' ' + o.attrs : ''}`);
+  const el = o.options ? h`<select ${at}>${o.options.map(([k, l]) => h`<option value="${k}" ${new Html(String(k) === String(v ?? '') ? 'selected' : '')}>${l}</option>`)}</select>`
+    : o.area ? h`<textarea ${at}>${v ?? ''}</textarea>` : h`<input ${at} value="${v ?? ''}">`;
+  return h`<div class="f ${o.cls || ''}"><label for="${id}">${label}</label>${o.sugg ? h`<span class="sugg">${el}</span>` : el}${o.help ? h`<small>${o.help}</small>` : ''}</div>`;
+}
+export const checkbox = (name, label, on) => h`<label class="check"><input type="checkbox" name="${name}" ${new Html(on ? 'checked' : '')}> ${label}</label>`;
+
+/** Suggestions under a text input. What is typed is always accepted: suggestions only help. */
+export function suggest(input, source, pick) {
+  const box = input.closest('.sugg'), ul = document.createElement('ul');
+  let n = 0, sel = -1, items = [], timer;
+  ul.role = 'listbox'; ul.hidden = true; ul.id = `s${++seq}`; box.append(ul);
+  Object.entries({ role: 'combobox', autocomplete: 'off', 'aria-expanded': 'false', 'aria-controls': ul.id, 'aria-autocomplete': 'list' }).forEach(([k, v]) => input.setAttribute(k, v));
+  const close = () => { clearTimeout(timer); n++; ul.hidden = true; sel = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
+  const choose = i => { const x = items[i]; input.value = x.value ?? x.label; close(); pick?.(x); input.dispatchEvent(new Event('change', { bubbles: true })); };
+  const mark = () => $$('li', ul).forEach((l, i) => { l.setAttribute('aria-selected', i === sel); if (i === sel) { input.setAttribute('aria-activedescendant', l.id); l.scrollIntoView({ block: 'nearest' }); } });
+  const look = async () => {
+    const me = ++n, q = input.value.trim();
+    let r = []; try { r = await source(q); } catch { /* suggestions are optional */ }
+    if (me !== n || document.activeElement !== input) return;
+    items = r.slice(0, 12); sel = -1;
+    put(ul, items.map((x, i) => h`<li role="option" id="${ul.id}-${i}" aria-selected="false" data-i="${i}"><span>${x.label}</span>${x.note ? h`<small>${x.note}</small>` : ''}</li>`));
+    ul.hidden = !items.length; input.setAttribute('aria-expanded', String(!!items.length));
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 120); });
+  input.addEventListener('focus', () => { if (!input.value) look(); });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  input.addEventListener('keydown', e => {
+    if (ul.hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : items.length + (sel < 0))) % items.length; mark(); }
+    else if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); e.stopPropagation(); choose(sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  ul.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); choose(+li.dataset.i); } });
+}
+export const names = kind => async q => (await get('/' + kind, { q })).items.map(x => ({ label: kind === 'authors' ? shown(x) : x.nome, value: x.nome, note: x.libri ? count(x.libri) : '', id: x.id }));
+
+/** Marks the field the library refused and says why next to it. */
+export function showError(form, e) {
+  $$('[aria-invalid]', form).forEach(x => { x.removeAttribute('aria-invalid'); $('.err', x.closest('.f'))?.remove(); });
+  const el = e.data?.field && form.elements[e.data.field];
+  if (el?.closest) {
+    el.setAttribute('aria-invalid', 'true');
+    el.closest('.f').append(put(document.createElement('small'), h`${e.message}`));
+    el.closest('.f').lastChild.className = 'err';
+    el.focus();
+  }
+  fail(e);
+}
+export function genreTree(list) {
+  const kids = {}; list.forEach(g => (kids[g.parent_id ?? 0] ??= []).push(g));
+  const walk = (p, path) => (kids[p] || []).flatMap(g => [{ ...g, path: [...path, g.nome] }, ...walk(g.id, [...path, g.nome])]);
+  return { kids, flat: walk(0, []) };
+}
+export const genreOptions = (list, none) => [['', none], ...genreTree(list).flat.map(g => [g.id, g.path.join(' › ')])];
+export const place = b => b.posizione && b.posizione_progressiva ? `${b.posizione} · ${b.posizione_progressiva}` : b.posizione;
+export const shelf = p => [p.stanza, p.scaffale, p.mensola].filter(Boolean).join(' · ');
