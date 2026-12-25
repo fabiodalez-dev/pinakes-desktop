@@ -417,6 +417,23 @@ fn a_file_can_turn_the_tree_around() {
 }
 
 #[test]
+fn a_deep_branch_is_turned_around_without_hanging() {
+    let above = |p: usize| sub("773", 'w', &format!("(PINAKES){p}"));
+    let file = |r: Vec<String>| format!("<collection>{}</collection>", r.concat());
+    const N: usize = 900;
+    for backwards in [false, true] {
+        let l = lib();
+        let c = l.0.db();
+        import(&c, file((0..N).map(|i| record(&i.to_string(), &if i == 0 { String::new() } else { above(i - 1) })).chain([record("R", "")]).collect()).as_bytes(), false).unwrap();
+        // every unit but the last waits for the one after it, in the worst order and in the best
+        let mut turned: Vec<_> = (0..N).map(|i| record(&i.to_string(), &if i == N - 1 { sub("773", 'w', "(PINAKES)R") } else { above(i + 1) })).collect();
+        if backwards { turned.reverse(); }
+        assert_eq!(import(&c, file(turned).as_bytes(), false).unwrap()["errori"], json!([]));
+        assert_eq!(table(&c, "SELECT count(*) FROM archivio_unita u JOIN archivio_unita p ON p.id = u.parent_id AND CAST(p.reference_code AS INTEGER) = CAST(u.reference_code AS INTEGER) + 1")[0], [(N - 1).to_string()]);
+    }
+}
+
+#[test]
 fn a_very_deep_tree_goes_out() {
     let l = lib();
     let c = l.0.db();

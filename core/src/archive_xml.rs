@@ -10,6 +10,7 @@ const MAX_BYTES: usize = 50 * 1024 * 1024;
 const MAX_RECORDS: usize = 100_000;
 /// How far up a tree is followed: real ones have a handful of levels.
 const MAX_DEPTH: usize = 1000;
+const MAX_STEPS: usize = 20_000_000;
 const MARC_NS: &str = "http://www.loc.gov/MARC21/slim";
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
@@ -1256,19 +1257,23 @@ fn run(c: &Connection, all: &[Marc]) -> Res<Value> {
         // whoever exported a branch alone names a unit that is not here
         if let Some(p) = above(c, &r, &inst)? { moves.push((id, line, p)); }
     }
-    // a move can be impossible only until another is made: again, as long as something moves
-    for _ in 0..MAX_DEPTH {
+    // a move can be impossible only until another is made: again, as long as something moves, from the other end
+    // each time (a branch turned around is done in two), and with an end for a file made to keep this busy
+    let mut steps = 0;
+    while !moves.is_empty() {
         let before = moves.len();
         let mut stuck = vec![];
         for (id, line, p) in moves {
             let mut chain = std::iter::successors(Some(p), |i| up.get(i).copied().flatten());
-            if chain.by_ref().take(MAX_DEPTH).any(|i| i == id) || chain.next().is_some() { stuck.push((id, line, p)); continue; }
+            if chain.by_ref().take(MAX_DEPTH).any(|i| { steps += 1; i == id }) || chain.next().is_some() { stuck.push((id, line, p)); continue; }
             c.prepare_cached("UPDATE archivio_unita SET parent_id = ? WHERE id = ?")?.execute([p, id])?;
             up.insert(id, Some(p));
         }
         moves = stuck;
-        if moves.is_empty() || moves.len() == before { break; }
+        if moves.len() == before || steps > MAX_STEPS { break; }
+        moves.reverse();
     }
+    moves.sort_by_key(|m| m.1);
     for (_, line, _) in moves { fail(line, Error::new(422, "Il livello superiore indicato sta sotto questa stessa unità.")); }
     Ok(json!({ "nuovi": new, "aggiornati": upd, "soggetti": people, "errori": errors, "anteprima": sample }))
 }
