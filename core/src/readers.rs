@@ -20,10 +20,12 @@ pub const NOW: &str = "lettore_ora";
 
 /// `limited`: the items kept from this person are not there. Not at the computer, where everything can be done.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Who { pub id: i64, pub limited: bool }
-pub const OWNER: Who = Who { id: 0, limited: false };
+pub struct Who { pub id: i64, pub limited: bool, pub away: bool }
+pub const OWNER: Who = Who { id: 0, limited: false, away: false };
+/// The same rights through the door of home.rs: what is kept from whom, and whom the computer calls, is not decided there.
+pub const FAR: Who = Who { away: true, ..OWNER };
 /// The tables as they are, with everybody's data: for copies and whole files.
-pub const ALL: Who = Who { id: -1, limited: false };
+pub const ALL: Who = Who { id: -1, ..OWNER };
 
 thread_local!(static WHO: Cell<Who> = const { Cell::new(OWNER) });
 /// As long as this lives, the library is read and written as somebody.
@@ -55,6 +57,34 @@ const THROUGH: [(&str, Joined, bool); 7] = [
 pub(crate) fn kept(r: &str) -> String {
     format!("(EXISTS (SELECT 1 FROM main.nascosti n WHERE n.lettore_id = {r} AND n.libro_id = l.id) OR EXISTS (SELECT 1 FROM main.nascosti_tag n JOIN main.libri_tag t ON t.tag_id = n.tag_id WHERE n.lettore_id = {r} AND t.libro_id = l.id) \
         OR coalesce(eta(l.classificazione_eta) > (SELECT eta FROM main.lettori WHERE id = {r}), 0))")
+}
+
+/// From whom some items are kept, and whether they are out of the public page.
+pub(crate) struct Held { pub from: Vec<i64>, pub out: bool }
+pub(crate) fn held(c: &Connection, books: &[i64]) -> Res<Held> {
+    let mut h = Held { from: vec![], out: false };
+    for b in books {
+        h.from.extend(c.prepare_cached(&format!("SELECT r.id FROM main.lettori r JOIN main.libri l WHERE l.id = ? AND {}", kept("r.id")))?.query_map([b], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?);
+        h.out |= c.prepare_cached("SELECT non_pubblicare = 1 OR EXISTS (SELECT 1 FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE j.libro_id = l.id AND t.fuori_pagina) FROM main.libri l WHERE id = ?")?.query_row([b], |r| r.get(0)).optional()? == Some(true);
+    }
+    Ok(h)
+}
+impl Held {
+    /// After a change to an item: from whom it is no longer kept by a tag or its age it is by itself, and so off the page.
+    pub(crate) fn stay(&self, c: &Connection, book: i64) -> Res<()> {
+        let now = held(c, &[book])?;
+        for r in self.from.iter().filter(|r| !now.from.contains(r)) { c.execute("INSERT OR IGNORE INTO main.nascosti (lettore_id, libro_id) VALUES (?, ?)", [*r, book])?; }
+        if self.out && !now.out { c.execute("UPDATE main.libri SET non_pubblicare = 1 WHERE id = ?", [book])?; }
+        Ok(())
+    }
+}
+/// A change made to an item: at the computer it may open it to somebody, from far it may not.
+pub(crate) fn firm<T>(c: &Connection, book: Option<i64>, change: impl FnOnce() -> Res<T>) -> Res<T> {
+    let Some(b) = book.filter(|_| who().away) else { return change() };
+    let h = held(c, &[b])?;
+    let done = change()?;
+    h.stay(c, b)?;
+    Ok(done)
 }
 
 /// Gives the connection the eyes of a person.
@@ -181,7 +211,7 @@ pub fn coded(c: &Connection, code: &str) -> Res<Option<Value>> { Ok(catalog::row
 /// Who sits at the computer now.
 pub fn here(app: &App) -> Who {
     let c = app.db();
-    db::setting(&c, NOW).ok().flatten().filter(|s| !s.is_empty()).and_then(|k| coded(&c, &k).ok().flatten()).and_then(|r| r["id"].as_i64()).map_or(OWNER, |id| Who { id, limited: false })
+    db::setting(&c, NOW).ok().flatten().filter(|s| !s.is_empty()).and_then(|k| coded(&c, &k).ok().flatten()).and_then(|r| r["id"].as_i64()).map_or(OWNER, |id| Who { id, ..OWNER })
 }
 
 pub fn save(c: &Connection, i: Option<i64>, b: &Value) -> Res<i64> {

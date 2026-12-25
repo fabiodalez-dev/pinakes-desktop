@@ -280,7 +280,7 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
 /// A device, and the person it is of when somebody was invited by name: then what they may do is the person's.
 struct Guest { id: String, manages: bool, reader: Option<Value> }
 impl Guest {
-    fn who(&self) -> Who { self.reader.as_ref().and_then(|r| r["id"].as_i64()).map_or(readers::OWNER, |id| Who { id, limited: !self.manages }) }
+    fn who(&self) -> Who { self.reader.as_ref().and_then(|r| r["id"].as_i64()).map_or(readers::FAR, |id| Who { id, limited: !self.manages, away: true }) }
     fn lends(&self) -> bool { self.reader.as_ref().is_some_and(|r| r["livello"] == "presta") }
 }
 
@@ -435,6 +435,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
         (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "site" | "update", ..]) => return no(),
+        // whom the computer calls, with the keys it was given
+        (_, ["friends", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer

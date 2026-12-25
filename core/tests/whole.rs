@@ -239,3 +239,32 @@ fn what_a_file_keeps_out_is_not_put_in_the_open_by_joining() {
     take(&to, &v, true);
     assert_eq!(to.get("/api/site")["titoli"], 0);
 }
+
+#[test]
+fn an_item_already_here_stays_kept_from_whom_the_file_keeps_it() {
+    let (from, to) = (lib(), lib());
+    let ids = |l: &Lib| -> Vec<i64> { ["Dune", "Solaris", "Emma"].iter().zip(["9788806219352", "9788838936562", "9788804668237"]).map(|(t, i)| l.book(json!({ "titolo": t, "isbn13": i }))).collect() };
+    let (a, b) = (ids(&from), ids(&to));
+    // the tag, and the person, are only in the file; Emma has an age only there
+    from.put(&format!("/api/books/{}/tags", a[0]), json!({ "tag": ["adulti"] }));
+    from.put(&format!("/api/books/{}", a[2]), json!({ "classificazione_eta": "VM 18" }));
+    let tag = from.get("/api/tags")["items"][0]["id"].clone();
+    for (n, tag) in [("Lia", json!([tag])), ("Ugo", json!([]))] { from.post("/api/readers", json!({ "nome": n, "livello": "guarda", "eta": 10, "tag": tag })); }
+    to.post("/api/readers", json!({ "nome": "Ugo", "livello": "guarda" }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    let from_whom = |i: i64| -> Vec<String> { let mut v: Vec<String> = to.get(&format!("/api/books/{i}/hidden"))["items"].as_array().unwrap().iter().filter(|r| r["nascosto"] == 1 || !r["per_tag"].is_null() || r["per_eta"] == 1).map(|r| r["nome"].as_str().unwrap().into()).collect(); v.sort(); v };
+    assert_eq!((from_whom(b[0]), from_whom(b[1]), from_whom(b[2])), (vec!["Lia".to_string()], vec![], vec!["Lia".into(), "Ugo".into()]));
+}
+
+#[test]
+fn an_item_already_here_stays_off_the_page_when_a_tag_of_the_file_keeps_it_off() {
+    let (from, to) = (lib(), lib());
+    let new = |l: &Lib| ["Dune", "Solaris"].iter().zip(["9788806219352", "9788838936562"]).map(|(t, i)| l.book(json!({ "titolo": t, "isbn13": i }))).collect::<Vec<_>>();
+    let (a, b) = (new(&from), new(&to));
+    from.put(&format!("/api/books/{}/tags", a[0]), json!({ "tag": ["privato"] }));
+    from.put("/api/site", json!({ "tag": [from.get("/api/tags")["items"][0]["id"]] }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    assert_eq!((to.get("/api/site")["titoli"].as_i64(), to.get(&format!("/api/books/{}", b[1]))["non_pubblicare"].as_i64()), (Some(1), Some(0)));
+}

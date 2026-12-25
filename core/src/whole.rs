@@ -290,6 +290,8 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                         Ok(Some(i)) => {
                             // what one of the two keeps out of the public page stays out
                             for (of, k) in [("tag", "fuori_pagina"), ("libri", "non_pubblicare")] { if t.name == of && row[k] == 1 { tx.execute(&format!("UPDATE main.{of} SET {k} = 1 WHERE id = ?"), [i])?; } }
+                            // nor does an age the file knows and this library does not
+                            for (of, k) in [("lettori", "eta"), ("libri", "classificazione_eta")] { if t.name == of && !row[k].is_null() { tx.execute(&format!("UPDATE main.{of} SET {k} = coalesce({k}, ?) WHERE id = ?"), params![sql(&row[k]), i])?; } }
                             map.entry(t.name.clone()).or_default().insert(old, (i, false)); here += (t.name == "libri") as i64; continue; }
                         // its codes are those of two items
                         Err(e) if e.status == 409 => { wrong.push(json!({ "titolo": row["titolo"], "errore": e.msg })); continue; }
@@ -316,6 +318,15 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 }
             }
         }
+    }
+    // the tags of an item that was here do not come in, but from whom they kept it, and off the page, it stays
+    let on = |r: &Value| map.get("libri").and_then(|m| m.get(&r["libro_id"].as_i64()?)).filter(|x| !x.1).map(|x| x.0);
+    for r in catalog::rows(src, "SELECT n.lettore_id, j.libro_id FROM main.nascosti_tag n JOIN main.libri_tag j ON j.tag_id = n.tag_id", &[])? {
+        let Some((l, b)) = r["lettore_id"].as_i64().and_then(|l| map.get("lettori")?.get(&l)).zip(on(&r)) else { continue };
+        readers::Held { from: vec![l.0], out: false }.stay(&tx, b)?;
+    }
+    for r in catalog::rows(src, "SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.fuori_pagina = 1", &[])? {
+        if let Some(b) = on(&r) { readers::Held { from: vec![], out: true }.stay(&tx, b)?; }
     }
     crate::places::mend(&tx)?;
     for (i, _) in map.get("libri").into_iter().flat_map(HashMap::values).filter(|x| x.1) { catalog::reindex(&tx, *i)?; }

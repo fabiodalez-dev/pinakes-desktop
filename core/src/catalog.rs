@@ -235,6 +235,9 @@ pub fn end_of(c: &Connection, shelf: i64) -> Res<i64> {
 /// `autori`: [{nome|id, ruolo}], `editori`: [name|id], `collana`: name, `posizione_id`, ...
 /// The caller owns the transaction.
 pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
+    crate::readers::firm(c, id, || stored(c, id, input))
+}
+fn stored(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     let mut b = input.as_object().cloned().ok_or_else(|| Error::new(400, "Dati non validi."))?;
     let old = match id {
         Some(i) => Some(get(c, i)?),

@@ -51,9 +51,9 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<()> {
     one(c, keep)?;
     if others.is_empty() || others.contains(&keep) { return Err(Error::new(422, "Scegli almeno due tag da unire.")); }
     for o in others {
-        c.execute("INSERT OR IGNORE INTO main.libri_tag SELECT libro_id, ? FROM libri_tag WHERE tag_id = ?", [keep, *o])?;
+        c.execute("INSERT OR IGNORE INTO main.libri_tag SELECT libro_id, ? FROM main.libri_tag WHERE tag_id = ?", [keep, *o])?;
         // from whom it kept things it still does
-        c.execute("INSERT OR IGNORE INTO nascosti_tag SELECT lettore_id, ? FROM nascosti_tag WHERE tag_id = ?", [keep, *o])?;
+        c.execute("INSERT OR IGNORE INTO main.nascosti_tag SELECT lettore_id, ? FROM main.nascosti_tag WHERE tag_id = ?", [keep, *o])?;
         c.execute("UPDATE main.tag SET fuori_pagina = max(fuori_pagina, (SELECT fuori_pagina FROM main.tag WHERE id = ?2)) WHERE id = ?1", [keep, *o])?;
         if c.execute("DELETE FROM main.tag WHERE id = ?", [*o])? == 0 { return Err(missing()); }
     }
@@ -76,12 +76,16 @@ pub fn put(c: &Connection, book: i64, all: &Value) -> Res<()> {
     Ok(())
 }
 pub fn take(c: &Connection, book: i64, ids: &[i64]) -> Res<()> {
-    for i in ids { c.execute("DELETE FROM main.libri_tag WHERE libro_id = ? AND tag_id = ?", [book, *i])?; }
-    Ok(())
+    crate::readers::firm(c, Some(book), || {
+        for i in ids { c.execute("DELETE FROM main.libri_tag WHERE libro_id = ? AND tag_id = ?", [book, *i])?; }
+        Ok(())
+    })
 }
 /// The tags of an item, all at once.
 pub fn set(c: &Connection, book: i64, all: &Value) -> Res<()> {
     catalog::get(c, book)?;
-    c.execute("DELETE FROM main.libri_tag WHERE libro_id = ?", [book])?;
-    put(c, book, all)
+    crate::readers::firm(c, Some(book), || {
+        c.execute("DELETE FROM main.libri_tag WHERE libro_id = ?", [book])?;
+        put(c, book, all)
+    })
 }

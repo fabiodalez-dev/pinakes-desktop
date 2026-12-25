@@ -113,7 +113,7 @@ pub fn door(app: &App, k: &Key, r: Req) -> Reply {
     let mut r = Req { path: r.path.replacen("/api/v1/", "/api/", 1), ..r };
     // only what is described can be asked
     r.query.retain(|k, _| e.q.iter().any(|q| q.0 == k));
-    match app.handle_as(crate::readers::OWNER, r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f }
+    match app.handle_as(crate::readers::FAR, r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f }
 }
 
 /// The same table, as programs read it.

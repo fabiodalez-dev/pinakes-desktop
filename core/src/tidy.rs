@@ -104,6 +104,8 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
         if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
     }
     let all = || std::iter::once(&mine).chain(&others);
+    // from whom one of them was kept, for its tags or its age, the one that is left is kept too
+    let held = crate::readers::held(c, &all().filter_map(|b| b["id"].as_i64()).collect::<Vec<_>>())?;
     let owned = all().any(|b| b["is_desiderata"] == 0);
     for o in &others {
         let id = o["id"].as_i64();
@@ -125,6 +127,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     set.insert("copie_totali".into(), json!(copies.unwrap_or(most).max(catalog::open_loans(c, keep)?).max(1)));
     catalog::save(c, Some(keep), &Value::Object(set))?;
     if c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ?)", [keep], |r| r.get(0))? { crate::diary::show(c, keep)?; }
+    held.stay(c, keep)?;
     let mut extra = Map::new();
     for b in others.iter().rev().chain([&mine]) { extra.extend(b["extra"].as_object().cloned().unwrap_or_default()); }
     if !extra.is_empty() { c.execute("UPDATE main.libri SET extra = ? WHERE id = ?", params![Value::Object(extra).to_string(), keep])?; }

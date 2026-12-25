@@ -192,12 +192,42 @@ fn who_is_allowed_manages_the_items_and_nothing_else() {
     for (m, u) in [("GET", "/api/backup"), ("POST", "/api/restore"), ("GET", "/api/copies"), ("PUT", "/api/net"), ("GET", "/api/net"), ("POST", "/api/net/invite"), ("GET", "/api/services"), ("GET", "/api/settings/custom"), ("POST", "/api/import"), ("GET", "/api/export")] {
         assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
     }
+    // whom the computer calls is chosen at the computer: from far nobody makes it knock at an address of theirs
+    for (m, u) in [("GET", "/api/friends"), ("POST", "/api/friends"), ("GET", "/api/friends/search?q=eco"), ("GET", "/api/friends/1"), ("DELETE", "/api/friends/1"), ("POST", "/api/friends/1/ask"), ("PUT", "/api/friends/1")] {
+        assert_eq!(p.send(m, u, json!({ "indirizzo": "http://127.0.0.1:9/", "nome": "x" })).0, 403, "{m} {u}");
+    }
+    // written in another way it is not an address at all
+    for u in ["/api/%66riends/search?q=eco", "/api/friends/"] { assert_eq!(p.send("GET", u, Value::Null).0, 404, "{u}"); }
     // a tag that keeps something from somebody is part of what is decided at the computer
     let (kept, free) = (ask(&app, "POST", "/api/tags", json!({ "nome": "adulti" }))["id"].clone(), ask(&app, "POST", "/api/tags", json!({ "nome": "altro" }))["id"].clone());
     ask(&app, "POST", "/api/readers", json!({ "nome": "Lia", "livello": "guarda", "tag": [kept] }));
     assert_eq!(p.send("DELETE", &format!("/api/tags/{kept}"), Value::Null).0, 403);
     for u in [format!("/api/%74ags/{kept}"), format!("/api/tags/{kept}/"), format!("/api/tags/+{kept}"), format!("/api/tags/0{kept}"), format!("/api/tags/%3{kept}")] { p.send("DELETE", &u, Value::Null); }
     assert_eq!(ask(&app, "GET", "/api/tags", Value::Null)["items"].as_array().map(Vec::len), Some(2), "however it is written");
+    // nor is it undone from far by taking the tag, the age or the mark off the item, in any of the ways there are
+    ask(&app, "PUT", "/api/site", json!({ "tag": [kept] }));
+    let held = |b: &Value| { let h = ask(&app, "GET", &format!("/api/books/{b}/hidden"), Value::Null)["items"][0].clone(); (h["nascosto"] == 1 || !h["per_tag"].is_null() || h["per_eta"] == 1, ask(&app, "GET", &format!("/api/books/{b}"), Value::Null)["non_pubblicare"] == 1) };
+    let ways: [(&str, &str, Value); 3] = [("PUT", "/api/books/ID/tags", json!({ "tag": ["altro"] })), ("PUT", "/api/books/ID", json!({ "tag": [] })), ("POST", "/api/books/bulk", json!({ "ids": ["ID"], "togli_tag": [kept] }))];
+    for (n, (m, u, b)) in ways.into_iter().enumerate() {
+        let id = ask(&app, "POST", "/api/books", json!({ "titolo": format!("Tenuto {n}"), "tag": ["adulti"] }))["id"].clone();
+        let mut b = b;
+        if b["ids"].is_array() { b["ids"] = json!([id]); }
+        let r = p.send(m, &u.replace("ID", &id.to_string()), b);
+        assert!(r.0 < 300, "{m} {u}: {}", r.1);
+        assert!(!ask(&app, "GET", &format!("/api/books/{id}"), Value::Null)["tag"].to_string().contains("adulti"), "{m} {u}");
+        assert_eq!(held(&id), (true, true), "{m} {u}");
+        ask(&app, "DELETE", &format!("/api/books/{id}"), Value::Null);
+    }
+    let lia = ask(&app, "GET", "/api/readers", Value::Null)["items"][0]["id"].clone();
+    ask(&app, "PUT", &format!("/api/readers/{lia}"), json!({ "eta": 10 }));
+    let old = ask(&app, "POST", "/api/books", json!({ "titolo": "Vietato", "classificazione_eta": "VM 18", "non_pubblicare": 1 }))["id"].clone();
+    assert!(p.send("PUT", &format!("/api/books/{old}"), json!({ "classificazione_eta": "", "non_pubblicare": 0 })).0 < 300);
+    assert_eq!(held(&old), (true, true));
+    // at the computer taking the tag away is how one opens it
+    let mine = ask(&app, "POST", "/api/books", json!({ "titolo": "Aperto", "tag": ["adulti"] }))["id"].clone();
+    ask(&app, "PUT", &format!("/api/books/{mine}/tags"), json!({ "tag": [] }));
+    assert_eq!(held(&mine), (false, false));
+    for b in [&old, &mine] { ask(&app, "DELETE", &format!("/api/books/{b}"), Value::Null); }
     assert_eq!((p.send("DELETE", &format!("/api/tags/{free}"), Value::Null).0, p.send("DELETE", "/api/tags/999", Value::Null).0), (200, 404));
     assert!(!p.get("/api/settings").1.to_string().contains("segreto"));
     // a code is good once

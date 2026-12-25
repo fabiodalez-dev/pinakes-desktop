@@ -52,6 +52,8 @@ impl Answer {
 
 /// One request.
 pub fn ask(method: &str, to: &url::Url, headers: &[(&str, &str)], body: Option<&Value>) -> Result<Answer, Silent> {
+    // only from the computer, also if an address that ends here is one day left open in home.rs
+    if crate::readers::who().away { return Err(Silent); }
     // checked again here, whoever built it
     address(to.as_str()).map_err(|_| Silent)?;
     let c = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(12))).timeout_connect(Some(Duration::from_secs(4))).max_redirects(0).http_status_as_error(false)

@@ -169,3 +169,14 @@ fn a_tag_that_is_deleted_leaves_its_items_kept_from_the_same_people() {
     let of = |i: &Value| h["items"].as_array().unwrap().iter().find(|r| &r["id"] == i).unwrap()["nascosto"].clone();
     assert_eq!((of(&lia), of(&ugo)), (json!(1), json!(0)));
 }
+
+#[test]
+fn two_items_made_one_are_kept_from_whom_either_was() {
+    let l = lib();
+    let lia = l.post("/api/readers", json!({ "nome": "Lia", "livello": "guarda", "eta": 10 }))["id"].clone();
+    let keep = l.book(json!({ "titolo": "Film", "classificazione_eta": "PER TUTTI" }));
+    let other = l.book(json!({ "titolo": "Film", "classificazione_eta": "VM 18" }));
+    l.post("/api/books/merge", json!({ "tieni": keep, "altri": [other] }));
+    let h = l.get(&format!("/api/books/{keep}/hidden"))["items"][0].clone();
+    assert!(h["id"] == lia && h["nascosto"] == 1, "{h}");
+}
