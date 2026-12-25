@@ -141,7 +141,7 @@ In the web project, born from this work:
 - [571](https://github.com/fabiodalez-dev/Pinakes/pull/571), merged: the defects of import, export, ISBN lookup, Dewey and genre pages found while porting them.
 - [572](https://github.com/fabiodalez-dev/Pinakes/pull/572), merged: the author filter of the catalogue finds every author (issue 569), and the requests to SBN carry the right address.
 - [570](https://github.com/fabiodalez-dev/Pinakes/pull/570), merged: an update of a frontend library that also closes a security alert.
-- [574](https://github.com/fabiodalez-dev/Pinakes/pull/574), open: covers, authors and series number in the plugin API Book Scraper. Its checks are green, but it must be updated with main first, and the owner has not yet said whether to merge it.
+- [574](https://github.com/fabiodalez-dev/Pinakes/pull/574), merged on 2026-12-25: covers, authors and series number in the plugin API Book Scraper. It is on main, not yet in a published release.
 - No release of the web version was started for these: that is the owner's decision.
 
 ## What it looks like
