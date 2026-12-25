@@ -30,13 +30,18 @@ const fill = async lib => {
   await lib.api('POST', `/books/${b.id}/notes`, { testo: 'Stat rosa pristina nomine', citazione: 1, pagina: '503' });
   await lib.api('POST', `/books/${b.id}/readings`, { inizio: '2020-01-01', fine: '2020-02-01', voto: 5 });
   await lib.api('POST', '/loans', { libro_id: b.id, persona: 'Marta', data_prestito: '2025-01-01', data_scadenza: '2025-02-01' });
+  await lib.api('POST', '/types', { nome: 'Francobollo', icona: 'bollo', forma: 'larga', mostra: ['paese'] });
+  const own = await lib.api('POST', '/fields', { nome: 'Pagato', tipo: 'numero' });
+  await lib.api('PUT', `/books/${b.id}`, { tag: ['Estate'], campi: { [own.id]: 12 } });
+  await lib.api('POST', '/tags', { nome: 'Regali', colore: 'giallo' });
+  await fetch(`${lib.url}api/books/${b.id}/attachments?nome=scontrino.pdf`, { method: 'POST', body: '%PDF-1.4' });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
   Object.assign(ids, { b: b.id, s });
 };
 /** What a page has wrong, in words short enough to be read. */
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
-const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
+const PAGES = { panoramica: '/', 'tipi e campi': '/tipi', tag: '/archivio/tag', 'nuovo gioco': '/nuovo?tipo=gioco', 'fumetti da cercare': '/aggiungi?tipo=fumetto', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
 for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}: nothing in the way`, async ({ app }) => {
     await app.open(typeof to === 'function' ? to() : to);
@@ -49,6 +54,14 @@ for (const [name, to] of Object.entries(PAGES)) {
 test('dialogs', async ({ app }) => {
   await app.open(`/libro/${ids.b}`);
   for (const b of ['Aggiungi una lettura', 'Aggiungi una nota']) {
+    await app.getByRole('button', { name: b }).click();
+    expect(await wrong(app)).toEqual([]);
+    await app.keyboard.press('Escape');
+  }
+  await app.getByRole('button', { name: 'Cambia i tag' }).click();
+  expect(await wrong(app)).toEqual([]);
+  await app.open('/tipi');
+  for (const b of ['Nuovo tipo', 'Nuovo campo']) {
     await app.getByRole('button', { name: b }).click();
     expect(await wrong(app)).toEqual([]);
     await app.keyboard.press('Escape');

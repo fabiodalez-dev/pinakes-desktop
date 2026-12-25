@@ -431,3 +431,6 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */
 .fuori #esp,.fuori #imp{display:none}
+.cop.larga{aspect-ratio:3/2;border-radius:4px}.cop.larga::after{content:none}body.pieno .scaffale:has(.cop:not(.larga)) .larga{margin-top:83%}
+.tag{display:inline-flex;align-items:center;gap:7px}.tag::before{content:"";width:10px;height:10px;border-radius:50%;flex:none;background:#6b6470}.tag.rosso::before{background:#c62828}.tag.arancio::before{background:#c75300}.tag.giallo::before{background:#a67c00}.tag.verde::before{background:#1d7a4b}.tag.azzurro::before{background:#0b83a8}.tag.blu::before{background:#2757c9}.tag.viola::before{background:#7a3fc0}.tag.rosa::before{background:#cf3f86}
+#tag{align-items:center;margin:16px 0 0}.disegno{display:inline-flex;margin-top:8px;color:var(--ink)}.disegno svg{width:28px;height:28px}

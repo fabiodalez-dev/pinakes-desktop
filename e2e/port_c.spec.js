@@ -565,7 +565,7 @@ test('a genre without a name is refused, one with a name is there for the books'
 // pr100-media-types, pr100-review-fixes, multisource-scraping: the kinds of things and their words
 test('a record has the words of a record', async ({ app, lib }) => {
   await app.open('/nuovo');
-  await expect(box(app, 'Tipo').locator('option')).toHaveText(['Libro', 'Disco', 'Audiolibro', 'Film', 'Altro']);
+  await expect(box(app, 'Tipo').locator('option')).toHaveText(['Libro', 'Disco', 'Audiolibro', 'Film', 'Fumetto', 'Videogioco', 'Gioco da tavolo', 'Altro']);
   await box(app, 'Titolo').fill('Nevermind'); await box(app, 'Tipo').selectOption('disco');
   await box(app, 'Codice a barre (EAN)').fill('0720642442524'); await box(app, 'Etichetta discografica').fill('DGC'); await box(app, 'Tracce').fill('A1. Smells (5:01)'); await box(app, 'Anno').fill('1991'); await box(app, 'Parole chiave').fill('grunge, rock');
   await add(app);

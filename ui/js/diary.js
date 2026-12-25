@@ -18,6 +18,7 @@ export async function sendPhotos(book, files, q = {}) {
 // the words follow the kind: one reads a book, hears a record, sees a film
 const WORDS = kind => kind === 'disco' || kind === 'audiolibro' ? { title: t('Diario di ascolto'), add: t('Aggiungi un ascolto'), edit: t('Modifica l’ascolto'), none: t('Nessun ascolto annotato.') }
   : kind === 'dvd' ? { title: t('Diario di visione'), add: t('Aggiungi una visione'), edit: t('Modifica la visione'), none: t('Nessuna visione annotata.') }
+    : kind === 'videogioco' || kind === 'gioco' ? { title: t('Diario di gioco'), add: t('Aggiungi una partita'), edit: t('Modifica la partita'), none: t('Nessuna partita annotata.') }
     : { title: t('Diario di lettura'), add: t('Aggiungi una lettura'), edit: t('Modifica la lettura'), none: t('Nessuna lettura annotata.') };
 
 function readingDialog(b, r) {

@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, get, h, icon, inside, put, scanButton, setLocale, shelf, statesOf, t, toast, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, get, h, icon, inside, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
@@ -8,6 +8,7 @@ import { view } from './view.js';
 import { covers, paint, turn } from './motion.js';
 import { batch, tidy } from './tidy.js';
 import { entrance } from './home.js';
+import { kinds as kindsPage } from './kinds.js';
 
 const MENU = () => [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
@@ -40,7 +41,9 @@ export async function late() {
 export const KINDS = () => ({
   '': [t('Tutto'), 'griglia', t('Aggiungi un libro'), t('letti'), t('da leggere')], libro: [t('Libri'), 'libri', t('Aggiungi un libro'), t('letti'), t('da leggere')],
   disco: [t('Dischi'), 'disco', t('Aggiungi un disco'), t('ascoltati'), t('da ascoltare')], dvd: [t('Film'), 'film', t('Aggiungi un film'), t('visti'), t('da vedere')],
-  audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), t('ascoltati'), t('da ascoltare')], altro: [t('Altro'), 'scatola', t('Aggiungi'), t('letti'), t('da leggere')],
+  audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), t('ascoltati'), t('da ascoltare')], fumetto: [t('Fumetti'), 'fumetto', t('Aggiungi un fumetto'), t('letti'), t('da leggere')],
+  videogioco: [t('Videogiochi'), 'pad', t('Aggiungi un videogioco'), t('giocati'), t('da giocare')], gioco: [t('Giochi da tavolo'), 'dado', t('Aggiungi un gioco da tavolo'), t('giocati'), t('da giocare')],
+  altro: [t('Altro'), 'scatola', t('Aggiungi'), t('letti'), t('da leggere')], ...Object.fromEntries(Object.values(TYPES).filter(x => !x.di_serie).map(x => [x.codice, [x.nome, x.icona, t('Aggiungi'), t('letti'), t('da leggere')]])),
 });
 const CHOICES = ['q', 'stato', 'genere', 'posizione', 'lingua', 'anno_da', 'anno_a', 'preferiti', 'prestati'];
 
@@ -64,7 +67,7 @@ async function home(el, _m, q) {
   // copies next to the library do not survive the disk they are on
   const old = s.totali.libri >= 20 && !(Date.now() - new Date(set_.ultimo_backup || 0) < 30 * 864e5);
   const kinds = KINDS(), [, , addOne, done, todo] = kinds[media] ?? kinds[''];
-  const addTo = '#/aggiungi' + (['disco', 'dvd', 'audiolibro', 'altro'].includes(media) ? '?tipo=' + media : '');
+  const addTo = '#/aggiungi' + (media && media !== 'libro' ? '?tipo=' + media : '');
   const T = o.totali, add = h`<a class="b p" href="${addTo}">${icon('piu')}${addOne}</a>`;
   if (!s.totali.libri && !s.desiderata) {
     put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div></div>
@@ -184,7 +187,7 @@ function follow(path, target, qs) {
 const ROUTES = [
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
-  [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
+  [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
 export async function render() {
@@ -198,7 +201,7 @@ export async function render() {
   const el = document.createElement('div'), me = ++shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
+    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   $('#side').classList.remove('aperto');
@@ -267,6 +270,7 @@ async function start() {
     return;
   }
   await setLocale(s.lingua);
+  await loadTypes();
   $('#side').hidden = $('#area').hidden = false;
   area();
   side();

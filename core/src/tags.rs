@@ -7,13 +7,13 @@ pub const COLOURS: [&str; 9] = ["grigio", "rosso", "arancio", "giallo", "verde",
 
 fn missing() -> Error { Error::new(404, "Elemento non trovato.") }
 
-pub fn list(c: &Connection) -> Res<Value> {
-    Ok(json!({ "items": rows(c, "SELECT t.id, t.nome, t.colore, (SELECT count(*) FROM libri_tag j JOIN libri l ON l.id = j.libro_id WHERE j.tag_id = t.id AND l.deleted_at IS NULL) AS libri FROM tag t ORDER BY in_ordine(t.nome)", &[])? }))
+pub fn list(c: &Connection, q: &str) -> Res<Value> {
+    Ok(json!({ "items": rows(c, "SELECT t.id, t.nome, t.colore, (SELECT count(*) FROM libri_tag j JOIN libri l ON l.id = j.libro_id WHERE j.tag_id = t.id AND l.deleted_at IS NULL) AS libri FROM tag t WHERE instr(piega(t.nome), piega(?)) > 0 ORDER BY in_ordine(t.nome)", &[Sql::Text(text::trim(q).into())])? }))
 }
 pub fn of(c: &Connection, book: i64) -> Res<Vec<Value>> {
     rows(c, "SELECT t.id, t.nome, t.colore FROM libri_tag j JOIN tag t ON t.id = j.tag_id WHERE j.libro_id = ? ORDER BY in_ordine(t.nome)", &[Sql::Integer(book)])
 }
-fn one(c: &Connection, id: i64) -> Res<()> { c.query_row("SELECT 1 FROM tag WHERE id = ?", [id], |_| Ok(())).optional()?.ok_or_else(missing) }
+pub fn one(c: &Connection, id: i64) -> Res<Value> { rows(c, "SELECT * FROM tag WHERE id = ?", &[Sql::Integer(id)])?.pop().ok_or_else(missing) }
 /// The tag with this name, whatever its capitals.
 fn called(c: &Connection, name: &str) -> Res<Option<i64>> {
     Ok(c.prepare_cached("SELECT id FROM tag WHERE minuscole(nome) = ?")?.query_row([name.to_lowercase()], |r| r.get(0)).optional()?)

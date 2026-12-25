@@ -456,7 +456,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["fields", "order"]) => { let b = r.json()?; tx(app, |c| fields::order(c, &list_of(&b, "ids")))?; ok(json!({})) }
         ("PUT", ["fields", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| fields::save(c, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["fields", id]) => { let id = num(id)?; copies::make(app, &app.db(), "eliminazione")?; tx(app, |c| fields::delete(c, id))?; ok(json!({})) }
-        ("GET", ["tags"]) => ok(tags::list(&app.db())?),
+        ("GET", ["tags"]) => ok(tags::list(&app.db(), r.q("q"))?),
+        ("GET", ["tags", id]) => ok(tags::one(&app.db(), num(id)?)?),
         ("POST", ["tags"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| tags::save(c, None, &b))? }))) }
         ("POST", ["tags", "merge"]) => { let b = r.json()?; let keep = b["tieni"].as_i64().ok_or_else(not_found)?; copies::make(app, &app.db(), "unione")?; tx(app, |c| tags::merge(c, keep, &list_of(&b, "altri")))?; ok(json!({ "id": keep })) }
         ("PUT", ["tags", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| tags::save(c, Some(id), &b))?; ok(json!({ "id": id })) }

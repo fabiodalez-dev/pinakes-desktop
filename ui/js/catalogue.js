@@ -4,7 +4,7 @@ import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
 import { shelfGrid, table } from './books.js';
 
-const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections' }, PER = 60;
+const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections', tag: 'tags' }, PER = 60;
 const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', ...FLAGS];
 let view = null, seen = {};
 // where one was: opening an item and coming back shows the same covers at the same height
@@ -36,7 +36,7 @@ export async function catalogue(el, _m, q) {
   // short lists come with the page, long ones when their box is opened
   const SHORT = {
     posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
-    anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione') }[media] ?? t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
+    anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione'), videogioco: t('Stato'), gioco: t('Stato') }[media] ?? t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
     voto: [t('Voto'), [5, 4, 3, 2, 1].map(n => [n, t('Almeno {n} stelle', { n })])],
   };
   const said = { ...name, voto: p.voto && t('Almeno {n} stelle', { n: p.voto }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
@@ -52,7 +52,7 @@ export async function catalogue(el, _m, q) {
   put(el, h`<h1 class="sr">${t('Catalogo')}</h1>
     ${front.length ? h`<section class="palco" aria-label="${t('Ultimi arrivi')}"><div class="dentro"><div class="insegna"></div><div class="giostra">${front.map(b => h`<a href="#/scheda/${b.id}">${cover(b, true)}</a>`)}</div></div></section>` : ''}
     <div class="corpo"><nav class="generi-cat" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || o.tipi_presenti.includes(k)).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" data-tipo="${k}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${k ? n : t('Tutti')}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
-    <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}</div>
+    <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${T.con_tag || p.tag ? box('tag', t('Tag')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}</div>
       <div class="fila"><div class="chips"><p class="esiti" role="status">${t('Risultati: {n}', { n: count(first.total) })}</p>${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${chosen.length ? h`<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</div>
       <form class="barra"><label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.raccolta ? [['raccolta', t('Ordine della raccolta')]] : []), ...(media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form></div></div>

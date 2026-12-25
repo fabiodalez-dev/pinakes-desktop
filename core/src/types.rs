@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 /// The fields that belong to some kinds only. Every other field is there for all of them.
 pub const SHOWS: [&str; 14] = ["isbn", "numero_pagine", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "sottotitoli", "classificazione_eta", "codice_regione", "piattaforma", "giocatori", "personaggi", "arco"];
 /// The drawings a kind can have: names of `icon` in the interface.
-pub const ICONS: [&str; 24] = ["scatola", "libro", "libri", "disco", "film", "cuffie", "fumetto", "pad", "dado", "camera", "foto", "carte", "foglio", "file", "pila", "archivio", "mano", "cuore", "luogo", "telefono", "casa", "gente", "tag", "matita"];
+pub const ICONS: [&str; 20] = ["scatola", "libri", "foglio", "fumetto", "disco", "film", "cuffie", "foto", "pad", "dado", "bollo", "moneta", "mappa", "attrezzo", "carte", "pila", "tag", "cuore", "casa", "matita"];
 const SHAPES: [&str; 3] = ["alta", "quadra", "larga"];
 /// The codes of the kinds made at home begin so, and never meet one the program may have tomorrow.
 const OWN: &str = "mio_";
@@ -14,7 +14,7 @@ const OWN: &str = "mio_";
 type BuiltIn = (&'static str, &'static str, &'static str, &'static str, &'static [&'static str]);
 /// Code, name, drawing, shape of the cover, fields.
 const BUILT_IN: [BuiltIn; media::TYPES.len()] = [
-    ("libro", "Libro", "libro", "alta", &["isbn", "numero_pagine"]),
+    ("libro", "Libro", "libri", "alta", &["isbn", "numero_pagine"]),
     ("disco", "Disco", "disco", "quadra", &["numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce"]),
     ("audiolibro", "Audiolibro", "cuffie", "alta", &["isbn", "numero_pagine", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce"]),
     ("dvd", "Film", "film", "alta", &["numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "sottotitoli", "classificazione_eta", "codice_regione"]),

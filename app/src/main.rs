@@ -99,7 +99,18 @@ fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result
 fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
     // the kind was told by what the file holds: only pictures, PDF, sound and video are ever kept
     let (name, _, bytes) = pinakes_core::archives::read(&lib, id).map_err(|e| e.msg)?;
-    let dir = std::env::temp_dir().join(format!("pinakes-{id}"));
+    show(&app, &format!("pinakes-{id}"), &name, &bytes)
+}
+
+/// The same for a file kept with an item. There it can be anything: what is not something to read, see or hear is only saved.
+#[tauri::command(async)]
+fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+    let (name, bytes) = pinakes_core::attachments::read(&lib, id).map_err(|e| e.msg)?;
+    if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
+    show(&app, &format!("pinakes-allegato-{id}"), &name, &bytes)
+}
+fn show(app: &tauri::AppHandle, dir: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = std::env::temp_dir().join(dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let to = dir.join(name);
     std::fs::write(&to, bytes).map_err(|e| e.to_string())?;
@@ -147,7 +158,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link, open_file])
+        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }

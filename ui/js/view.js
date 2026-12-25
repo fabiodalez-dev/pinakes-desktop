@@ -1,18 +1,19 @@
 // One item to look at: nothing here changes anything. What changes it is in the other area, behind the switch.
-import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, MEDIA, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
+import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, kindName, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
 import { go } from './app.js';
-import { length, shelfGrid, track } from './books.js';
+import { length, shelfGrid, special, track } from './books.js';
 import { copyName, copyState } from './exemplars.js';
 import { photoMoment, span } from './diary.js';
 import { neighbours } from './catalogue.js';
 import { handle, paint } from './motion.js';
 import { links, votes } from './services.js';
+import { attachments, ownRows, tagChips, wireAttachments } from './mine.js';
 
 const to = q => '#/catalogo?' + new URLSearchParams(q);
-const DIARY = { disco: 'Diario di ascolto', audiolibro: 'Diario di ascolto', dvd: 'Diario di visione' };
+const DIARY = { disco: 'Diario di ascolto', audiolibro: 'Diario di ascolto', dvd: 'Diario di visione', videogioco: 'Diario di gioco', gioco: 'Diario di gioco' };
 
 export async function view(el, m) {
-  const id = +m[1], [b, d, loans] = await Promise.all([get(`/books/${id}`), get(`/books/${id}/diary`), get('/loans', { libro: id })]);
+  const id = +m[1], [b, d, loans] = await Promise.all([get(`/books/${id}`), get(`/books/${id}/diary`), get('/loans', { libro: id })]), own = await ownRows(b);
   const kind = b.tipo_media, media = kind === 'libro' ? {} : { media: kind }, first = people(b, 'principale'), author = first[0];
   const none = { items: [] }, [same, series, around] = await Promise.all([
     author ? get('/books', { autore: author.id, desiderata: 0, per: 13 }) : none,
@@ -33,9 +34,9 @@ export async function view(el, m) {
     [t('Raccolte'), b.raccolte.length ? join(b.raccolte.map(r => h`<a href="#/catalogo/raccolta/${r.id}">${r.nome}</a>`)) : null],
     [t('Copie'), !b.is_desiderata && b.esemplari.length > 1 ? b.esemplari.map(k => h`<div>${copyName(k)} ${copyState(k)}${k.scaffale_ ? ` ${shelf(k.scaffale_)}` : ''}</div>`) : null],
     [t('Lingua'), b.lingua], [t('Lingua originale'), b.original_languages], [t('Pagine'), b.numero_pagine], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [t('Formato'), b.formato],
-    [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Numero di catalogo'), b.numero_catalogo],
+    [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Numero di catalogo'), b.numero_catalogo], ...special(b),
     ['ISBN', b.isbn13 || b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['Dewey', b.classificazione_dewey],
-    [t('Dedica'), b.dedica], [t('Copia firmata'), b.firmata ? t('Sì') : null],
+    [t('Dedica'), b.dedica], [t('Copia firmata'), b.firmata ? t('Sì') : null], ...own,
   ].filter(r => r[1]);
   const words = (b.parole_chiave || '').split(',').map(x => x.trim()).filter(Boolean), past = d.letture.filter(r => r.fine || r.nota || r.abbandonata), said = f => f.didascalia || photoMoment(f);
   const part = (on, title, body) => on ? h`<section><h2>${title}</h2>${body}</section>` : '';
@@ -55,16 +56,16 @@ export async function view(el, m) {
   const disc = kind === 'disco' && !/cass|mc\b|tape|file|digital/i.test(b.formato || '') ? (/\bcd\b|compact/i.test(b.formato || '') ? 'cd' : 'vinile') : '';
   put(el, h`<section class="palco opera ${kind}"><nav class="vista-testa" aria-label="${t('Catalogo')}"><a class="b q" href="#/catalogo${around.at ? '?' + around.at : ''}">${icon('su')}${t('Catalogo')}</a><div class="azioni">${step(around.before, t('Precedente'), 'su')}${step(around.after, t('Successivo'), 'giu')}</div></nav>
       <div class="dentro"><div class="fronte"><div class="tomo ${kind}" data-id="${id}" style="--pagine:${Math.round(Math.min(46, Math.max(12, (b.numero_pagine || 250) / 14)))}px">${disc ? h`<div class="giro ${disc}" aria-hidden="true"><i ${b.copertina ? h`style="background-image:url('${coverUrl(b, true)}')"` : ''}></i></div>` : ''}${cover(b, true)}</div></div>
-      <div class="dire">${kind !== 'libro' || b.genere_percorso.length ? h`<p class="ramo">${join([...(kind === 'libro' ? [] : [h`<a href="${to(media)}">${t(MEDIA[kind])}</a>`]), ...b.genere_percorso.map(g => h`<a href="${to({ ...media, genere: g.id })}">${g.nome}</a>`)])}</p>` : ''}
+      <div class="dire">${kind !== 'libro' || b.genere_percorso.length ? h`<p class="ramo">${join([...(kind === 'libro' ? [] : [h`<a href="${to(media)}">${kindName(kind)}</a>`]), ...b.genere_percorso.map(g => h`<a href="${to({ ...media, genere: g.id })}">${g.nome}</a>`)])}</p>` : ''}
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
         ${first.length ? h`<p class="firme autori">${join(first.map(a => who(a, media)))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
         <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
     <div class="corpo"><article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
-      <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
+      <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${b.tag?.length ? h`<h2 class="sr">${t('Tag')}</h2>${tagChips(b.tag, x => to({ tag: x.id }))}` : ''}${part(b.documenti?.length, t('Allegati'), attachments(b))}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
     ${shelfOf(t('Nella collana {n}', { n: b.collana }), inSeries)}${author ? shelfOf(t('Altro di {n}', { n: author.pseudonimo || author.nome }), others) : ''}</div>`);
   paint(b);
-  handle(el);
+  handle(el); wireAttachments(el, b);
   $$('[data-foto]', el).forEach(x => x.onclick = () => {
     const f = d.foto[x.dataset.foto], w = put(document.createElement('dialog'), h`<h2 class="sr">${said(f) || t('Foto')}</h2><img src="${photoUrl(f)}" alt="${said(f)}">${said(f) ? h`<p>${said(f)}</p>` : ''}<div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
     w.className = 'vista';

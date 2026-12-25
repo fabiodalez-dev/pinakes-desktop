@@ -74,7 +74,10 @@ fn value(f: &Value, v: &Value) -> Res<Option<Sql>> {
         }
         "data" => Sql::Text(exchange::date(&s).ok_or_else(|| bad("Data non valida."))?),
         "si_no" => Sql::Integer(match s.to_lowercase().as_str() { "0" | "no" | "false" | "non" | "nein" | "nej" => 0, x if exchange::yes(x) => 1, _ => return Err(bad("Valore non valido.")) }),
-        "scelta" => Sql::Text(f["scelte"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|x| x.to_lowercase() == s.to_lowercase()).ok_or_else(|| bad("Non è una delle scelte di questo campo."))?.into()),
+        "scelta" => {
+            let one = f["scelte"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|x| x.to_lowercase() == s.to_lowercase());
+            Sql::Text(one.ok_or_else(|| bad("Non è una delle scelte di questo campo."))?.into())
+        }
         _ if s.chars().count() > 10_000 => return Err(bad("Il testo è troppo lungo.")),
         _ => Sql::Text(s),
     }))

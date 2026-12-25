@@ -73,7 +73,9 @@ const P = {
   esci: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9',
   foglio: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
   pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
-  barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
+  barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', fumetto: 'M4 4h16v12h-8l-5 5v-5H4zM8 8h8M8 12h5', pad: 'M7 8h10a5 5 0 0 1 4.800 6.400l-.8 2.800a2 2 0 0 1-3.500.7L15 15H9l-2.500 2.900a2 2 0 0 1-3.500-.7l-.8-2.800A5 5 0 0 1 7 8zM8 10v3M6.500 11.500h3M15.500 10.500h.01M17.500 12.500h.01', dado: 'M4 4h16v16H4zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
+  bollo: 'M5 4h14v16H5zM8 7h8v7H8zM8 17h5', moneta: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.500 9a3.500 3.500 0 1 0 0 6', mappa: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14', attrezzo: 'M14.500 6a4 4 0 0 1 5-3L17 5.500 18.500 7 21 4.500a4 4 0 0 1-5 5l-9 10a2 2 0 0 1-3-3z',
+  sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
 };
 /** After a choice the page is drawn again: the keyboard stays on the same field of the new one. */
 export function waitFocus(where) {
@@ -88,10 +90,10 @@ export const rating = n => n ? h`<span class="voto" role="img" aria-label="${t('
 export const people = (b, r) => b.autori.filter(a => a.ruolo === r);
 /** Pen name first, as Pinakes shows it. */
 export const shown = a => a.pseudonimo ? `${a.pseudonimo} (${a.nome})` : a.nome;
-export const by = b => { const m = people(b, 'principale'); return (m.length ? m : people(b, 'co-autore')).map(a => a.pseudonimo || a.nome).join(', '); };
+export const by = b => { const m = people(b, 'principale'); return (m.length ? m : ['co-autore', 'sceneggiatore', 'disegnatore'].map(r => people(b, r)).find(l => l.length) ?? []).map(a => a.pseudonimo || a.nome).join(', '); };
 const bare = b => h`<div class="senza"><span>${b.titolo}</span><small>${b.autori ? by(b) : ''}</small></div>`;
 // the drawn cover lies under the picture: it is what stays when the picture does not arrive
-export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tipo_media === 'disco' ? 'quadra' : ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
+export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${TYPES[b.tipo_media]?.forma ?? ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
 export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? '&mini=1' : ''}`;
 /** A photograph of a copy at home, whole or small. */
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
@@ -99,18 +101,27 @@ export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small 
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
 export const openFile = id => call('open_file', { id });
+export const openAttachment = id => call('open_attachment', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
 
 export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };
-const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' } };
+const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' }, videogioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' }, gioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' } };
 /** The states of an item in its own words: a record is heard, a film is seen. */
 export const statesOf = kind => ({ ...STATES, ...WORDS[kind] });
-export const MEDIA = { libro: 'Libro', disco: 'Disco', audiolibro: 'Audiolibro', dvd: 'Film', altro: 'Altro' };
+export const MEDIA = { libro: 'Libro', disco: 'Disco', audiolibro: 'Audiolibro', dvd: 'Film', fumetto: 'Fumetto', videogioco: 'Videogioco', gioco: 'Gioco da tavolo', altro: 'Altro' };
+/** Every kind of item, those made at home too, as the library tells them when the program starts. */
+export const TYPES = {};
+export async function loadTypes() { const { items } = await get('/types'); Object.keys(TYPES).forEach(k => delete TYPES[k]); items.forEach(x => { TYPES[x.codice] = x; }); }
+/** The name of a kind: one made at home is called as its owner wrote it, in every language. */
+export const kindName = k => TYPES[k] && !TYPES[k].di_serie ? TYPES[k].nome : t(MEDIA[k] || k);
+export const kindOptions = () => Object.keys(TYPES).map(k => [k, kindName(k)]);
+/** Whether a kind has one of the fields that only some have. */
+export const shows = (k, what) => !!TYPES[k]?.mostra.includes(what);
 /** What the first author of an item is called: an artist, a director. */
-export const MAKER = { disco: 'Artista', dvd: 'Regia', audiolibro: 'Autore', libro: 'Autore', altro: 'Autore' };
+export const MAKER = { disco: 'Artista', dvd: 'Regia', audiolibro: 'Autore', libro: 'Autore', altro: 'Autore', videogioco: 'Sviluppatore', gioco: 'Ideatore' };
 export const HOUSE = { disco: 'Etichetta discografica', dvd: 'Produzione' };
-export const ROLES = { principale: 'Autore', 'co-autore': 'Co-autore', traduttore: 'Traduttore', illustratore: 'Illustratore', curatore: 'Curatore', colorista: 'Colorista' };
+export const ROLES = { principale: 'Autore', 'co-autore': 'Co-autore', traduttore: 'Traduttore', illustratore: 'Illustratore', curatore: 'Curatore', sceneggiatore: 'Sceneggiatore', disegnatore: 'Disegnatore', inchiostratore: 'Inchiostratore', colorista: 'Colorista', letterista: 'Letterista' };
 export const state = b => b.prestate ? h`<span class="stato fuori">${t('In prestito')}</span>` : b.is_desiderata ? h`<span class="stato">${t('Desiderato')}</span>` : h`<span class="stato ${b.stato_lettura}">${t(statesOf(b.tipo_media)[b.stato_lettura])}</span>`;
 
 export function toast(msg, bad, action) {
