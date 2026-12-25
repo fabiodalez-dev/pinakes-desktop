@@ -38,6 +38,10 @@ fn it_offers_nothing_that_was_found_or_not_asked_for() {
         let _ = near(&l, q);
     }
     for q in ["", "\"calvnio\"", "“calvnio”", "9788845292614", "zzzzzzzz"] { assert_eq!(near(&l, q), (vec![], vec![]), "{q}"); }
+    // a word or a number written right is not a slip for another one
+    for t in ["Faro uno", "Faro due", "Faro tre", "Annali 1984", "Annali 1985"] { l.book(json!({ "titolo": t })); }
+    for q in ["faro uno", "faro tre", "annali 1984", "annali 1986"] { assert_eq!(near(&l, q), (vec![], vec![]), "{q}"); }
+    assert_eq!(near(&l, "anali 1984").0, ["Annali 1984"]);
     // the other filters still hold, and the bin is shut
     let id = l.get("/api/books?q=barone")["items"][0]["id"].clone();
     assert_eq!(l.get("/api/books/near?q=calvnio&media=disco")["items"], json!([]));

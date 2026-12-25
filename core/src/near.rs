@@ -10,8 +10,10 @@ const MOST: usize = 12;
 /// A word longer than this is not one: the time a search takes has a limit whatever is pasted in it.
 const LONGEST: usize = 40;
 
-/// How many letters may be wrong: none in a short word, where any other word would be near.
-fn slips(n: usize) -> usize { match n { 0..=3 => 0, 4..=6 => 1, _ => 2 } }
+/// How many letters may be wrong. A number is right or wrong: the volume after is another volume.
+fn slips(w: &[char]) -> usize { if w.iter().any(|c| c.is_numeric()) { return 0; } match w.len() { 0..=1 => 0, 2..=6 => 1, _ => 2 } }
+/// A word with too few letters to look for anything by itself; and only another small word is near it.
+const SMALL: usize = 3;
 
 /// The letters to change, add, take away or swap to go from `a` to `b`, or to the beginning of `b`: one may still be writing.
 /// None when they are more than `most`.
@@ -39,10 +41,9 @@ impl Word {
     fn new(s: &str) -> Self { Word { letters: s.chars().collect(), plain: s.into(), known: HashMap::new() } }
     fn cost(&mut self, folded: &str) -> Option<usize> {
         if folded.contains(&self.plain) { return Some(0); }
-        // a small word is told by the others: "li nome della rosa"
-        let most = slips(self.letters.len());
-        if most == 0 { return Some(1); }
-        words(folded).filter_map(|w| {
+        let (most, small) = (slips(&self.letters), self.letters.len() <= SMALL);
+        if most == 0 { return None; }
+        words(folded).filter(|w| !small || w.chars().count() <= SMALL).filter_map(|w| {
             if let Some(d) = self.known.get(w) { return *d; }
             let d = distance(&self.letters, &w.chars().take(LONGEST).collect::<Vec<_>>(), most);
             self.known.insert(w.into(), d);
@@ -61,7 +62,7 @@ pub fn near(c: &Connection, r: &Req) -> Res<Value> {
     if terms.is_empty() || terms.iter().any(|t| t.exact || isbn::typed(&t.term).is_some()) { return none(); }
     let folded: Vec<String> = terms.iter().map(|t| text::fold(&t.term)).collect();
     let mut q: Vec<Word> = folded.iter().flat_map(|t| words(t)).filter(|w| w.chars().count() <= LONGEST).map(Word::new).collect();
-    if !q.iter().any(|w| slips(w.letters.len()) > 0) { return none(); }
+    if !q.iter().any(|w| w.letters.len() > SMALL) { return none(); }
     let (w, p) = catalog::filter(r)?;
     if c.query_row(&format!("SELECT count(*) FROM libri l {w}"), params_from_iter(&p), |x| x.get::<_, i64>(0))? > FEW { return none(); }
     let found = catalog::ids(c, r)?;
@@ -72,7 +73,8 @@ pub fn near(c: &Connection, r: &Req) -> Res<Value> {
     let (w, p) = catalog::filter(&open)?;
     let mut by: HashMap<i64, Vec<usize>> = HashMap::new();
     // of each author: the number, the name folded, how many items
-    let (mut who, mut at): (Vec<(i64, String, i64)>, HashMap<i64, usize>) = (vec![], HashMap::new());
+    let mut who: Vec<(i64, String, i64)> = vec![];
+    let mut at: HashMap<i64, usize> = HashMap::new();
     let mut st = c.prepare(&format!("SELECT x.libro_id, a.id, a.nome || ' ' || coalesce(a.pseudonimo, '') FROM libri_autori x JOIN autori a ON a.id = x.autore_id JOIN libri l ON l.id = x.libro_id {w}"))?;
     let mut rows = st.query(params_from_iter(&p))?;
     while let Some(x) = rows.next()? {

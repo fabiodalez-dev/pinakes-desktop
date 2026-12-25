@@ -55,7 +55,7 @@ fn save_picture(app: tauri::AppHandle, request: Request<'_>) -> Result<Option<St
     let InvokeBody::Raw(bytes) = request.body() else { return Err("png".into()) };
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("png".into()); }
     // the name comes in percent, because a header holds no accents; the window of the system asks where, and shows it
-    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(|s| percent_decode(s)).unwrap_or_default();
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_default();
     let name: String = name.chars().filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c)).take(90).collect();
     let Some(dest) = app.dialog().file().set_file_name(if name.is_empty() { "pinakes.png" } else { &name }).add_filter("PNG", &["png"]).blocking_save_file() else { return Ok(None) };
     let dest = dest.into_path().map_err(|e| e.to_string())?;

@@ -21,9 +21,12 @@ There is no server, no account and no database to install. The application goes 
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
 - **Loans and wishes.** Who has a book and since when, how it left and came back, what you want to buy.
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
+- **How it goes.** The point one has reached by page, percentage or minutes, sessions written by hand or timed, how long is left at your own pace, and statistics drawn by month, week and year.
+- **To show around.** A picture of a book just finished, the card of an item as HTML or Markdown: saved or copied, never sent.
+- **As you like it.** Light or dark, larger text and covers, closer lists, a colour of your own.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
 - **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.
-- **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match.
+- **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match. A slip of the fingers is forgiven: the nearest titles and authors are offered, apart from the results.
 - **In five languages:** Italian, English, French, German and Danish.
 
 ## Moving to Pinakes on the web
