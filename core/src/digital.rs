@@ -27,23 +27,42 @@ pub fn folder(app: &App) -> PathBuf { app.dir.join(DIR) }
 /// Where the file of a row is.
 pub fn place(app: &App, f: &Value) -> Res<PathBuf> {
     let p = f["posto"].as_str().ok_or_else(gone)?;
+    if f["collegato"] == 2 { return Err(Error::new(409, "File collegato in un’altra biblioteca: scegli di nuovo il file su questo computer.")); }
     if f["collegato"] == 1 { return Ok(PathBuf::from(p)); }
     if is_file(p) { Ok(folder(app).join(p)) } else { Err(gone()) }
 }
-/// The same, when it is there.
-pub fn there(app: &App, f: &Value) -> Res<PathBuf> { place(app, f).and_then(|p| if p.is_file() { Ok(p) } else { Err(missing()) }) }
+/// The same, when it is there and still is what it was when it came in: somebody may have put something else in its place.
+pub fn there(app: &App, f: &Value) -> Res<PathBuf> {
+    let (p, k) = (place(app, f)?, f["formato"].as_str().unwrap_or(""));
+    if !p.is_file() { return Err(missing()); }
+    if ebook::kind(&p, &format!("x.{k}")).is_ok_and(|x| x == k) { Ok(p) } else { Err(Error::new(422, "Il contenuto del file non corrisponde più al suo formato.")) }
+}
+/// A name that ends as its format does: the system chooses the program by it.
+fn called(name: &str, kind: &str) -> String {
+    let n = Some(said(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "file".into());
+    if ends(Path::new(&n), kind) { n } else { format!("{n}.{kind}") }
+}
+fn ends(p: &Path, kind: &str) -> bool { p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).is_some_and(|e| e == kind || e == "azw" && ["azw3", "mobi"].contains(&kind)) }
+/// Not a file but a device, or a name that goes around the rules of the system.
+fn device(p: &Path) -> bool { let p = p.to_string_lossy().replace('\\', "/"); ["//./", "//?/", "/dev/", "/proc/", "/sys/"].iter().any(|x| p.starts_with(x)) }
+/// The place of a file that is only linked, as it is written in the library.
+fn linked(p: &Path) -> Res<String> { Ok(std::path::absolute(p)?.to_str().ok_or_else(|| Error::new(422, "Il nome del file contiene caratteri non validi: cambialo e riprova."))?.to_string()) }
 
 /// The files of an item as the page wants them.
 pub fn of(c: &Connection, book: i64) -> Res<Vec<Value>> {
     Ok(rows(c, "SELECT id, libro_id, posto, collegato, nome, formato, dimensione, protetto, durata, punto, fatto, letto_il, quando FROM digitali WHERE libro_id = ? ORDER BY in_ordine(nome), id", &[Sql::Integer(book)])?.into_iter().map(told).collect())
 }
 fn told(mut v: Value) -> Value {
+    // the path of another computer is not even looked for: on a network that alone would call somebody
+    let wait = v["collegato"] == 2;
+    v["da_confermare"] = json!(wait);
+    if wait { v["percorso"] = v["posto"].clone(); }
     if v["collegato"] == 1 { let p = v["posto"].clone(); v["manca"] = json!(!Path::new(p.as_str().unwrap_or("")).is_file()); v["percorso"] = p; }
     v["punto"] = v["punto"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
     let k = v["formato"].as_str().unwrap_or("").to_string();
     v["ascolto"] = json!(ebook::heard(&k));
     // of the others the page says how they can be read
-    v["si_legge"] = json!(v["protetto"] == 0 && ["epub", "pdf", "cbz"].contains(&k.as_str()));
+    v["si_legge"] = json!(!wait && v["protetto"] == 0 && ["epub", "pdf", "cbz"].contains(&k.as_str()));
     v.as_object_mut().map(|o| o.remove("posto"));
     v
 }
@@ -88,7 +107,7 @@ pub fn keep(app: &App, book: i64, kind: &str, from: &Path) -> Res<String> {
 /// What is known of a file before it belongs to anything.
 pub struct Seen { pub kind: &'static str, pub info: ebook::Info, pub print: String, pub size: u64 }
 pub fn look(path: &Path, name: &str) -> Res<Seen> {
-    if !path.is_file() { return Err(missing()); }
+    if device(path) || !path.is_file() { return Err(missing()); }
     let kind = ebook::kind(path, name)?;
     let (print, size) = print_of(path)?;
     if size > LARGEST { return Err(big()); }
@@ -102,12 +121,11 @@ pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Val
     let (posto, link) = match from {
         From::Copy(p) => (keep(app, book, seen.kind, p)?, false),
         From::Take(p) => { let n = format!("e{book}-{}.{}", chrono::Utc::now().timestamp_micros(), seen.kind); std::fs::rename(p, folder(app).join(&n))?; (n, false) }
-        From::Link(p) => (std::path::absolute(p)?.to_str().ok_or_else(|| Error::new(422, "Il nome del file contiene caratteri non validi: cambialo e riprova."))?.to_string(), true),
+        From::Link(p) => (linked(p)?, true),
     };
     let c = app.db();
-    let called = Some(said(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("file.{}", seen.kind));
     let done = c.execute("INSERT INTO digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta, protetto, durata) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT count(*) FROM digitali WHERE libro_id = ?1) < ?10",
-        params![book, posto, link, called, seen.kind, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, MOST]);
+        params![book, posto, link, called(name, seen.kind), seen.kind, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, MOST]);
     match done {
         Ok(1) => { let id = c.last_insert_rowid(); one(&c, id).map(told) }
         r => { if !link { let _ = std::fs::remove_file(folder(app).join(&posto)); } Err(r.err().map_or_else(|| Error::new(409, "Numero massimo di file per elemento raggiunto."), Error::from)) }
@@ -230,10 +248,20 @@ pub fn pour(path: &Path, s: &Sent, to: &mut impl Write) -> std::io::Result<()> {
 }
 /// The name somebody finds the file with when it is saved.
 pub fn nice(f: &Value) -> String { safe_title(f["nome"].as_str().unwrap_or(""), "file") }
-/// The file and its name, for the window that opens it with the program of this computer.
+/// The file and its name, for the window that opens it with the program of this computer. The system chooses the program
+/// by the name: a linked file whose own name says something else, also behind a link of the disk, is not opened.
 pub fn file(app: &App, id: i64) -> Res<(String, PathBuf, bool)> {
     let f = one(&app.db(), id)?;
-    Ok((nice(&f), there(app, &f)?, f["collegato"] == 1))
+    let (p, k, link) = (there(app, &f)?, f["formato"].as_str().unwrap_or(""), f["collegato"] == 1);
+    if link && !(ends(&p, k) && ends(&p.canonicalize()?, k)) { return Err(Error::new(422, "Il nome del file non corrisponde al suo formato: copialo nella biblioteca per aprirlo.")); }
+    Ok((called(&nice(&f), k), p, link))
+}
+
+/// Whether so many bytes fit where they are going, and something is left for the rest.
+pub fn room(to: &Path, bytes: u64) -> Res<()> {
+    // a disk that does not say how much is free is tried
+    if fs4::available_space(to).is_ok_and(|n| n < bytes.saturating_add(64 << 20)) { return Err(Error::new(507, "Spazio su disco insufficiente.")); }
+    Ok(())
 }
 
 // ---- keeping house ---------------------------------------------------------------
@@ -256,19 +284,27 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
     }
     Ok(())
 }
-/// A library that comes from elsewhere names only files of its own folder, or whole paths of files of these kinds.
+/// A library that comes from elsewhere names only files of its own folder; the linked ones stay written, and wait to be chosen here.
 pub fn tidy_up(c: &Connection) -> Res<()> {
-    for x in rows(c, "SELECT id, posto, collegato, formato FROM digitali", &[])? {
-        let (p, k) = (x["posto"].as_str().unwrap_or(""), x["formato"].as_str().unwrap_or(""));
-        let known = ebook::FORMATS.iter().any(|f| f.0 == k);
-        if known && if x["collegato"] == 1 { Path::new(p).is_absolute() } else { is_file(p) } { continue; }
-        c.execute("DELETE FROM digitali WHERE id = ?", [x["id"].as_i64()])?;
+    for x in rows(c, "SELECT id, posto, collegato, nome, formato FROM digitali", &[])? {
+        let (id, k, link) = (x["id"].as_i64(), x["formato"].as_str().unwrap_or(""), x["collegato"] != 0);
+        if !ebook::FORMATS.iter().any(|f| f.0 == k) || !link && !is_file(x["posto"].as_str().unwrap_or("")) { c.execute("DELETE FROM digitali WHERE id = ?", [id])?; continue; }
+        c.execute("UPDATE digitali SET nome = ?, collegato = ? WHERE id = ?", params![called(x["nome"].as_str().unwrap_or(""), k), if link { 2 } else { 0 }, id])?;
+    }
+    Ok(())
+}
+/// The paths that who sits here had already chosen, in the library that is being replaced, need not be chosen again.
+pub fn known(here: &Connection, from: &Connection) -> Res<()> {
+    for x in rows(here, "SELECT DISTINCT posto, formato FROM digitali WHERE collegato = 1", &[])? {
+        let p = x["posto"].as_str().unwrap_or("");
+        if !Path::new(p).is_absolute() || p.starts_with("\\\\") || p.starts_with("//") || device(Path::new(p)) { continue; }
+        from.execute("UPDATE digitali SET collegato = 1 WHERE collegato = 2 AND posto = ? AND formato = ?", params![p, x["formato"].as_str()])?;
     }
     Ok(())
 }
 /// How many files there are and how much they weigh: those kept here, and those only pointed to.
 pub fn weight(c: &Connection) -> Res<Value> {
-    Ok(c.query_row("SELECT coalesce(sum(collegato = 0), 0), coalesce(sum(dimensione) FILTER (WHERE collegato = 0), 0), coalesce(sum(collegato), 0) FROM digitali", [], |r| Ok(json!({ "file": r.get::<_, i64>(0)?, "byte": r.get::<_, i64>(1)?, "collegati": r.get::<_, i64>(2)? })))?)
+    Ok(c.query_row("SELECT coalesce(sum(collegato = 0), 0), coalesce(sum(dimensione) FILTER (WHERE collegato = 0), 0), coalesce(sum(collegato <> 0), 0) FROM digitali", [], |r| Ok(json!({ "file": r.get::<_, i64>(0)?, "byte": r.get::<_, i64>(1)?, "collegati": r.get::<_, i64>(2)? })))?)
 }
 
 pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
@@ -293,15 +329,22 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
         ("PUT", [id]) => {
             let (c, b) = (app.db(), r.json()?);
             let f = one(&c, num(id)?)?;
-            let mut n = said(b["nome"].as_str().unwrap_or(""));
+            let n = said(b["nome"].as_str().unwrap_or(""));
             if n.is_empty() { return Err(Error::new(422, "Il nome è obbligatorio.").with(json!({ "field": "nome" }))); }
-            let end = format!(".{}", f["formato"].as_str().unwrap_or(""));
-            if !n.to_lowercase().ends_with(&end) { n += &end; }
-            c.execute("UPDATE digitali SET nome = ? WHERE id = ?", params![n, num(id)?])?;
+            c.execute("UPDATE digitali SET nome = ? WHERE id = ?", params![called(&n, f["formato"].as_str().unwrap_or("")), num(id)?])?;
             ok(json!({}))
         }
         // a linked one is only let go of; one of ours stays until no copy of the library names it
         ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM digitali WHERE id = ?", [f["id"].as_i64()])?; sweep(app, &c)?; ok(json!({})) }
+        // a linked file that is elsewhere now, or was of another computer: where the reading got to stays
+        ("POST", [id, "link"]) => {
+            let (p, name, came) = source(app, &r.json()?)?;
+            let (f, seen) = (one(&app.db(), num(id)?)?, look(&p, &name)?);
+            if came || f["collegato"] == 0 { return Err(Error::new(409, "Questo file è già nella biblioteca.")); }
+            if f["formato"] != seen.kind { return Err(Error::new(422, "Il file scelto ha un formato diverso.")); }
+            app.db().execute("UPDATE digitali SET posto = ?, collegato = 1, dimensione = ?, impronta = ?, protetto = ?, durata = ? WHERE id = ?", params![linked(&p)?, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, num(id)?])?;
+            ok(json!({}))
+        }
         // a linked file comes to stay
         ("POST", [id, "keep"]) => {
             let f = one(&app.db(), num(id)?)?;

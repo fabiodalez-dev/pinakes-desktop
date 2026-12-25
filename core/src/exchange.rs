@@ -933,15 +933,17 @@ pub fn restore_file(app: &App, from: &Path) -> Res<Value> {
         let to = digital::folder(app).join(&n);
         if to.is_file() { continue; }
         let part = digital::folder(app).join(format!("{n}.parte"));
-        if beside.as_ref().map(|b| b.join(&n)).filter(|f| f.is_file()).is_none_or(|f| std::fs::copy(f, &part).and_then(|_| std::fs::rename(&part, &to)).is_err()) { lost += 1; }
+        if beside.as_ref().map(|b| b.join(&n)).filter(|f| f.is_file()).is_none_or(|f| std::fs::metadata(&f).is_ok_and(|m| digital::room(&digital::folder(app), m.len()).is_err()) || std::fs::copy(f, &part).and_then(|_| std::fs::rename(&part, &to)).is_err()) { lost += 1; }
     }
     v["digitali_mancanti"] = json!(lost);
     Ok(v)
 }
 
 /// `limit`: how much the whole file may become once unpacked, library and covers together.
-pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Value> {
+pub fn restore_within(app: &App, mut from: impl Read + Seek, limit: u64) -> Res<Value> {
     let _one = app.files();
+    let weighs = from.seek(std::io::SeekFrom::End(0))?;
+    from.rewind()?;
     let bad = |_| Error::new(422, "Il file non è una copia di sicurezza di Pinakes Desktop.");
     let big = || Error::new(413, "Il file è troppo grande.");
     let mut z = zip::ZipArchive::new(from).map_err(bad)?;
@@ -970,14 +972,23 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
                 std::fs::write(to, img)?;
             }
         }
+        digital::known(&app.db(), &src)?;
         // these are as large in the file as outside it: nothing small becomes something that fills the disk
+        let (mut own, mut sum) = (vec![], 0u64);
         for n in own_files(&src)? {
             let to = digital::folder(app).join(&n);
             if to.exists() { continue; }
-            let Ok(mut f) = z.by_name(&format!("{}/{n}", digital::DIR)) else { continue };
-            if f.size() > digital::LARGEST || f.compression() != zip::CompressionMethod::Stored { return Err(big()); }
+            let Ok(f) = z.by_name(&format!("{}/{n}", digital::DIR)) else { continue };
+            sum = sum.saturating_add(f.size());
+            if f.size() > digital::LARGEST || sum > weighs || f.size() != f.compressed_size() || f.compression() != zip::CompressionMethod::Stored { return Err(big()); }
+            own.push((n, to, f.size()));
+        }
+        if !own.is_empty() && z.has_overlapping_entries().map_err(bad)? { return Err(Error::new(422, "Il file non è una copia di sicurezza di Pinakes Desktop.")); }
+        digital::room(&digital::folder(app), sum)?;
+        for (n, to, size) in own {
             wrote.push(to.clone());
-            std::io::copy(&mut f.by_ref().take(digital::LARGEST), &mut std::fs::File::create(&to)?)?;
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&to)?;
+            if std::io::copy(&mut z.by_name(&format!("{}/{n}", digital::DIR)).map_err(bad)?.take(size), &mut out)? != size { return Err(big()); }
         }
         replace(app, &src)
     })();

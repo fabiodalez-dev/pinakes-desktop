@@ -7,6 +7,8 @@ pub struct El { pub name: String, pub attrs: Vec<(String, String)>, pub kids: Ve
 
 /// Deeper than this nobody writes: what is inside comes out beside.
 const DEEP: usize = 200;
+/// And so many pieces no page has: at this point the reading stops. A book of a thousand pages has some ten thousand.
+pub const MOST: usize = 1_000_000;
 const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 
 /// The name without its prefix: `dc:title` is a `title`.
@@ -70,8 +72,9 @@ pub fn parse(s: &str, html: bool) -> El {
     let mut open = vec![El::default()];
     fn shut(open: &mut Vec<El>) { if open.len() > 1 { let e = open.pop().unwrap(); open.last_mut().unwrap().kids.push(Node::El(e)); } }
     fn text(open: &mut [El], t: String) { if !t.is_empty() { open.last_mut().unwrap().kids.push(Node::Text(t)); } }
-    let mut at = 0;
-    while at < s.len() {
+    let (mut at, mut n_all) = (0, 0);
+    while at < s.len() && n_all < MOST {
+        n_all += 1;
         let rest = &s[at..];
         let Some(n) = rest.find('<') else { text(&mut open, plain(rest)); break };
         if n > 0 { text(&mut open, plain(&rest[..n])); at += n; continue; }
@@ -81,8 +84,8 @@ pub fn parse(s: &str, html: bool) -> El {
         if rest.starts_with("<?") { let n = until("?>"); open.last_mut().unwrap().kids.push(Node::Raw(rest[..n].into())); at += n; continue; }
         if rest.starts_with("<!") {
             // a declaration may hold others between square brackets
-            let (gt, sq) = (rest.find('>'), rest.find('['));
-            let n = if sq.is_some_and(|q| gt.is_none_or(|g| q < g)) { rest.find("]").map_or(rest.len(), |i| i + rest[i..].find('>').map_or(rest.len() - i, |j| j + 1)) } else { until(">") };
+            let gt = rest.find('>').unwrap_or(rest.len());
+            let n = if rest[..gt].contains('[') { rest.find("]").map_or(rest.len(), |i| i + rest[i..].find('>').map_or(rest.len() - i, |j| j + 1)) } else { until(">") };
             open.last_mut().unwrap().kids.push(Node::Raw(rest[..n].into())); at += n; continue;
         }
         let shuts = rest[1..].starts_with('/');
@@ -97,14 +100,14 @@ pub fn parse(s: &str, html: bool) -> El {
             continue;
         }
         let (attrs, end, alone) = attributes(&rest[from + len..], html);
+        n_all += attrs.len();
         at += from + len + end;
         if html && ["p", "li", "dt", "dd", "tr", "td", "th", "option"].contains(&name.as_str()) && open.last().is_some_and(|e| e.name == name) { shut(&mut open); }
         let e = El { name, attrs, kids: vec![] };
         if alone || html && VOID.contains(&e.name.as_str()) { open.last_mut().unwrap().kids.push(Node::El(e)); continue; }
         if html && ["script", "style"].contains(&e.name.as_str()) {
-            let end = format!("</{}", e.name);
-            let low = s[at..].to_ascii_lowercase();
-            let n = low.find(&end).unwrap_or(low.len());
+            let (low, k) = (&s[at..], e.name.len());
+            let n = low.match_indices("</").map(|x| x.0).find(|i| low.as_bytes()[i + 2..].get(..k).is_some_and(|x| x.eq_ignore_ascii_case(e.name.as_bytes()))).unwrap_or(low.len());
             let mut e = e;
             e.kids.push(Node::Raw(s[at..at + n].into()));
             open.last_mut().unwrap().kids.push(Node::El(e));
@@ -167,5 +170,16 @@ mod tests {
     fn what_is_written_reads_the_same() {
         let s = "<?xml version=\"1.0\"?><!-- c --><package a=\"1 &lt; 2\"><dc:title>A &amp; B</dc:title><p></p><item href=\"x\"/></package>";
         assert_eq!(parse(s, false).inside(), s);
+    }
+    #[test]
+    fn a_page_made_to_be_slow_is_read_once() {
+        // each of these took time as the square of its length: hours, for a file of this size
+        let n = 1_500_000;
+        assert_eq!(parse(&"<script></script>".repeat(n), true).all("script").len(), n.min(MOST));
+        assert!(parse(&"<!a>".repeat(n), false).kids.len() > 1);
+        assert_eq!(parse("<script>a</SCRIPT x>b", true).text(), "b");
+        assert_eq!(parse("<!DOCTYPE a [<!ENTITY x 'y>z'>]>b", false).text(), "b");
+        // and one made to fill the memory stops
+        assert!(parse(&"<br>".repeat(MOST * 2), true).kids.len() <= MOST);
     }
 }

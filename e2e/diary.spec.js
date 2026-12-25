@@ -61,6 +61,8 @@ test('photographs: added, looked at, named, made the cover, thrown away', async 
   const box = page.locator('#foto');
   await box.locator('input[type=file]').setInputFiles([...await pictures(page, 'red', 'blue'), { name: 'falsa.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('niente') }]);
   await expect(box.locator('img')).toHaveCount(2);
+  // they are loaded when one gets to them
+  await box.locator('img').first().scrollIntoViewIfNeeded();
   await expect.poll(() => box.locator('img').first().evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
   await box.locator('[data-apri]').first().click();
   const view = page.locator('dialog.vista');

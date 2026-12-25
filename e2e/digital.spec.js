@@ -117,3 +117,32 @@ test('a file dropped on the files of an item goes with that item', async ({ app,
   await drop(app, '#digitali', ['dante.pdf']);
   await expect(app.locator('#digitali li')).toContainText('dante.pdf');
 });
+
+test('a file linked in another library is chosen again', async ({ page, lib }) => {
+  const id = await book(lib, { titolo: 'Dante di un altro computer' }), own = path.resolve('core/tests/fixtures/dante.pdf');
+  await lib.api('POST', '/digital', { libro_id: id, percorso: own, collega: true });
+  // the window of the program, with somebody who chooses that file
+  await page.addInitScript(own => {
+    window.__TAURI__ = { core: { convertFileSrc: x => x, invoke: async (cmd, a) => {
+      if (cmd === 'choose_files') return [own];
+      const r = await fetch(a.path, { method: a.method, body: a.body == null ? undefined : JSON.stringify(a.body) });
+      return { status: r.status, body: await r.json() };
+    } } };
+  }, own);
+  let chosen = false;
+  await page.route(`**/api/books/${id}`, async r => {
+    const a = await r.fetch(), b = await a.json();
+    if (!chosen) Object.assign(b.digitali[0], { da_confermare: true, si_legge: false });
+    await r.fulfill({ response: a, json: b });
+  });
+  await page.goto(`${lib.url}#/libro/${id}`);
+  const row = page.locator('#digitali li');
+  await expect(row).toContainText('scegli di nuovo il file su questo computer');
+  await expect(row).toContainText(own);
+  await expect(row.getByRole('button', { name: /^(Apri|Salva|Copia)/ })).toHaveCount(0);
+  const sent = page.waitForResponse(r => r.url().endsWith('/link') && r.ok());
+  chosen = true;
+  await row.getByRole('button', { name: 'Scegli il file' }).click();
+  await sent;
+  await expect(row.getByRole('button', { name: /^Copia nella biblioteca/ })).toBeVisible();
+});

@@ -3,7 +3,7 @@
 //! through a private protocol: no network port is open, unless the person opens the library at home (core/src/home.rs).
 use pinakes_core::{copies, App, Error, Reply, Req};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::{io::Write, sync::Arc};
 use tauri::{ipc::{InvokeBody, Request}, http, window::Color, Manager, State, Theme};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -145,7 +145,7 @@ fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result
 fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
     // the kind was told by what the file holds: only pictures, PDF, sound and video are ever kept
     let (name, _, bytes) = pinakes_core::archives::read(&lib, id).map_err(|e| e.msg)?;
-    show(&app, &format!("pinakes-{id}"), &name, &bytes)
+    show(&app, &format!("archivio-{id}"), &name, |f| f.write_all(&bytes))
 }
 
 /// The same for a file kept with an item. There it can be anything: what is not something to read, see or hear is only saved.
@@ -153,26 +153,36 @@ fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String>
 fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
     let (name, bytes) = pinakes_core::attachments::read(&lib, id).map_err(|e| e.msg)?;
     if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
-    show(&app, &format!("pinakes-allegato-{id}"), &name, &bytes)
+    show(&app, &format!("allegato-{id}"), &name, |f| f.write_all(&bytes))
 }
 /// A digital file, with the program this computer has for it: a copy of the ones kept here, the very file when it is only linked.
 #[tauri::command(async)]
 fn open_digital(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
     let (name, path, linked) = pinakes_core::digital::file(&lib, id).map_err(|e| e.msg)?;
-    let to = if linked { path } else {
-        let dir = std::env::temp_dir().join(format!("pinakes-digitale-{id}"));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::copy(&path, dir.join(&name)).map_err(|e| e.to_string())?;
-        dir.join(name)
-    };
+    if linked { return app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string()); }
+    show(&app, &format!("digitale-{id}"), &name, |f| std::io::copy(&mut std::fs::File::open(&path)?, f).map(|_| ()))
+}
+fn show(app: &tauri::AppHandle, what: &str, name: &str, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<(), String> {
+    let to = lend(&lent(app).ok_or("Operazione non riuscita.")?, what, name, fill).map_err(|e| e.to_string())?;
     app.opener().open_path(to.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
-fn show(app: &tauri::AppHandle, dir: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let dir = std::env::temp_dir().join(dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let to = dir.join(name);
-    std::fs::write(&to, bytes).map_err(|e| e.to_string())?;
-    app.opener().open_path(to.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+/// Where the copies given to other programs are: a folder of this program and of this person, never the one shared by all.
+fn lent(app: &tauri::AppHandle) -> Option<std::path::PathBuf> { app.path().app_cache_dir().ok().map(|d| d.join("aperti")) }
+/// Writes a copy in a new folder that only its owner opens; the one made before of the same thing goes. Nothing that is
+/// already there is written over or followed.
+fn lend(dir: &std::path::Path, what: &str, name: &str, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<std::path::PathBuf> {
+    let mut own = std::fs::DirBuilder::new();
+    #[cfg(unix)] std::os::unix::fs::DirBuilderExt::mode(&mut own, 0o700);
+    std::fs::create_dir_all(dir.parent().unwrap_or(dir))?;
+    if let Err(e) = own.create(dir) { if !std::fs::symlink_metadata(dir)?.is_dir() { return Err(e); } }
+    // still open in another program, on some systems it cannot go: it goes the next time
+    for f in std::fs::read_dir(dir)?.flatten().filter(|f| f.file_name().to_string_lossy().rsplit_once('-').is_some_and(|x| x.0 == what)) { let _ = std::fs::remove_dir_all(f.path()); }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+    let to = dir.join(format!("{what}-{now}"));
+    own.create(&to)?;
+    let to = to.join(name);
+    fill(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(&to)?)?;
+    Ok(to)
 }
 
 /// What the page asks through `cover:`.
@@ -237,6 +247,8 @@ fn main() {
                 None => app.path().app_data_dir()?,
             };
             let handle = app.handle().clone();
+            // what was given to other programs the last time
+            if let Some(d) = lent(&handle) { let _ = std::fs::remove_dir_all(d); }
             match App::open(&dir) {
                 Ok(lib) => ready(&handle, lib),
                 Err(e) => cannot_open(handle, dir, e),
@@ -362,6 +374,28 @@ mod tests {
         let got = picture(&lib, &format!("cover://localhost/{id}?v=1").parse().unwrap());
         assert!(got.status() == 200 && got.headers()["cache-control"].to_str().unwrap().contains("immutable") && !got.body().is_empty());
         assert_eq!(picture(&lib, &"cover://localhost/999".parse().unwrap()).status(), 404);
+    }
+
+    #[test]
+    fn a_copy_for_another_program_is_new_and_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lent, own) = (dir.path().join("cache/aperti"), dir.path().join("mio.txt"));
+        std::fs::write(&own, "mio").unwrap();
+        let put = |b: &'static [u8]| lend(&lent, "digitale-1", "a.epub", move |f| f.write_all(b)).unwrap();
+        let (a, b) = (put(b"uno"), put(b"due"));
+        assert!(!a.exists() && std::fs::read(&b).unwrap() == b"due", "one copy for each file, always a new one");
+        let other = lend(&lent, "digitale-12", "a.epub", |f| f.write_all(b"tre")).unwrap();
+        put(b"uno");
+        assert!(other.exists(), "the copy of another file stays");
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            for d in [lent.as_path(), other.parent().unwrap()] { assert_eq!(d.metadata().unwrap().permissions().mode() & 0o777, 0o700); }
+            // somebody else put a link where the folder goes: nothing is written through it
+            let trap = dir.path().join("trappola");
+            std::os::unix::fs::symlink(dir.path(), &trap).unwrap();
+            assert!(lend(&trap, "digitale-1", "mio.txt", |f| f.write_all(b"altro")).is_err());
+        }
+        assert_eq!(std::fs::read(&own).unwrap(), b"mio");
     }
 
     #[test]

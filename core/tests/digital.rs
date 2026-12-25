@@ -217,3 +217,94 @@ fn a_bad_book_does_no_harm() {
     std::fs::write(at("tante.fb2"), format!("<FictionBook>{}", "<a>".repeat(200_000))).unwrap();
     for n in ["rotto.pdf", "tante.fb2"] { let (s, v) = go(&at(n)); assert!(s < 500, "{n}: {s} {v}"); }
 }
+
+#[test]
+fn what_is_opened_is_named_for_what_it_is() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "A" }));
+    // a book under the name of a program
+    let id = l.post("/api/digital", json!({ "libro_id": b, "arrivo": arrive(&l, &std::fs::read(fix("dante.pdf")).unwrap()), "nome": "dante.exe" }));
+    assert_eq!(id["nome"], "dante.exe.pdf");
+    let out = l.1.join("dante.exe");
+    std::fs::copy(fix("dante.pdf"), &out).unwrap();
+    let id = link(&l, b, &out)["id"].as_i64().unwrap();
+    assert_eq!(digital::file(&l.0, id).unwrap_err().status, 422, "the system goes by the name");
+    // and a program that took the place of a book
+    let own = l.1.join("fuori.pdf");
+    std::fs::copy(fix("dante.pdf"), &own).unwrap();
+    let id = link(&l, b, &own)["id"].as_i64().unwrap();
+    assert_eq!(digital::file(&l.0, id).unwrap().1, own);
+    std::fs::write(&own, b"MZ un programma").unwrap();
+    assert_eq!(digital::file(&l.0, id).unwrap_err().status, 422);
+    assert_eq!(l.no("GET", &format!("/api/digital/{id}/file"), Value::Null).0, 422);
+    assert_eq!(l.no("POST", &format!("/api/digital/{id}/keep"), Value::Null).0, 422);
+}
+
+#[test]
+fn a_path_from_another_library_waits_for_who_sits_here() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "A" }));
+    let own = l.1.join("fuori.pdf");
+    std::fs::copy(fix("dante.pdf"), &own).unwrap();
+    let id = link(&l, b, &own)["id"].clone();
+    let kept = put(&l, b, "pinocchio.epub")["id"].clone();
+    for p in [r"\\server\libri\a.pdf", r"\\.\pipe\a.pdf", r"\\?\C:\a.pdf", "//server/a.pdf", "/dev/zero", "a.pdf"] {
+        l.0.db().execute("INSERT INTO digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta) VALUES (?1, ?2, 1, 'z.pdf', 'pdf', 1, 'x')", (b, p)).unwrap();
+    }
+    l.0.db().execute("UPDATE digitali SET nome = 'pinocchio.exe' WHERE id = ?", [kept.as_i64()]).unwrap();
+    std::fs::create_dir(l.1.join("altrove")).unwrap();
+    let zip = l.1.join("altrove/copia.zip");
+    exchange::backup_to(&l.0, &zip).unwrap();
+    let new = lib();
+    exchange::restore_file(&new.0, &zip).unwrap();
+    let f = new.get(&format!("/api/books/{b}"))["digitali"].clone();
+    assert_eq!(f.as_array().unwrap().len(), 8, "every record is still there");
+    assert_eq!(f.as_array().unwrap().iter().filter(|x| x["da_confermare"] == true && x["si_legge"] == false).count(), 7, "{f}");
+    assert_eq!(f.as_array().unwrap().iter().find(|x| x["id"] == kept).unwrap()["nome"], "pinocchio.exe.epub");
+    for x in f.as_array().unwrap().iter().filter(|x| x["id"] != kept) {
+        assert_eq!(new.no("GET", &format!("/api/digital/{}/file", x["id"]), Value::Null).0, 409, "the file is there, and nobody chose it here");
+        assert_eq!(new.no("POST", &format!("/api/digital/{}/keep", x["id"]), Value::Null).0, 409);
+        assert!(digital::file(&new.0, x["id"].as_i64().unwrap()).is_err());
+    }
+    // chosen again, it is a linked file like any other
+    assert_eq!(new.no("POST", &format!("/api/digital/{id}/link"), json!({ "percorso": "/dev/zero" })).0, 404);
+    new.post(&format!("/api/digital/{id}/link"), json!({ "percorso": own }));
+    assert_eq!(new.file(&format!("/api/digital/{id}/file")), std::fs::read(&own).unwrap());
+    // where it was chosen the same path stays good, and only that
+    exchange::restore_file(&l.0, &zip).unwrap();
+    assert_eq!(l.file(&format!("/api/digital/{id}/file")), std::fs::read(&own).unwrap());
+    assert_eq!(l.get(&format!("/api/books/{b}"))["digitali"].as_array().unwrap().iter().filter(|x| x["da_confermare"] == true).count(), 6);
+}
+
+/// Where the central directory of a small archive says that `name` begins, and how long it says it is.
+fn entry(z: &[u8], name: &str) -> (usize, usize) {
+    let at = (0..z.len()).filter(|i| z[*i..].starts_with(b"PK\x01\x02") && z[*i + 46..].starts_with(name.as_bytes())).next_back().unwrap();
+    (at + 42, at + 20)
+}
+#[test]
+fn a_copy_cannot_fill_the_disk() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "A" }));
+    put(&l, b, "pinocchio.epub"); put(&l, b, "dante.pdf");
+    std::fs::create_dir(l.1.join("altrove")).unwrap();
+    let zip = l.1.join("altrove/copia.zip");
+    exchange::backup_to(&l.0, &zip).unwrap();
+    let good = std::fs::read(&zip).unwrap();
+    let n: Vec<String> = kept(&l).iter().map(|n| format!("digitali/{n}")).collect();
+    let try_it = |bytes: &[u8]| { let new = lib(); let r = new.0.handle(Req::new("POST", "/api/restore", bytes.to_vec())); let Reply::Json(s, _) = r else { panic!() }; (s, kept(&new).len()) };
+    assert_eq!(try_it(&good), (200, 2));
+    // two names for the same bytes: written twice, weighed once
+    let mut same = good.clone();
+    let ((a, sa), (z, sz)) = (entry(&good, &n[0]), entry(&good, &n[1]));
+    same.copy_within(a..a + 4, z); same.copy_within(sa - 4..sa + 8, sz - 4);
+    assert_eq!(try_it(&same), (422, 0));
+    // more than the whole archive
+    let mut long = good.clone();
+    let more = (good.len() as u32 - 10).to_le_bytes();
+    for at in [sa, sz] { long[at..at + 4].copy_from_slice(&more); long[at + 4..at + 8].copy_from_slice(&more); }
+    let (s, left) = try_it(&long);
+    assert!(s >= 400 && left == 0, "{s} {left}");
+    // and what does not fit is not begun
+    assert_eq!(digital::room(&l.1, u64::MAX / 2).unwrap_err().status, 507);
+    digital::room(&l.1, 1).unwrap();
+}
