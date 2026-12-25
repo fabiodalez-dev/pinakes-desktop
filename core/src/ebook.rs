@@ -77,12 +77,12 @@ pub fn title_of(name: &str) -> String {
     let t = text::collapse(&n.replace('_', " "));
     if t.is_empty() { "Senza titolo".into() } else { t.chars().take(300).collect() }
 }
-fn code(m: &mut Map<String, Value>, s: &str) {
+pub(crate) fn code(m: &mut Map<String, Value>, s: &str) {
     let s = s.trim().trim_start_matches("urn:").trim_start_matches("isbn:").trim_start_matches("ISBN:").trim_start_matches("ISBN");
     if let Some(i) = isbn::typed(s) { let (a, b) = isbn::variants(&i); if let Some(b) = b { m.insert("isbn13".into(), json!(b)); } else if let Some(a) = a { m.insert("isbn10".into(), json!(a)); } }
 }
-fn year(s: &str) -> Value { re!(r"\b(1[4-9]\d\d|20\d\d)\b").captures(s).and_then(|m| m[1].parse::<i64>().ok()).map_or(Value::Null, |n| json!(n)) }
-fn who(names: impl IntoIterator<Item = (String, &'static str)>) -> Value {
+pub(crate) fn year(s: &str) -> Value { re!(r"\b(1[4-9]\d\d|20\d\d)\b").captures(s).and_then(|m| m[1].parse::<i64>().ok()).map_or(Value::Null, |n| json!(n)) }
+pub(crate) fn who(names: impl IntoIterator<Item = (String, &'static str)>) -> Value {
     let mut out: Vec<Value> = vec![];
     for (n, r) in names {
         let n = crate::names::normalize(&text::collapse(&n));

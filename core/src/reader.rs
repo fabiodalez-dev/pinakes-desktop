@@ -289,6 +289,9 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     let (id, book) = (f["id"].as_i64().unwrap_or(0), f["libro_id"].as_i64().unwrap_or(0));
     let part = b["fatto"].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     let at = point(&b["punto"]);
+    let heard = ebook::heard(f["formato"].as_str().unwrap_or(""));
+    // some files do not say how long they last: who plays them knows
+    if heard && f["durata"].is_null() { if let Some(n) = b["durata"].as_f64().filter(|n| (1.0..1e7).contains(n)) { c.execute("UPDATE digitali SET durata = ? WHERE id = ?", params![n.round() as i64, id])?; } }
     // a page left open does not read by itself: a beat is never longer than two minutes
     let timer = crate::reading::counts(c, book)?;
     // while the timer goes the minutes are its own
@@ -299,7 +302,7 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     if item["is_desiderata"] != 1 {
         // the same sitting goes on for the whole day, unless somebody took it away
         let old = f["seduta_id"].as_i64().map(|s| rows(c, "SELECT id, minuti FROM sedute WHERE id = ? AND giorno = ?", &[Sql::Integer(s), Sql::Text(today.clone())])).transpose()?.and_then(|mut v| v.pop());
-        let same = old.is_some() || f["seduta_id"].is_null() && f["letto_il"] == json!(today);
+        let same = old.is_some() || f["seduta_id"].is_null() && f["letto_il"].as_str().is_some_and(|d| d.starts_with(&today));
         if same { all += f["secondi"].as_i64().unwrap_or(0); }
         sitting = old.as_ref().and_then(|o| o["id"].as_i64());
         let (now, was) = (all / 60, if same { f["secondi"].as_i64().unwrap_or(0) / 60 } else { 0 });
@@ -311,10 +314,26 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
         }
         // opening a book is not reading it: it begins after a minute, or when it had already begun
         let state = item["stato_lettura"].as_str().unwrap_or("");
-        if state == "in_lettura" || state == "da_leggere" && (timer || all >= 60) { if let Some(m) = bookmark(&item, f, &at, part) { say["segnalibro"] = m["pagina_corrente"].clone(); say["in"] = m.get("avanzamento_in").cloned().unwrap_or(item["avanzamento_in"].clone()); catalog::save(c, Some(book), &Value::Object(m))?; } }
+        if state == "in_lettura" || state == "da_leggere" && (timer || all >= 60) { if let Some(m) = if heard { listened(c, &item, f, &at, secs)? } else { bookmark(&item, f, &at, part) } { say["segnalibro"] = m["pagina_corrente"].clone(); say["in"] = m.get("avanzamento_in").cloned().unwrap_or(item["avanzamento_in"].clone()); catalog::save(c, Some(book), &Value::Object(m))?; } }
     }
-    c.execute("UPDATE digitali SET punto = ?, fatto = ?, letto_il = ?, secondi = ?, seduta_id = ? WHERE id = ?", params![at.to_string(), part, today, all, sitting, id])?;
+    c.execute("UPDATE digitali SET punto = ?, fatto = ?, letto_il = ?, secondi = ?, seduta_id = ? WHERE id = ?", params![at.to_string(), part, now(), all, sitting, id])?;
     Ok(say)
+}
+/// The day comes first: the last file listened to is the one with the latest moment.
+fn now() -> String { chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string() }
+/// As `bookmark`, for what is heard: a recording in more files is one recording.
+fn listened(c: &Connection, item: &Value, f: &Value, at: &Value, secs: i64) -> Res<Option<Map<String, Value>>> {
+    let second = at["secondo"].as_i64().unwrap_or(0);
+    let (here, all) = digital::whole_of(c, f, second)?;
+    if all == 0 { return Ok(None); }
+    let part = (here as f64 / all as f64).min(1.0);
+    // the end counts when one got there by listening, at most three times as fast
+    let was = f["punto"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|p| p["secondo"].as_i64()).unwrap_or(0);
+    let mut f = f.clone();
+    f["fatto"] = json!(if second - was <= secs * 3 + 30 { 1.0 } else { 0.0 });
+    let mut m = bookmark(item, &f, &json!({ "secondo": here }), part);
+    if let Some(m) = &mut m { if item["avanzamento_in"] == "minuti" { if let (Some(n), Some(d)) = (m.get("pagina_corrente").and_then(Value::as_i64), item["durata_minuti"].as_i64()) { m.insert("pagina_corrente".into(), json!(n.min(d))); } } }
+    Ok(m)
 }
 /// The bookmark in the unit its reader chose; None when it is already there.
 fn bookmark(item: &Value, f: &Value, at: &Value, part: f64) -> Option<Map<String, Value>> {
@@ -398,6 +417,12 @@ pub fn route(app: &App, m: &str, id: i64, p: &[&str], r: &Req) -> Res<Reply> {
             let at = spine(&e);
             let (body, css, links) = chapter(&mut e, &at, num(n)?, true)?;
             ok(json!({ "html": html(body), "css": css, "vai": links }))
+        }
+        ("GET", ["chapters"]) => {
+            let f = digital::one(&app.db(), id)?;
+            let kind = f["formato"].as_str().unwrap_or("").to_string();
+            if !ebook::heard(&kind) { return Err(gone()); }
+            ok(json!({ "items": crate::audio::chapters(&digital::there(app, &f)?, &kind)? }))
         }
         ("GET", ["asset"]) => asset(app, id, r.q("p")),
         ("GET", ["page", n]) => page(app, id, num(n)?, r.q("w").parse().unwrap_or(1200)),

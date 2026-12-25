@@ -73,6 +73,18 @@ for (const colorScheme of ['light', 'dark']) test(`the panels of a book open, ${
     expect(await wrong(app), b).toEqual([]);
   }
 });
+for (const colorScheme of ['light', 'dark']) test(`what is being listened to, ${colorScheme}`, async ({ app, lib }) => {
+  const f = await lib.api('POST', '/digital', { libro_id: ids.b, percorso: sheet('zeno.m4b') });
+  await app.emulateMedia({ colorScheme });
+  await app.open(`/libro/${ids.b}`);
+  await app.locator('#digitali').getByRole('button', { name: /^Ascolta/ }).first().click();
+  await app.getByRole('button', { name: 'Capitoli e opzioni' }).click();
+  await expect(app.locator('#ascolto')).toContainText('Il fumo');
+  await app.locator('#ascolto').getByRole('button', { name: 'Pausa' }).click();
+  expect(await wrong(app)).toEqual([]);
+  await app.locator('#ascolto').getByRole('button', { name: 'Chiudi' }).click();
+  await lib.api('DELETE', `/digital/${f.id}`);
+});
 for (const colorScheme of ['light', 'dark']) test(`dialogs, ${colorScheme}`, async ({ app }) => {
   await app.emulateMedia({ colorScheme });
   await app.open(`/libro/${ids.b}`);

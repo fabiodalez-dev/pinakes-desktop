@@ -15,7 +15,7 @@ const MOST: i64 = 300;
 const PIECE: usize = 16 << 20;
 
 /// What of a file who only looks may ask for, when its owner says so: the files, and never where the reading got to.
-pub const GUESTS: [&str; 7] = ["file", "book", "part", "asset", "page", "words", "find"];
+pub const GUESTS: [&str; 8] = ["chapters", "file", "book", "part", "asset", "page", "words", "find"];
 
 pub(crate) fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
 fn missing() -> Error { Error::new(404, "File non trovato: è stato spostato o il disco non è collegato.") }
@@ -127,9 +127,25 @@ pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Val
     let done = c.execute("INSERT INTO digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta, protetto, durata) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT count(*) FROM digitali WHERE libro_id = ?1) < ?10",
         params![book, posto, link, called(name, seen.kind), seen.kind, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, MOST]);
     match done {
-        Ok(1) => { let id = c.last_insert_rowid(); one(&c, id).map(told) }
+        Ok(1) => { let id = c.last_insert_rowid(); if ebook::heard(seen.kind) { hours(&c, book, seen.info.secs.unwrap_or(0))?; } one(&c, id).map(told) }
         r => { if !link { let _ = std::fs::remove_file(folder(app).join(&posto)); } Err(r.err().map_or_else(|| Error::new(409, "Numero massimo di file per elemento raggiunto."), Error::from)) }
     }
+}
+
+/// An audiobook lasts as long as its files together, unless somebody wrote something else.
+fn hours(c: &Connection, book: i64, new: i64) -> Res<()> {
+    let all = seconds(c, book)?;
+    let mins = |s: i64| if s > 0 { ((s + 30) / 60).max(1) } else { 0 };
+    c.execute("UPDATE libri SET durata_minuti = ? WHERE id = ? AND tipo_media = 'audiolibro' AND coalesce(durata_minuti, 0) = ? AND ? > 0", params![mins(all), book, mins(all - new), all])?;
+    Ok(())
+}
+fn seconds(c: &Connection, book: i64) -> Res<i64> {
+    Ok(rows(c, "SELECT formato, durata FROM digitali WHERE libro_id = ?", &[Sql::Integer(book)])?.iter().filter(|f| ebook::heard(f["formato"].as_str().unwrap_or(""))).filter_map(|f| f["durata"].as_i64()).sum())
+}
+/// Where a second of a file falls in the whole recording, and how long that is.
+pub fn whole_of(c: &Connection, f: &Value, at: i64) -> Res<(i64, i64)> {
+    let before: i64 = of(c, f["libro_id"].as_i64().unwrap_or(0))?.iter().filter(|x| x["ascolto"] == true).take_while(|x| x["id"] != f["id"]).filter_map(|x| x["durata"].as_i64()).sum();
+    Ok((before + at, seconds(c, f["libro_id"].as_i64().unwrap_or(0))?))
 }
 
 /// The items that have this very file, and those that are the same book by code or by title and author.
