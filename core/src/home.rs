@@ -357,7 +357,8 @@ fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
             if !mine { o.remove("private_comment"); }
-            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti"] { o.remove(k); }
+            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti",
+                "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(|v| hush(v, mine));
         }
@@ -394,6 +395,7 @@ fn shown(app: &App, g: &Guest, p: &[&str], v: &str) -> bool {
         ["covers", id] if id.starts_with('p') => g.lends(),
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
         ["covers", id] if id.starts_with('r') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
+        ["covers", id] if id.starts_with('e') => one("SELECT 1 FROM emeroteca_testate WHERE logo = ?1 UNION SELECT 1 FROM emeroteca_fascicoli WHERE copertina = ?1", v).is_some(),
         ["covers", id] | ["books", id, ..] if id.parse::<i64>().is_ok() || p[0] == "covers" => id.parse().is_ok_and(book),
         ["loans", id, ..] if id.parse::<i64>().is_ok() => one("SELECT libro_id FROM prestiti WHERE id = ?", id).is_some_and(book),
         _ => true,
@@ -412,7 +414,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
         (_, ["net" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
-        (_, ["archives", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
+        (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
         (_, ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
         _ => {}
@@ -440,6 +442,10 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["overview"] => true,
         ["overview", what] => *what != "tag",
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
+        // not the subscriptions: who sells them and what they cost is for the owner
+        ["periodicals"] | ["periodicals", "summary" | "issues" | "articles"] => true,
+        ["periodicals", id] | ["periodicals", "issues", id] | ["periodicals", "articles", id] => id.parse::<i64>().is_ok(),
+        ["periodicals", "issues" | "articles", _, "pdf"] | ["periodicals", "articles", _, "ris"] => true,
         ["archives", "files", id] => {
             let seen = || -> Res<()> { let c = app.db(); let f = archives::file(&c, id.parse().map_err(|_| gone())?)?; archives::get(&c, archives::kind("units")?, f["unita_id"].as_i64().unwrap_or(0), true).map(|_| ()) };
             if seen().is_err() { return Reply::Json(404, json!({ "error": gone().msg })); }

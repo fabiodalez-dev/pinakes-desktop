@@ -683,3 +683,22 @@ fn a_wish_does_not_open_what_is_known_of_a_hidden_author() {
     ask(&app, "PUT", &format!("/api/books/{seen}"), json!({ "autori": [{ "nome": "Ada Neri" }] }));
     assert_eq!(named(&app, 18556, &r).get(&format!("/api/authors/{ada}")).1["biografia"], "Riservato");
 }
+
+#[test]
+fn a_magazine_keeps_its_names_also_for_who_does_not_see_every_book() {
+    let (app, _dir) = library(18557);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let id = |u: &str, b: Value| ask(&app, "POST", u, b)["id"].clone();
+    let hidden = id("/api/books", json!({ "titolo": "Nascosto", "autori": [{ "nome": "Autore Nascosto" }], "editori": ["Casa Nascosta"] }));
+    let shelf = id("/api/shelves", json!({ "stanza": "Studio", "scaffale": "Riviste", "mensola": "1" }));
+    let paper = id("/api/periodicals", json!({ "titolo": "Il Faro", "editori": [{ "nome": "Edizioni del Molo" }], "posizione_id": shelf }));
+    let essay = id("/api/periodicals/articles", json!({ "titolo": "Il guardiano", "testata_id": paper, "autori": [{ "nome": "Ada Neri" }] }));
+    let r = ask(&app, "POST", "/api/readers", json!({ "nome": "Anna" }));
+    ask(&app, "PUT", &format!("/api/books/{hidden}/hidden"), json!({ "lettori": [r["id"]] }));
+    let p = named(&app, 18557, &r);
+    for (u, n) in [(format!("/api/periodicals/{paper}"), "Edizioni del Molo"), (format!("/api/periodicals/articles/{essay}"), "Ada Neri"), ("/api/periodicals/articles".into(), "Ada Neri"), ("/api/authors".into(), "Ada Neri"), ("/api/publishers".into(), "Edizioni del Molo")] {
+        let (s, v) = p.get(&u);
+        assert!(s == 200 && v.to_string().contains(n) && !v.to_string().contains("Nascost"), "{u}: {s} {v}");
+    }
+}

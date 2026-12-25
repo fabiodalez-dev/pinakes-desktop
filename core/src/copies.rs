@@ -48,7 +48,7 @@ pub fn clean(c: &Connection, to: &Path) -> Res<()> {
 
 /// Makes a copy, unless there is nothing to lose or one was just made for the same reason. Gives its name.
 pub fn make(app: &App, c: &Connection, why: &str) -> Res<Option<String>> {
-    if c.query_row("SELECT (SELECT count(*) FROM main.libri) + (SELECT count(*) FROM archivio_unita)", [], |r| r.get::<_, i64>(0))? == 0 {
+    if c.query_row("SELECT (SELECT count(*) FROM main.libri) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)", [], |r| r.get::<_, i64>(0))? == 0 {
         return Ok(None);
     }
     let now = chrono::Local::now().naive_local();
@@ -99,7 +99,8 @@ fn rotate(app: &App, c: &Connection) {
 }
 
 /// The columns that hold the name of a file in the folder of the covers.
-pub const PICTURES: [(&str, &str); 6] = [("libri", "copertina"), ("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto"), ("allegati", "file"), ("persone", "foto")];
+pub const PICTURES: [(&str, &str); 10] = [("libri", "copertina"), ("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto"), ("allegati", "file"), ("persone", "foto"),
+    ("emeroteca_testate", "logo"), ("emeroteca_fascicoli", "copertina"), ("emeroteca_fascicoli", "pdf"), ("emeroteca_articoli", "pdf")];
 
 fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     for (t, col) in PICTURES {

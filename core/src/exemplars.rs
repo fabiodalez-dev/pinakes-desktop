@@ -91,7 +91,7 @@ pub fn edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
     if let Some(e) = s("etichetta").map(|e| text::collapse(&e)) {
         if e.chars().count() > 40 { return Err(bad("Il codice può avere al massimo 40 caratteri.", "etichetta")); }
         // the codes printed here are never given to something else
-        if crate::desk::ours(&e) { return Err(bad("I codici che iniziano con LIB-, POS- e TES- li assegno io.", "etichetta")); }
+        if crate::desk::ours(&e) { return Err(bad("I codici che iniziano con LIB-, POS- e TES- sono riservati al programma.", "etichetta")); }
         if let Some(t) = c.query_row("SELECT l.titolo FROM copie k JOIN libri l ON l.id = k.libro_id WHERE k.etichetta = ? AND k.id <> ?", params![e, id], |r| r.get::<_, String>(0)).optional()? {
             return Err(Error::new(409, "Questo codice è già di un’altra copia.").with(json!({ "field": "etichetta", "titolo": t })));
         }

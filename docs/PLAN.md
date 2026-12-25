@@ -66,7 +66,8 @@ Status when this plan was written: `core/src` already contains `isbn`, `names`, 
 | CMS, events, themes, home content, map embed | drop | No public site. Accent colour only. |
 | Public API, API keys, swagger, mobile-api plugin | drop | Called from outside. |
 | z39-server (server part), oai-pmh-server, ncip-server, openurl-resolver, resource-sync, bibframe-linked-data, viaf-authority, frbr-lrm | drop | Inbound protocols and authority work for institutions. |
-| archives, emeroteca, book-club, digital-library, discogs, musicbrainz, deezer, goodlib | drop | Out of scope for a home book collection. |
+| archives, emeroteca, digital-library, discogs, musicbrainz, goodlib | adapt | First left out, then brought in: archives (`archives.rs`), periodicals (`emeroteca.rs`), digital books, and the sources for records, magazines and covers. Left out of the periodicals: OAI-PMH, ACNP, staff permissions. |
+| book-club, deezer | drop | Out of scope for a home book collection. |
 | Plugin system (`PluginManager`, hooks) | drop | Sources are compiled in. |
 | Updater, installer, maintenance, migrations, email, notifications, suppliers, stocktake, attendance, patron cards, citations, catalogue cards, activity log | drop | Server operation or institutional workflows. |
 

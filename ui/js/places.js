@@ -10,7 +10,7 @@ export async function shelves(el) {
   const [{ items }, genres] = await Promise.all([get('/shelves'), get('/genres')]), kinds = PLACES(), depth = {};
   // each one follows what it stands in
   items.forEach(s => { depth[s.id] = s.parent_id ? depth[s.parent_id] + 1 : 0; });
-  put(el, h`<div class="testa"><div><h1>${t('Scaffali')}</h1><p>${t('Stanza, scaffale e mensola: per ritrovare un libro senza cercarlo.')}</p></div><div class="azioni">${items.length ? h`<a class="b" href="#/scaffali/sposta">${icon('camera')}${t('Sposta leggendo i codici')}</a><button class="b" id="et">${icon('tag')}${t('Etichette')}</button>` : ''}<a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a><button class="b p" id="n">${icon('piu')}${t('Nuova posizione')}</button></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Scaffali')}</h1><p>${t('Stanza, scaffale e mensola di ogni libro.')}</p></div><div class="azioni">${items.length ? h`<a class="b" href="#/scaffali/sposta">${icon('camera')}${t('Sposta leggendo i codici')}</a><button class="b" id="et">${icon('tag')}${t('Etichette')}</button>` : ''}<a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a><button class="b p" id="n">${icon('piu')}${t('Nuova posizione')}</button></div></div>
     ${items.length ? h`<div class="tabw"><table class="tab" id="posti"><thead><tr><th>${t('Posto')}</th><th>${t('Tipo')}</th><th>${t('Genere')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(s => h`<tr data-id="${s.id}" data-dentro="${s.parent_id ?? ''}"><td style="padding-left:${depth[s.id] * 24}px"><a href="#/scaffali/${s.id}">${s.nome}</a></td><td>${kinds[s.tipo]}</td><td>${genres.items.find(g => g.id === s.genere_id)?.nome}</td><td class="num">${count(s.libri)}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(shelf(s))}<button class="b ico q" data-in="${s.id}" aria-label="${t('Aggiungi un posto dentro {t}', { t: shelf(s) })}">${icon('piu')}</button><button class="b ico" data-mod="${s.id}" aria-label="${t('Modifica')} ${shelf(s)}">${icon('matita')}</button><button class="b ico" data-del="${s.id}" aria-label="${t('Elimina')} ${shelf(s)}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Nessuno scaffale')}</h2><p>${t('Crea il primo, poi assegna i libri dalla loro scheda o selezionandoli nell’elenco.')}</p></div>`}`);
   $('#n', el).onclick = async () => { if (await shelfDialog()) render(); };
   $('#et', el)?.addEventListener('click', () => labelDialog({ scaffali: true }));
@@ -78,9 +78,9 @@ let moves = [];
 export async function move(el, _m, q) {
   const { items } = await get('/shelves');
   let here = items.find(s => s.id == q.get('posto')), said = '';
-  put(el, h`<div class="testa"><div><h1>${t('Sposta leggendo i codici')}</h1><p>${t('Leggi l’etichetta di uno scaffale, poi le cose una dopo l’altra: vanno lì, in quell’ordine.')}</p></div><div class="azioni"><a class="b" href="#/scaffali">${t('Tutti gli scaffali')}</a></div></div>
-    <form id="lettura" class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice dello scaffale o della cosa')}</span><input name="codice" autocomplete="off" spellcheck="false" data-primo placeholder="${t('Codice dello scaffale o della cosa')}"></label>${readButton()}<button class="b">${t('Registra')}</button></form>
-    ${field('posto', t('Metto in'), here?.id, { options: [['', t('Nessuno scaffale, per ora')], ...items.map(s => [s.id, shelf(s)])] })}
+  put(el, h`<div class="testa"><div><h1>${t('Sposta leggendo i codici')}</h1><p>${t('Leggi l’etichetta di uno scaffale, poi i codici dei titoli: vengono spostati lì, nell’ordine di lettura.')}</p></div><div class="azioni"><a class="b" href="#/scaffali">${t('Tutti gli scaffali')}</a></div></div>
+    <form id="lettura" class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice dello scaffale o del titolo')}</span><input name="codice" autocomplete="off" spellcheck="false" data-primo placeholder="${t('Codice dello scaffale o del titolo')}"></label>${readButton()}<button class="b">${t('Registra')}</button></form>
+    ${field('posto', t('Destinazione'), here?.id, { options: [['', t('Nessuno scaffale, per ora')], ...items.map(s => [s.id, shelf(s)])] })}
     <p class="avviso" role="status"></p><section class="sez" id="mosse"></section>`);
   const form = $('#lettura', el), pick = $('[name=posto]', el), list = $('#mosse', el);
   const way = x => x.percorso ? x.progressiva ? `${x.percorso} · ${x.progressiva}` : x.percorso : t('senza posto');
@@ -90,7 +90,7 @@ export async function move(el, _m, q) {
   } catch (e) { fail(e); } };
   const see = text => {
     said = text ?? said ?? '';
-    $('[role=status]', el).textContent = said || (here ? t('Pronto: leggi la prima cosa da mettere in {t}.', { t: shelf(here) }) : t('Leggi l’etichetta di uno scaffale, o scegline uno.'));
+    $('[role=status]', el).textContent = said || (here ? t('Leggi il codice del primo titolo da spostare in {t}.', { t: shelf(here) }) : t('Leggi l’etichetta di uno scaffale, o scegline uno.'));
     put(list, moves.length ? h`<div class="testa"><h2>${t('Spostati: {n}', { n: count(moves.length) })}</h2><div class="azioni"><button type="button" class="b" data-ultimo>${t('Annulla l’ultimo')}</button><button type="button" class="b" data-tutto>${t('Annulla tutto')}</button><button type="button" class="b p" data-fine>${t('Ho finito')}</button></div></div>
       <div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Era in')}</th><th>${t('Ora è in')}</th></tr></thead><tbody>${[...moves].reverse().map(m => h`<tr><td><a href="#/libro/${m.libro_id}">${m.titolo}</a>${m.copie_totali > 1 ? h`<br><small>${copyName(m)}</small>` : ''}</td><td>${way(m.da)}</td><td>${way(m.a)}</td></tr>`)}</tbody></table></div>` : '');
     if (!moves.length) return;

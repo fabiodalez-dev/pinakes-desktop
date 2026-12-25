@@ -82,7 +82,7 @@ pub fn export(app: &App, pictures: bool) -> Res<Reply> {
     Ok(Reply::File { name: format!("pinakes-{}.json", catalog::today()), mime: "application/json".into(), bytes: out })
 }
 
-fn is_name(n: &str) -> bool { exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n) }
+fn is_name(n: &str) -> bool { exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n) }
 
 // ---- in ----------------------------------------------------------------------
 
@@ -133,6 +133,7 @@ fn read(v: &Value) -> Res<(Connection, Vec<String>)> {
     people::convert(&c)?;
     let ids = |t: &str| -> Res<Vec<i64>> { Ok(c.prepare(&format!("SELECT id FROM {t}"))?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?) };
     for i in ids("libri")? { catalog::reindex(&c, i)?; }
+    crate::emeroteca::index_all(&c)?;
     for k in ["units", "agents", "activities", "places"] { let k = archives::kind(k)?; for i in ids(k.table)? { archives::index(&c, k, i)?; } }
     c.execute_batch("COMMIT; PRAGMA foreign_keys = ON")?;
     Ok((c, strange))
@@ -143,9 +144,9 @@ struct Pictures<'a> { app: &'a App, inside: Option<&'a Map<String, Value>>, wrot
 impl Pictures<'_> {
     fn bytes(&self, n: &str) -> Option<Vec<u8>> {
         let s = self.inside?.get(n)?.as_str()?;
-        let most = if archives::is_file(n) || attachments::is_file(n) { archives::LARGEST } else { exchange::COVER as usize };
+        let most = if archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n) { archives::LARGEST } else { exchange::COVER as usize };
         let b = STANDARD.decode(s).ok().filter(|b| b.len() <= most)?;
-        (attachments::is_file(n) || scrape::image_kind(&b).is_some() || archives::is_file(n) && archives::file_kind(&b).is_some()).then_some(b)
+        (attachments::is_file(n) || crate::emeroteca::is_file(n) && b.starts_with(b"%PDF-") || scrape::image_kind(&b).is_some() || archives::is_file(n) && archives::file_kind(&b).is_some()).then_some(b)
     }
     fn at(&self, n: &str) -> std::path::PathBuf { self.app.dir.join("copertine").join(n) }
     fn is(&self, n: &str) -> bool { is_name(n) && (self.at(n).is_file() || self.bytes(n).is_some()) }
@@ -179,7 +180,7 @@ pub fn import(app: &App, bytes: &[u8], run: bool) -> Res<Value> {
         }
     }
     let count = |c: &Connection, sql: &str| -> Res<i64> { Ok(c.query_row(sql, [], |r| r.get(0))?) };
-    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti)")? == 0;
+    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)")? == 0;
     let done = if empty { fill(app, &src, &mut pics, run) } else { join(app, &src, &mut pics, run) };
     if done.is_err() { pics.wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
     let mut r = done?;
@@ -216,6 +217,9 @@ fn twin(c: &Connection, src: &Connection, t: &Table, row: &Row, old: i64, fresh:
         }
         "autori" => first("SELECT id FROM autori WHERE chiave = ? AND lower(nome) = lower(?)", vec![sql(&row["chiave"]), sql(&row["nome"])]),
         "posizioni" => first("SELECT id FROM posizioni WHERE parent_id IS ? AND tipo = ? AND nome = ?", vec![sql(&row["parent_id"]), sql(&row["tipo"]), sql(&row["nome"])]),
+        // a magazine is the same by its ISSN, or by its title when one of the two does not have it
+        "emeroteca_testate" => first("SELECT id FROM emeroteca_testate WHERE issn = ?1 OR ((issn IS NULL OR ?1 IS NULL) AND lower(titolo) = lower(?2)) ORDER BY issn IS NULL", vec![sql(&row["issn"]), sql(&row["titolo"])]),
+        "emeroteca_articoli" => first("SELECT id FROM emeroteca_articoli WHERE lower(titolo) = lower(?) AND testata_id IS ? AND anno IS ? AND numero IS ? AND pagine IS ?", ["titolo", "testata_id", "anno", "numero", "pagine"].iter().map(|k| sql(&row[*k])).collect()),
         "generi" => first("SELECT id FROM generi WHERE parent_id IS ? AND nome = ? COLLATE NOCASE", vec![sql(&row["parent_id"]), sql(&row["nome"])]),
         _ => {
             for u in t.unique.iter().filter(|u| u.iter().all(|k| !row[k].is_null())) {
@@ -241,10 +245,10 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
         // the bin stays where it is
         let only = if t.cols.iter().any(|x| x == "deleted_at") { "WHERE deleted_at IS NULL" } else { "" };
         let mut wait: Vec<Value> = catalog::rows(src, &format!("SELECT * FROM \"{}\" {only}", t.name), &[])?;
-        let up = t.refs.iter().find(|r| r.to == t.name).map(|r| r.col.as_str());
+        let up: Vec<&str> = t.refs.iter().filter(|r| r.to == t.name).map(|r| r.col.as_str()).collect();
         while !wait.is_empty() {
             // what stands inside another one comes after it
-            let known = |r: &Value| up.is_none_or(|k| r[k].as_i64().is_none_or(|p| map.get(&t.name).is_some_and(|m| m.contains_key(&p))));
+            let known = |r: &Value| up.iter().all(|k| r[*k].as_i64().is_none_or(|p| map.get(&t.name).is_some_and(|m| m.contains_key(&p))));
             let (mut now, later): (Vec<_>, Vec<_>) = wait.into_iter().partition(known);
             if now.is_empty() { now = later; wait = vec![]; } else { wait = later; }
             for r in now {
@@ -299,7 +303,7 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 for (_, col) in copies::PICTURES.iter().filter(|p| p.0 == t.name) {
                     let Some(n) = row[*col].as_str() else { continue };
                     // the name of a picture begins with the number of what it belongs to
-                    let to = match re!(r"\A([a-z]?)(\d+)(-.+)\z").captures(n) {
+                    let to = match re!(r"\A([a-z]{0,2})(\d+)(-.+)\z").captures(n) {
                         Some(m) => { let was = m[2].parse::<i64>().unwrap_or(0); let is = if was == old { Some(id) } else { owners.iter().find(|o| o.1 == was).and_then(|o| map.get(o.0)?.get(&was).map(|x| x.0)) }; is.map(|i| format!("{}{i}{}", &m[1], &m[3])) }
                         None => None,
                     }.unwrap_or_else(|| n.to_string());
@@ -311,6 +315,7 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
     }
     crate::places::mend(&tx)?;
     for (i, _) in map.get("libri").into_iter().flat_map(HashMap::values).filter(|x| x.1) { catalog::reindex(&tx, *i)?; }
+    if new.keys().any(|k| k.starts_with("emeroteca")) { crate::emeroteca::index_all(&tx)?; }
     if run { tx.commit()?; }
     Ok(json!({ "aggiunti": new, "gia": here, "errori": wrong }))
 }

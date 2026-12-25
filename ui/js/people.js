@@ -18,7 +18,7 @@ function personDialog(p) {
 export async function people(el, _m, q) {
   const find = q.get('q') || '', group = q.get('gruppo') || '', r = await get('/people', { q: find, gruppo: group });
   const to = (gruppo, q) => '/persone' + (gruppo || q ? '?' + new URLSearchParams({ ...(gruppo ? { gruppo } : {}), ...(q ? { q } : {}) }) : '');
-  put(el, h`<div class="testa"><div><h1>${t('Persone')}</h1><p>${t('A chi presti: contatti, tessere e quello che ognuno ha.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a>${r.items.length ? h`<button class="b" data-solo id="tessere">${icon('tag')}${t('Tessere')}</button>` : ''}<button class="b p" id="n">${icon('piu')}${t('Nuova persona')}</button></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Persone')}</h1><p>${t('Contatti, tessere e prestiti in corso di ogni persona.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a>${r.items.length ? h`<button class="b" data-solo id="tessere">${icon('tag')}${t('Tessere')}</button>` : ''}<button class="b p" id="n">${icon('piu')}${t('Nuova persona')}</button></div></div>
     ${r.gruppi.length ? h`<div class="chips">${[{ nome: '' }, ...r.gruppi].map(g => h`<a class="b ${g.nome === group ? 'p' : ''}" href="#${to(g.nome, find)}" ${g.nome === group ? h`aria-current="true"` : ''}>${g.nome || t('Tutti')}</a>`)}</div>` : ''}
     <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra le persone')}</span><input type="search" name="q" value="${find}" placeholder="${t('Nome o contatto')}"></label><button class="b" type="button" data-solo id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
     ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th>${t('Gruppi')}</th><th class="num">${t('Ha adesso')}</th><th class="num">${t('In tutto')}</th></tr></thead><tbody>${r.items.map(p => h`<tr><td><input type="checkbox" value="${p.id}" aria-label="${t('Seleziona')} ${p.nome}"></td><td><a href="#/persone/${p.id}">${p.nome}</a>${p.contatti ? h`<br><small>${p.contatti.split('\n')[0]}</small>` : ''}</td><td>${p.gruppi.join(', ')}</td><td class="num">${count(p.fuori)}</td><td class="num">${count(p.prestiti)}</td></tr>`)}</tbody></table></div>`
@@ -50,7 +50,7 @@ export async function person(el, m) {
   $('#tes', el).onclick = () => labelDialog({ tessere: true, ids: [id] });
   $('#storico', el)?.addEventListener('click', () => historyDialog({ persona: id }));
   $('#canc', el).onclick = async () => {
-    if (!await sure(t('Eliminare «{t}»?', { t: p.nome }), t('Contatti, nota e foto spariscono. Lo storico dei prestiti tiene solo il nome.'), t('Elimina'))) return;
+    if (!await sure(t('Eliminare «{t}»?', { t: p.nome }), t('Contatti, nota e foto vengono eliminati. Nello storico dei prestiti resta solo il nome.'), t('Elimina'))) return;
     try { await api('DELETE', `/people/${id}`); toast(t('Eliminato.')); go('/persone'); } catch (e) { fail(e); }
   };
 }
@@ -59,17 +59,17 @@ export async function person(el, m) {
 export async function desk(el, _m, q) {
   let who = q.get('persona') ? await get(`/people/${+q.get('persona')}`) : null;
   const done = [], due = LATER(await loanDays());
-  put(el, h`<div class="testa"><div><h1>${t('Presta e riprendi')}</h1><p>${t('Leggi una tessera o scrivi un nome, poi le cose da prestare. Quello che è fuori rientra appena lo leggi.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a><a class="b" href="#/persone">${t('Persone')}</a></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Presta e riprendi')}</h1><p>${t('Leggi una tessera o scrivi un nome, poi i codici dei titoli da prestare. Un titolo già in prestito viene registrato come restituito.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a><a class="b" href="#/persone">${t('Persone')}</a></div></div>
     <form id="lettura" class="barra"><label class="cerca sugg">${icon('cerca')}<span class="sr">${t('Tessera, nome o codice')}</span><input name="codice" spellcheck="false" data-primo placeholder="${t('Tessera, nome o codice')}"></label>${readButton()}<button class="b">${t('Registra')}</button></form>
     <section class="blocco" id="chi"></section><p class="avviso" role="status"></p><ul class="righe" id="fatti"></ul>`);
   const form = $('#lettura', el), box = $('#chi', el), say = m => ($('[role=status]', el).textContent = m);
   const see = () => {
     put(box, who ? h`<div class="testa"><div class="barra">${face(who)}<div><h2><a class="link" href="#/persone/${who.id}">${who.nome}</a></h2><p>${t('Ha adesso: {n}', { n: count(who.fuori) })}</p></div></div><button type="button" class="b" data-altri>${t('Ho finito con {p}', { p: who.nome })}</button></div>${field('scadenza', t('Rientro previsto'), $('[name=scadenza]', box)?.value ?? due, { type: 'date' })}`
-      : h`<h2>${t('Nessuna persona scelta')}</h2><p>${t('Senza una persona registro solo i rientri.')}</p>`);
+      : h`<h2>${t('Nessuna persona scelta')}</h2><p>${t('Senza una persona si registrano solo le restituzioni.')}</p>`);
     $('[data-altri]', box)?.addEventListener('click', () => set(null));
     form.codice.focus();
   };
-  const set = p => { who = p; see(); return say(p ? t('Ora leggi le cose da prestare a {p}.', { p: p.nome }) : t('Leggi una tessera, un nome o una cosa che rientra.')); };
+  const set = p => { who = p; see(); return say(p ? t('Leggi i codici dei titoli da prestare a {p}.', { p: p.nome }) : t('Leggi una tessera, scrivi un nome o leggi il codice di un titolo restituito.')); };
   const log = (x, text, ...acts) => {
     const li = put(document.createElement('li'), h`<div><a href="#/libro/${x.copia.libro_id}"><b>${x.copia.titolo}</b></a><br><small>${text}</small></div><div class="azioni">${acts.map(([l], i) => h`<button type="button" class="b" data-n="${i}">${l}</button>`)}</div>`);
     $$('[data-n]', li).forEach(b => b.onclick = async () => { try { await acts[b.dataset.n][1](li); } catch (e) { fail(e); } });
@@ -84,7 +84,7 @@ export async function desk(el, _m, q) {
     if (r.tipo === 'ignoto') {
       // a word is a name; anything with a number in it is a code read badly
       if (/\d/.test(r.codice)) return say(t('Nessuna scheda ha il codice {c}.', { c: r.codice }));
-      say(t('Non conosco {p}.', { p: r.codice }));
+      say(t('{p} non è tra le persone registrate.', { p: r.codice }));
       const p = await personDialog({ nome: r.codice, gruppi: [] });
       return p ? set(p) : '';
     }

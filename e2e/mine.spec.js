@@ -24,7 +24,7 @@ test('many at once: put and taken away', async ({ app, lib }) => {
   await d.getByRole('button', { name: 'Salva' }).click();
   await expect.poll(() => of(b)).toEqual(['Da regalare', 'Estate']);
   await pick();
-  await box(d, 'Che cosa faccio').selectOption('togli'); await d.getByLabel('Estate').check();
+  await box(d, 'Azione').selectOption('togli'); await d.getByLabel('Estate').check();
   await d.getByRole('button', { name: 'Salva' }).click();
   await expect.poll(() => of(a)).toEqual(['Da regalare']);
   expect(await of(b)).toEqual(['Da regalare']);

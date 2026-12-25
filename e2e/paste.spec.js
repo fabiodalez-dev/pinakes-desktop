@@ -9,7 +9,7 @@ test('a pasted list is checked first, then goes to the queue', async ({ app: pag
   await page.getByRole('button', { name: 'Controlla l’elenco' }).click();
   const box = page.locator('#elenco');
   await expect(box).toContainText('Codici trovati: 5');
-  await expect(box.locator('details', { hasText: 'Sbagliati, che non aggiungo: 1' }).locator('li')).toHaveText('9788806219350');
+  await expect(box.locator('details', { hasText: 'Non validi, non aggiunti: 1' }).locator('li')).toHaveText('9788806219350');
   await box.getByText('Ripetuti: 1').click();
   await expect(box.getByText('8807900386', { exact: true })).toBeVisible();
   await box.getByText('Già in biblioteca: 1').click();
@@ -27,5 +27,5 @@ test('a pasted list is checked first, then goes to the queue', async ({ app: pag
   await expect(box).toContainText('Non c’è niente di nuovo da aggiungere.');
   await page.getByLabel('Elenco').fill('solo parole, e il 1980');
   await page.getByRole('button', { name: 'Controlla l’elenco' }).click();
-  await expect(box).toContainText('In questo testo non trovo nessun codice.');
+  await expect(box).toContainText('Nessun codice trovato in questo testo.');
 });

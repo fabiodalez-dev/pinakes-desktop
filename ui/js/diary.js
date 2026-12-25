@@ -6,7 +6,7 @@ const VOTES = () => [['', t('Nessuno')], ...[...HALVES].reverse().map(n => [n, s
 /** How a copy is kept: proposed, never imposed. */
 export const conditions = () => [t('Come nuovo'), t('Ottimo'), t('Buono'), t('Segni d’uso'), t('Rovinato'), t('Da riparare')];
 export const suggestCondition = input => suggest(input, async q => conditions().filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x })));
-export const photoField = label => inside.lends ? '' : field('foto', label, '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif" multiple', help: t('JPEG, PNG o WebP. Le alleggerisco e tolgo il luogo dello scatto.') });
+export const photoField = label => inside.lends ? '' : field('foto', label, '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif" multiple', help: t('JPEG, PNG o WebP. Le foto vengono ridotte e la posizione dello scatto rimossa.') });
 /** Sends the pictures one by one; the ones that fail are named, the others stay. */
 export async function sendPhotos(book, files, q = {}) {
   const wrong = [];
@@ -46,7 +46,7 @@ export const diarySections = (b, d) => h`${b.is_desiderata ? '' : h`<section cla
   <section class="blocco" id="appunti"><div class="testa"><h2>${t('Note e citazioni')}</h2><button class="b" data-nuova-nota>${icon('piu')}${t('Aggiungi una nota')}</button></div>
   ${d.appunti.length ? h`<ul class="righe">${d.appunti.map(n => h`<li><div>${n.citazione ? h`<blockquote class="testo">${n.testo}</blockquote>` : h`<p class="testo">${n.testo}</p>`}<small>${[n.pagina && (b.tipo_media === 'libro' ? t('pagina {n}', { n: n.pagina }) : n.pagina), day(n.quando)].filter(Boolean).join(' · ')}</small></div>${ways('nota', n.id, n.testo.slice(0, 40))}</li>`)}</ul>` : h`<p>${t('Scrivi un pensiero o copia una frase: resta qui, con la pagina e la data.')}</p>`}</section>
   <section class="blocco" id="foto"><div class="testa"><h2>${t('Foto')}</h2><label class="b">${icon('foto')}${t('Aggiungi foto')}<input type="file" class="sr" accept="image/jpeg,image/png,image/webp,image/gif" multiple></label></div>
-  ${d.foto.length ? h`<ul class="foto">${d.foto.map(f => h`<li><button type="button" data-apri="${f.id}" aria-label="${t('Apri la foto')}${f.didascalia ? ': ' + f.didascalia : ''}"><img src="${photoUrl(f, true)}" alt="" loading="lazy"></button>${f.didascalia || photoMoment(f) ? h`<small>${f.didascalia || photoMoment(f)}</small>` : ''}</li>`)}</ul>` : h`<p>${t('La dedica, un difetto, lo scaffale: le foto di questa copia restano con lei.')}</p>`}</section>`;
+  ${d.foto.length ? h`<ul class="foto">${d.foto.map(f => h`<li><button type="button" data-apri="${f.id}" aria-label="${t('Apri la foto')}${f.didascalia ? ': ' + f.didascalia : ''}"><img src="${photoUrl(f, true)}" alt="" loading="lazy"></button>${f.didascalia || photoMoment(f) ? h`<small>${f.didascalia || photoMoment(f)}</small>` : ''}</li>`)}</ul>` : h`<p>${t('Foto della dedica, dei difetti o della collocazione, collegate a questa copia.')}</p>`}</section>`;
 
 /** The photographs of an item, one at a time. */
 export async function photoDialog(b, list, id) {

@@ -7,14 +7,14 @@ use serde_json::{json, Value};
 const PER: i64 = 100;
 
 fn token(k: &crate::scrape::Keys) -> Res<&str> {
-    k.discogs.as_deref().ok_or_else(|| Error::new(422, "Serve il token di Discogs: lo scrivi nelle impostazioni."))
+    k.discogs.as_deref().ok_or_else(|| Error::new(422, "Token di Discogs mancante: inseriscilo nelle impostazioni."))
 }
 
 /// The record of an item on Discogs: the one written down, or the only one with its barcode.
 fn release(app: &App, web: &dyn crate::scrape::Fetch, id: i64, t: &str) -> Res<String> {
     let b = catalog::get(&app.db(), id)?;
     if let Some(n) = b["identificatori"]["discogs_release"].as_str() { return Ok(n.into()); }
-    let unknown = || Error::new(404, "Non so quale edizione sia su Discogs: scrivi il suo numero, o incolla l'indirizzo della pagina, in Modifica.");
+    let unknown = || Error::new(404, "Edizione di Discogs non indicata: in Modifica scrivi il suo numero o incolla l'indirizzo della pagina.");
     let q = match (b["ean"].as_str(), b["numero_catalogo"].as_str()) {
         (Some(e), _) => format!("barcode={}", e.trim_start_matches('0')),
         (_, Some(c)) => format!("catno={}", crate::scrape::enc(c)),

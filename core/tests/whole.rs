@@ -78,6 +78,17 @@ fn rich() -> Lib {
     l.put(&format!("/api/books/{a}"), json!({ "rating": 2, "private_comment": "Di Anna" }));
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2021-01-01", "fine": "2021-02-01", "voto": 1.5 }));
     l.put("/api/readers/now", json!({ "id": null }));
+    // two magazines, one after the other, with an issue, a subscription and an article
+    let was = l.post("/api/periodicals", json!({ "titolo": "Il Faro vecchio" }))["id"].clone();
+    let paper = l.post("/api/periodicals", json!({ "titolo": "Il Faro", "issn": "1234-5679", "periodicita": "mensile", "editori": [{ "nome": "Edizioni del Molo" }], "precedente_id": was }))["id"].clone();
+    assert!(l.send(&format!("/api/periodicals/{paper}/logo"), PNG).0 < 300);
+    let year = l.post(&format!("/api/periodicals/{paper}/years"), json!({ "anno": 2020 }))["id"].clone();
+    let issue = l.post("/api/periodicals/issues", json!({ "annata_id": year, "testata_id": paper, "anno": 2020, "numero": "1", "stato": "posseduto" }))["id"].clone();
+    assert!(l.send(&format!("/api/periodicals/issues/{issue}/cover"), PNG).0 < 300);
+    assert!(l.send(&format!("/api/periodicals/issues/{issue}/pdf"), b"%PDF-1.4 numero").0 < 300);
+    l.post("/api/periodicals/subscriptions", json!({ "testata_id": paper, "fornitore": "Edicola", "scadenza": "2020-12-31", "costo": 40 }));
+    let essay = l.post("/api/periodicals/articles", json!({ "titolo": "Il guardiano", "fascicolo_id": issue, "autori": [{ "nome": "Umberto Eco" }] }))["id"].clone();
+    assert!(l.send(&format!("/api/periodicals/articles/{essay}/pdf"), b"%PDF-1.4 articolo").0 < 300);
     l.put("/api/settings", json!({ "nome": "Casa mia", "giorni_prestito": "20", "discogs_token": "SEGRETO1", "europeana_key": "SEGRETO2", "custom_url": "https://segreto3.example.org" }));
     l
 }

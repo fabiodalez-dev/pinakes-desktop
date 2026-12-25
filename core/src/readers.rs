@@ -73,7 +73,10 @@ pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
         for (t, from, tree) in THROUGH {
             let is = if tree { "IN (SELECT id FROM s)" } else { "= x.id" };
             let any: Vec<String> = from.iter().map(|(j, k)| if *j == "libri" { format!("EXISTS (SELECT 1 FROM libri l WHERE l.{k} {is} AND l.deleted_at IS NULL)") } else { format!("EXISTS (SELECT 1 FROM main.{j} j JOIN libri l ON l.id = j.libro_id WHERE j.{k} {is} AND l.deleted_at IS NULL)") }).collect();
-            let any = any.join(" OR ");
+            // the periodicals are for all who look: so is who writes them, who prints them and where they stand
+            let papers: &[(&str, &str)] = match t { "autori" => &[("emeroteca_articoli_autori", "autore_id")], "editori" => &[("emeroteca_testate_editori", "editore_id")], "generi" => &[("emeroteca_testate", "genere_id")],
+                "posizioni" => &[("emeroteca_testate", "posizione_id"), ("emeroteca_annate", "posizione_id"), ("emeroteca_fascicoli", "posizione_id")], _ => &[] };
+            let any = any.into_iter().chain(papers.iter().map(|(j, k)| format!("EXISTS (SELECT 1 FROM {j} j WHERE j.{k} {is})"))).collect::<Vec<_>>().join(" OR ");
             sql += &if tree { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE (WITH RECURSIVE s(id) AS (SELECT x.id UNION SELECT g.id FROM main.{t} g JOIN s ON g.parent_id = s.id) SELECT {any});") }
                 else if let Some(known) = ["autori", "editori"].contains(&t).then(|| any.replace("l.deleted_at IS NULL", "l.deleted_at IS NULL AND l.is_desiderata = 0")) {
                     // anybody can write a name in a wish: what the library knows of them is told only with an item of the

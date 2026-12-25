@@ -75,7 +75,7 @@ pub fn desk(c: &Connection, b: &Value) -> Res<Value> {
     let typed = b["codice"].as_str().unwrap_or("");
     let k = match asked(c, b)? {
         Some(Found::Person(id)) => return Ok(json!({ "tipo": "persona", "persona": people::get(c, id)? })),
-        Some(Found::Place(_)) => return Err(Error::new(422, "Questa è l’etichetta di uno scaffale: qui servono una tessera o le cose da prestare.")),
+        Some(Found::Place(_)) => return Err(Error::new(422, "Questa è l’etichetta di uno scaffale: leggi una tessera o un titolo da prestare.")),
         Some(Found::Copies(k)) => k,
         None => {
             let known: Option<i64> = c.query_row("SELECT id FROM persone WHERE chiave = ? AND chiave <> ''", [people::key(typed)], |r| r.get(0)).optional()?;
@@ -95,7 +95,7 @@ pub fn desk(c: &Connection, b: &Value) -> Res<Value> {
     }
     if theirs.len() > 1 { return Ok(choose(&theirs)); }
     if out.len() > 1 && (who.is_none() || home.is_empty()) { return Ok(choose(&out)); }
-    let Some(p) = who else { return Err(Error::new(409, "Ora è in casa: per prestarlo leggi prima una tessera, o scegli una persona.")) };
+    let Some(p) = who else { return Err(Error::new(409, "Titolo disponibile: per prestarlo leggi prima una tessera o scegli una persona.")) };
     match home[..] {
         [] => Err(Error::new(409, "Questa copia è segnata come persa.")),
         [x] => {
@@ -135,7 +135,7 @@ fn way(c: &Connection, id: Option<i64>) -> Res<Value> {
 pub fn shelve(c: &Connection, b: &Value) -> Res<Value> {
     let k = match asked(c, b)? {
         Some(Found::Place(id)) => return Ok(json!({ "tipo": "posto", "posto": catalog::entity_get(c, "shelves", id)? })),
-        Some(Found::Person(_)) => return Err(Error::new(422, "Questa è la tessera di una persona: qui servono uno scaffale o le cose da spostare.")),
+        Some(Found::Person(_)) => return Err(Error::new(422, "Questa è la tessera di una persona: leggi uno scaffale o un titolo da spostare.")),
         Some(Found::Copies(k)) => k,
         None => return Ok(json!({ "tipo": "ignoto", "codice": text::trim(b["codice"].as_str().unwrap_or("")) })),
     };
@@ -161,7 +161,7 @@ pub fn shelve(c: &Connection, b: &Value) -> Res<Value> {
 
 /// Puts back what was moved, the last one first. What somebody has moved again meanwhile stays where it is.
 pub fn back(c: &Connection, moves: &[Value]) -> Res<Value> {
-    if moves.len() > 10_000 { return Err(Error::new(422, "Troppe cose in una volta.")); }
+    if moves.len() > 10_000 { return Err(Error::new(422, "Troppi elementi in una sola operazione.")); }
     let side = |v: &Value| (v["posizione_id"].as_i64(), v["progressiva"].as_i64());
     let (mut done, mut kept) = (0, vec![]);
     for m in moves.iter().rev() {

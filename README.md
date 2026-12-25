@@ -19,6 +19,7 @@ There is no server, no account and no database to install. The application goes 
 - **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.
 - **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss.
 - **Archives.** Letters, photographs and family papers, described from the fonds down to the single item, with people, places, activities and files. They come and go as MARCXML, EAD3, EAC-CPF, METS, RiC-O and Dublin Core, like those of Pinakes on the web.
+- **Periodicals.** Magazines and newspapers with their years and issues: prepare the numbers of a year from how often they come out, mark each one arrived with a click, see what is missing, be warned before a subscription ends, and index the articles with their authors, PDF, citations and RIS.
 - **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
 - **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy.

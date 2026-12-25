@@ -23,7 +23,7 @@ test('an empty library takes everything from the file', async ({ app, lib }) => 
   await give(app, of({ autori: [{ id: 4, nome: 'Umberto Eco' }], libri: [{ id: 7, titolo: 'Il nome della rosa', prezzo: 12.5, value: 300 }, { id: 9, titolo: 'Baudolino' }], libri_autori: [{ libro_id: 7, autore_id: 4, ruolo: 'principale', ordine: 0 }], appunti: [{ libro_id: 7, quando: '2024-05-01', testo: 'Stat rosa pristina nomine', citazione: 1 }], strana: [] }));
   await expect(app.locator('#ant')).toContainText('La tua biblioteca è vuota');
   await expect(app.locator('#ant')).toContainText('Libri: 2');
-  await expect(app.locator('#ant')).toContainText('Dati che non conosco, e che lascio fuori: strana');
+  await expect(app.locator('#ant')).toContainText('Dati non riconosciuti, esclusi dall’importazione: strana');
   expect((await lib.api('GET', '/books')).items).toEqual([]);
   await app.locator('#ant').getByRole('button', { name: 'Importa' }).click();
   await expect(app.locator('#ant')).toContainText('Importazione finita.');
@@ -42,8 +42,8 @@ test('the library goes out as JSON and comes back adding only what is missing', 
   file.tabelle.libri.push({ ...file.tabelle.libri[0], id: 50, titolo: 'Il pendolo di Foucault' });
   await app.open('/scambio');
   await give(app, file);
-  await expect(app.locator('#ant')).toContainText('La tua biblioteca non è vuota');
-  await expect(app.locator('#ant')).toContainText('Libri già presenti, che lascio come sono: 2.');
+  await expect(app.locator('#ant')).toContainText('La biblioteca contiene già dei dati');
+  await expect(app.locator('#ant')).toContainText('Libri già presenti, non modificati: 2.');
   await expect(app.locator('#ant')).toContainText('Libri: 1');
   await app.locator('#ant').getByRole('button', { name: 'Importa' }).click();
   await expect(app.locator('#ant')).toContainText('Importazione finita.');

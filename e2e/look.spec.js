@@ -127,3 +127,31 @@ test('under a cover there is what one chose, and nothing at all when nothing is 
   expect(await below()).toEqual(['Giallo']);
   await lib.api('PUT', '/settings', { sotto_copertina: '' });
 });
+
+test('the bar of who browses keeps its search readable, and no page is wider than the window', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'La storia', autori: [{ nome: 'Elsa Morante' }], editori: ['Einaudi'], collana: 'Oscar', genere_id: 1 });
+  await lib.api('POST', '/collections', { nome: 'Mare', libri: [b.id] });
+  for (const width of [420, 768, 1024, 1280, 1500, 1800]) {
+    await app.setViewportSize({ width, height: 860 });
+    for (const to of ['/catalogo', `/scheda/${b.id}`]) {
+      await app.open('/catalogo/autori'); await app.open(to);
+      expect((await app.locator('#trova input').boundingBox()).width, `${to} at ${width}`).toBeGreaterThan(240);
+      expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${to} at ${width}`).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test('on a narrow window the rows of a table are whole, with their buttons and the names of the columns', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'La storia' }), s = await lib.api('POST', '/shelves', { stanza: 'Studio', scaffale: 'Alta', mensola: '1' });
+  await lib.api('POST', '/loans', { libro_id: b.id, persona: 'Marta', data_prestito: '2026-01-10', data_scadenza: '2026-02-10' });
+  await app.setViewportSize({ width: 420, height: 860 });
+  for (const to of ['/prestiti', '/scaffali', '/archivio/autori', '/tipi', '/persone']) {
+    await app.open(to);
+    expect(await app.locator('.tabw').first().evaluate(e => e.scrollWidth - e.clientWidth), to).toBeLessThanOrEqual(0);
+  }
+  await app.open('/prestiti');
+  await expect(app.locator('td[data-nome="Rientro"]')).toBeVisible();
+  await app.getByRole('button', { name: 'Restituito' }).click();
+  await app.open('/scaffali'); await app.locator(`tr[data-id="${s.id}"]`).getByRole('button').last().click();
+  await expect(app.locator('dialog[open]')).toBeVisible();
+});

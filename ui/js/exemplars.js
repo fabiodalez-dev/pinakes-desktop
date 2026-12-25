@@ -25,7 +25,7 @@ async function copyDialog(b, k) {
     title: k ? copyName(k) : t('Aggiungi una copia'),
     body: h`${field('stato', t('Com’è'), k?.stato, { options: [['', t('A posto')], ...Object.entries(WEAR).map(([v, l]) => [v, t(l)])] })}${field('posizione_id', t('Posizione'), first ? k.posizione_id : k?.propria ? k.posizione_id : '', { options: [['', first ? t('Nessuna') : t('Insieme alla prima')], ...items.map(s => [s.id, shelf(s)])] })}
       <div class="griglia">${field('condizione', t('Condizioni'), k?.condizione, { sugg: 1 })}${field('proprietario', t('Di chi è'), k?.proprietario)}${field('prezzo', t('Prezzo'), k?.prezzo, { attrs: 'inputmode="decimal"' })}${field('data_acquisizione', t('Acquistato il'), k?.data_acquisizione, { type: 'date' })}</div>
-      ${field('etichetta', t('Codice scritto sulla copia'), k?.etichetta, { scan: 1, attrs: 'maxlength="40" spellcheck="false"', help: t('Se ne ha già uno suo: lo trovo con la ricerca e lo stampo sull’etichetta.') })}${field('nota', t('Nota'), k?.nota, { area: 1 })}`,
+      ${field('etichetta', t('Codice scritto sulla copia'), k?.etichetta, { scan: 1, attrs: 'maxlength="40" spellcheck="false"', help: t('Codice già presente sull’oggetto: è usato nella ricerca e stampato sull’etichetta.') })}${field('nota', t('Nota'), k?.nota, { area: 1 })}`,
     ready: d => suggestCondition($('[name=condizione]', d)),
     submit: v => { v.posizione_id = v.posizione_id ? +v.posizione_id : null; return api(k ? 'PUT' : 'POST', k ? `/exemplars/${k.id}` : `/books/${b.id}/exemplars`, v); },
   });

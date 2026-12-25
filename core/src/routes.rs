@@ -37,7 +37,7 @@ fn num(s: &str) -> Res<i64> {
 fn list_of(b: &Value, k: &str) -> Vec<i64> { b[k].as_array().into_iter().flatten().filter_map(Value::as_i64).collect() }
 
 /// Runs one change as a whole: it is either all kept or all undone.
-fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
+pub(crate) fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
     let c = app.db();
     let t = c.unchecked_transaction()?;
     let v = f(&t)?;
@@ -54,8 +54,8 @@ fn settings(c: &Connection) -> Res<Value> {
 }
 
 /// Deletes pictures no book has any more. One that a copy still names goes later, with the last such copy.
-fn drop_covers(app: &App, names: &[&Value]) {
-    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
+pub(crate) fn drop_covers(app: &App, names: &[&Value]) {
+    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     if names.is_empty() { return; }
     // when a copy cannot be read, better a picture too many than one too few
     let Ok(kept) = copies::named(app) else { return };
@@ -110,7 +110,7 @@ fn web(app: &App) -> Res<std::sync::Arc<dyn scrape::Fetch>> {
 /// Reads the votes of a film. Its number on IMDb is found first, if it is not known, and only when there is no doubt.
 fn votes(app: &App, id: i64) -> Res<()> {
     let (web, k) = (web(app)?, keys(app)?);
-    let key = k.omdb.as_deref().ok_or_else(|| Error::new(422, "Serve la chiave di OMDb: la scrivi nelle impostazioni."))?;
+    let key = k.omdb.as_deref().ok_or_else(|| Error::new(422, "Chiave di OMDb mancante: inseriscila nelle impostazioni."))?;
     let b = catalog::get(&app.db(), id)?;
     let mut imdb = b["identificatori"]["imdb"].as_str().map(String::from);
     if imdb.is_none() {
@@ -121,7 +121,7 @@ fn votes(app: &App, id: i64) -> Res<()> {
             None => named(app, &*web, &b, &k)?.filter(|f| f.sure && f.same).map(|f| f.item),
         };
         let n = found.map(|v| v["libro"]["identificatori"].clone()).filter(|n| n["imdb"].is_string());
-        let n = n.ok_or_else(|| Error::new(404, "Non so quale film sia: scrivi il suo numero IMDb, o incolla l'indirizzo della pagina, in Modifica."))?;
+        let n = n.ok_or_else(|| Error::new(404, "Numero IMDb non indicato: in Modifica scrivi il numero del film o incolla l'indirizzo della pagina."))?;
         imdb = n["imdb"].as_str().map(String::from);
         tx(app, |c| services::save_numbers(c, id, &services::missing(&b["identificatori"], &n)))?;
     }
@@ -474,7 +474,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         // asked only when somebody presses the button: which version is the last one
         ("GET", ["update"]) => {
-            let last = scrape::get_json(&*app.web, UPDATES, None).map_err(|_| Error::new(502, "Non riesco a controllare: riprova quando sei in rete."))?;
+            let last = scrape::get_json(&*app.web, UPDATES, None).map_err(|_| Error::new(502, "Controllo non riuscito: verifica la connessione e riprova."))?;
             let tag = last.as_ref().and_then(|v| v["tag_name"].as_str()).map(|t| t.trim_start_matches('v').to_string());
             let newer = tag.as_deref().is_some_and(|t| version(t) > version(env!("CARGO_PKG_VERSION")));
             ok(json!({ "versione": env!("CARGO_PKG_VERSION"), "ultima": tag, "nuova": newer, "pagina": "https://github.com/fabiodalez-dev/pinakes-desktop/releases/latest" }))
@@ -509,6 +509,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the library on the phones at home
+        (m, ["periodicals", rest @ ..]) => crate::emeroteca::route(app, m, rest, r),
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
         // a list of codes pasted from anywhere: which are good, wrong, written twice, already here
         ("POST", ["codes"]) => ok(codes(app, r.json()?["testo"].as_str().unwrap_or(""))?),
@@ -664,7 +665,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
-        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "collane": c.query_row("SELECT count(*) FROM collane", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)?, "autori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "editori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "generi": c.query_row("SELECT EXISTS (SELECT 1 FROM libri WHERE deleted_at IS NULL AND genere_id IS NOT NULL)", [], |r| r.get::<_, i64>(0))? })) },
+        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "collane": c.query_row("SELECT count(*) FROM collane", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)?, "emeroteca": crate::emeroteca::count(&c)?, "autori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "editori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "generi": c.query_row("SELECT EXISTS (SELECT 1 FROM libri WHERE deleted_at IS NULL AND genere_id IS NOT NULL)", [], |r| r.get::<_, i64>(0))? })) },
         // ---- archives
         ("POST", ["archives", "import"]) => {
             let dry = r.q("esegui") != "1";

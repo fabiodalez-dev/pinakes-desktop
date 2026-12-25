@@ -7,7 +7,7 @@ import { bars, wireCharts } from './charts.js';
 const HEARD = ['disco', 'dvd', 'audiolibro'];
 /** Where one is in an item: what the number counts, and the last one there can be. */
 export const point = b => ({ percento: [t('Percentuale'), 100], minuti: [t('Minuto'), b.durata_minuti] }[b.avanzamento_in] ?? [t('Pagina'), b.numero_pagine]);
-export const unitField = b => field('avanzamento_in', t('Tengo il segno in'), b.avanzamento_in ?? 'pagine', { options: [['pagine', t('Pagine')], ['percento', t('Percentuale')], ['minuti', t('Minuti')]] });
+export const unitField = b => field('avanzamento_in', t('Unità di avanzamento'), b.avanzamento_in ?? 'pagine', { options: [['pagine', t('Pagine')], ['percento', t('Percentuale')], ['minuti', t('Minuti')]] });
 
 /** How long it takes, how long is left, and at whose pace. */
 export function howLong(b, d) {
@@ -15,7 +15,7 @@ export function howLong(b, d) {
   if (!T?.totale || b.stato_lettura === 'letto' || b.stato_lettura === 'abbandonato') return '';
   const time = length(going ? T.resta : T.totale), n = count(T.pagine_ora);
   if (T.durata) return h`<p id="tempo">${going ? t('Restano {t}.', { t: time }) : t('Dura {t}.', { t: time })}</p>`;
-  return h`<p id="tempo">${going ? t('Restano circa {t}.', { t: time }) : t('Si legge in circa {t}.', { t: time })} ${T.stimato ? t('È una stima a {n} pagine l’ora: quando avrai segnato mezz’ora di lettura userò il tuo passo.', { n }) : T.qui ? t('A {n} pagine l’ora, il tuo passo con questo titolo.', { n }) : t('A {n} pagine l’ora, il tuo passo.', { n })}</p>`;
+  return h`<p id="tempo">${going ? t('Restano circa {t}.', { t: time }) : t('Si legge in circa {t}.', { t: time })} ${T.stimato ? t('Stima basata su {n} pagine l’ora. Dopo mezz’ora di lettura registrata viene calcolata sul tuo ritmo.', { n }) : T.qui ? t('A {n} pagine l’ora, il tuo passo con questo titolo.', { n }) : t('A {n} pagine l’ora, il tuo passo.', { n })}</p>`;
 }
 const much = s => [s.pagine && t('{n} pagine', { n: count(s.pagine) }), s.minuti && length(s.minuti)].filter(Boolean).join(' · ');
 
@@ -29,7 +29,7 @@ export function sittings(b, d) {
     ${l.length ? h`<p>${t('In tutto: {n}. Giorni: {g}.', { n: much({ pagine: sum('pagine'), minuti: sum('minuti') }), g: count(days.length) })}</p>
       ${days.length > 1 ? bars(unit === 'pagine' ? t('Pagine al giorno') : t('Minuti al giorno'), t('Data'), last.map(x => `${+x.slice(8)}/${+x.slice(5, 7)}`), [[unit === 'pagine' ? t('Pagine') : t('Minuti'), last.map(x => l.filter(s => s.giorno === x).reduce((a, s) => a + (s[unit] || 0), 0))]], last.map(day)) : ''}
       <ul class="righe">${l.slice(0, 6).map(row)}</ul>${l.length > 6 ? h`<details><summary>${t('Le altre sessioni: {n}', { n: count(l.length - 6) })}</summary><ul class="righe">${l.slice(6).map(row)}</ul></details>` : ''}`
-    : h`<p>${t('Segna quanto leggi ogni volta: imparo il tuo passo e ti dico quanto manca.')}</p>`}</section>`;
+    : h`<p>${t('Registra le sessioni di lettura per calcolare il tuo ritmo e il tempo che manca alla fine.')}</p>`}</section>`;
 }
 
 /** A sitting written by hand, or the one the timer has just counted. */
