@@ -31,12 +31,12 @@ const fill = async lib => {
   await lib.api('POST', `/books/${b.id}/readings`, { inizio: '2020-01-01', fine: '2020-02-01', voto: 5 });
   await lib.api('POST', '/loans', { libro_id: b.id, persona: 'Marta', data_prestito: '2025-01-01', data_scadenza: '2025-02-01' });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
-  Object.assign(ids, { b: b.id, s });
+  Object.assign(ids, { b: b.id, s, p: (await lib.api('GET', '/people')).items[0].id });
 };
 /** What a page has wrong, in words short enough to be read. */
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
-const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
+const PAGES = { panoramica: '/', persone: '/persone', persona: () => `/persone/${ids.p}`, banco: () => `/banco?persona=${ids.p}`, sposta: () => `/scaffali/sposta?posto=${ids.s}`, catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
 for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}: nothing in the way`, async ({ app }) => {
     await app.open(typeof to === 'function' ? to() : to);

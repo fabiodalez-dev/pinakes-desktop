@@ -41,12 +41,12 @@ test('shelves: create, put, order by hand, sort', async ({ app, lib }) => {
     const d = app.getByRole('dialog');
     await d.getByLabel('Stanza').fill('Studio'); await d.getByLabel('Scaffale').fill('Billy'); await d.getByLabel('Mensola').fill(m);
     await d.getByRole('button', { name: 'Salva' }).click();
-    await expect(app.locator('tbody tr')).toHaveCount(+m);
+    await expect(app.locator('tbody tr')).toHaveCount(2 + +m); // the room, the bookcase and its shelves
   }
   await app.getByRole('button', { name: 'Sposta su Studio · Billy · 2' }).click();
   await app.waitForTimeout(200); await app.reload();
-  await expect(app.locator('tbody tr').first().locator('td').nth(1)).toHaveText('2');
-  const s = (await lib.api('GET', '/shelves')).items[0].id;
+  await expect(app.locator('tbody a')).toHaveText(['Studio', 'Billy', '2', '1']);
+  const s = (await lib.api('GET', '/shelves')).items.find(x => x.nome === '2').id;
   for (const titolo of ['Zeta', 'Alfa', 'Mu']) await lib.api('POST', '/books', { titolo, posizione_id: s });
   await app.open('/scaffali/' + s);
   const order = () => app.locator('tbody a').allTextContents();

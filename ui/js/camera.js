@@ -23,7 +23,7 @@ export async function inPhotos(files) {
 }
 
 const KEY = 'pinakes-fotocamera';
-/** Opens the camera. `got` receives each code; without `many` the first one closes the window. */
+/** Opens the camera. `got` receives each code, and may answer with what to say of it; without `many` the first one closes the window. */
 export function scan({ many, got }) {
   const back = document.activeElement;
   const d = put(document.createElement('dialog'), h`<h2 id="dc">${many ? t('Leggi i codici') : t('Leggi il codice')}</h2>
@@ -38,7 +38,8 @@ export function scan({ many, got }) {
   const take = c => {
     n++;
     if (!many) d.close(); else say(t('Letti: {n}. Ultimo: {c}', { n: count(n), c }));
-    got(c);
+    // a square code of ours holds an address: here only what comes after it counts
+    Promise.resolve(got(c.replace(/^https?:\/\/[^#]*#\/c\//, ''))).then(m => { if (m && open) say(m); }, x => { if (open) say(x.message); });
   };
   d.addEventListener('close', () => { open = false; stop(); d.remove(); if (back?.isConnected) back.focus(); });
   $('[data-no]', d).onclick = () => d.close();

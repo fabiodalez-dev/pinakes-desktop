@@ -95,6 +95,8 @@ export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tip
 export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? '&mini=1' : ''}`;
 /** A photograph of a copy at home, whole or small. */
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** The face of a person. */
+export const faceUrl = p => `${base}p${p.id}?v=${p.foto}&mini=1`;
 /** A picture of an archive. */
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
@@ -237,7 +239,8 @@ export function genreSearch(list) {
 }
 export const genreOptions = (list, none) => [['', none], ...genreTree(list).flat.map(g => [g.id, g.path.join(' › ')])];
 export const place = b => b.posizione && b.posizione_progressiva ? `${b.posizione} · ${b.posizione_progressiva}` : b.posizione;
-export const shelf = p => [p.stanza, p.scaffale, p.mensola].filter(Boolean).join(' · ');
+/** The way to a place, from the house down. */
+export const shelf = p => p.percorso ?? [p.stanza, p.scaffale, p.mensola].filter(Boolean).join(' · ');
 /** The buttons under a list that has more than one page. */
 export function pager(r) {
   const pages = Math.ceil(r.total / r.per);

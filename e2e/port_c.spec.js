@@ -309,11 +309,11 @@ test('13.1-13.5 a bookcase, a shelf, a book on it', async ({ app, lib }) => {
   await expect(box(app, 'Posizione').locator('option:checked')).toHaveText('E2ESCAFFALE · 1');
   // swal-settings-admin-tools, sweetalert2-comprehensive: a shelf goes only after a yes, its books stay
   await app.open('/scaffali');
-  const del = app.locator('tr', { hasText: 'E2ESCAFFALE' }).getByRole('button', { name: /Elimina/ });
+  const del = app.getByRole('button', { name: 'Elimina E2ESCAFFALE · 1' });
   await del.click(); await btn(dlg(app), 'Annulla').click();
   await expect(app.locator('tbody')).toContainText('E2ESCAFFALE');
   await del.click(); await btn(dlg(app), 'Elimina').click();
-  await expect(app.locator('main')).not.toContainText('E2ESCAFFALE');
+  await expect(del).toHaveCount(0);
   expect((await lib.api('GET', '/books/' + id)).posizione_id).toBeNull();
 });
 
@@ -488,7 +488,7 @@ test('19.2 hostile names are only text, everywhere', async ({ app, lib }) => {
   }
   for (const [p, name] of [['/archivio/autori', who], ['/archivio/editori', '<b class=xss>Jerry</b>'], ['/archivio/collane', '<b class=xss>Jerry</b>'], ['/scaffali', '<b class=xss>Jerry</b>']]) {
     await app.open(p);
-    await app.locator('tr', { hasText: name }).getByRole('button', { name: /^Elimina/ }).click();
+    await app.locator('tr', { hasText: name }).getByRole('button', { name: /^Elimina/ }).last().click();
     await expect(dlg(app)).toContainText(name);
     await clean(app);
     await btn(dlg(app), 'Annulla').click();
