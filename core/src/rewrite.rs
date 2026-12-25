@@ -56,9 +56,13 @@ fn checked(from: &Path, to: &Path, parts: &[(String, Vec<u8>)]) -> Res<()> {
 pub fn save(app: &App, f: &Value, parts: &[(String, Vec<u8>)]) -> Res<()> {
     let from = digital::there(app, f)?;
     digital::room(&digital::folder(app), std::fs::metadata(&from)?.len() + parts.iter().map(|p| p.1.len() as u64).sum::<u64>())?;
+    adopt(app, f, |to| { again(&from, to, parts)?; checked(&from, to, parts) })
+}
+/// The new file, made by `make`, takes the place of the one that was there.
+pub fn adopt(app: &App, f: &Value, make: impl FnOnce(&Path) -> Res<()>) -> Res<()> {
     let name = digital::fresh(f["libro_id"].as_i64().unwrap_or(0), "epub");
     let (to, part) = (digital::folder(app).join(&name), digital::folder(app).join(format!("{name}.parte")));
-    let done = again(&from, &part, parts).and_then(|()| checked(&from, &part, parts)).and_then(|()| digital::look(&part, "x.epub")).and_then(|seen| {
+    let done = make(&part).and_then(|()| digital::look(&part, "x.epub")).and_then(|seen| {
         std::fs::rename(&part, &to)?;
         let c = app.db();
         // somebody else may have changed it in the meantime
@@ -237,7 +241,7 @@ pub fn compare(app: &App, f: &Value) -> Res<Value> {
     }).collect();
     let (mine, its) = (picture(app, &b).as_deref().and_then(crate::pictures::preview), i.cover.as_deref().and_then(crate::pictures::preview));
     Ok(json!({ "id": f["id"], "nome": f["nome"], "libro_id": f["libro_id"], "titolo": b["titolo"], "campi": rows, "copertine": { "uguale": mine == its, "biblioteca": mine, "file": its },
-        "modificabile": k == "epub" && f["protetto"] == 0, "protetto": f["protetto"], "collegato": f["collegato"], "originale": !f["originale"].is_null() }))
+        "modificabile": k == "epub" && f["protetto"] == 0, "protetto": f["protetto"], "collegato": f["collegato"], "originale": !f["originale"].is_null(), "in_modifica": crate::program::bench(app, f["id"].as_i64().unwrap_or(0)).is_file() }))
 }
 /// Carries the fields chosen, one way and the other.
 pub fn settle(app: &App, f: &Value, b: &Value) -> Res<Value> {

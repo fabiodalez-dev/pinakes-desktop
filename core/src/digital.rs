@@ -302,6 +302,11 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
         let n = f.file_name().to_string_lossy().into_owned();
         // one just written may belong to something that is being saved
         if is_file(&n) && !used.contains(&n) && aged(&f, 3600) { let _ = std::fs::remove_file(f.path()); }
+        // what another program was working on goes with the file it came from
+        if let Some(m) = re!(r"\A(converte|modifica)-(\d{1,18})\.[a-z0-9]+\z").captures(&n) {
+            let there = &m[1] == "modifica" && c.query_row("SELECT count(*) FROM digitali WHERE id = ?", [&m[2]], |r| r.get::<_, i64>(0))? > 0;
+            if !there && aged(&f, 86_400) { let _ = std::fs::remove_file(f.path()); }
+        }
     }
     Ok(())
 }
@@ -387,6 +392,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
         ("POST", [id, "data"]) => { let f = one(&app.db(), num(id)?)?; ok(rewrite::settle(app, &f, &r.json()?)?) }
         ("GET", [id, "opf"]) => { let f = one(&app.db(), num(id)?)?; rewrite::beside(app, &f) }
         ("POST" | "DELETE", [id, "original"]) => { let f = one(&app.db(), num(id)?)?; rewrite::original(app, &f, m == "POST")?; ok(json!({})) }
+        (_, [_, "convert" | "editor"]) => ok(crate::program::route(app, m, &[&["digital"], p].concat(), r)?),
         (_, [id, "source" | "check" | "preview"]) => ok(crate::edit::route(app, m, num(id)?, p[1], r)?),
         ("GET", [id, "file"]) => { let f = one(&app.db(), num(id)?)?; Ok(Reply::Disk { name: nice(&f), mime: ebook::mime(f["formato"].as_str().unwrap_or("")).into(), path: there(app, &f)? }) }
         (_, [id, rest @ ..]) => crate::reader::route(app, m, num(id)?, rest, r),

@@ -31,6 +31,7 @@ mod pictures;
 pub mod places;
 pub mod replace;
 mod edit;
+mod program;
 mod rewrite;
 mod routes;
 pub mod scan;
@@ -144,6 +145,7 @@ pub struct App {
     day: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) web: std::sync::Arc<dyn scrape::Fetch>,
     pub(crate) home: home::Home,
+    pub(crate) work: std::sync::Arc<program::Work>,
 }
 
 impl App {
@@ -163,7 +165,7 @@ impl App {
         std::fs::create_dir_all(dir.join("copertine"))?;
         std::fs::create_dir_all(dir.join(digital::DIR))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default() })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default(), work: Default::default() })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
