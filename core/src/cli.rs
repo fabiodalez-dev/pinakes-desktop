@@ -38,11 +38,15 @@ fn ask(app: &App, m: &str, path: &str, b: Value) -> Res<Reply> {
 }
 fn get(app: &App, path: &str) -> Res<Value> { match ask(app, "GET", path, Value::Null)? { Reply::Json(_, v) => Ok(v), _ => Ok(Value::Null) } }
 fn code(s: &str) -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() }
+/// For a terminal: whatever would be an order to it becomes a space, and only the lines and the columns stay.
+pub fn plain(s: &str) -> String { s.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { ' ' } else { c }).collect() }
+/// The same words as JSON: serde leaves DEL and C1 as they are, here they are written in code.
+fn coded(s: String) -> String { if s.chars().any(|c| c.is_control() && c != '\n') { s.chars().map(|c| if c.is_control() && c != '\n' { format!("\\u{:04x}", c as u32) } else { c.into() }).collect() } else { s } }
 /// One item on a line: number, title, authors, year, place.
 fn line(b: &Value) -> String {
     let s = |k: &str| match &b[k] { Value::String(s) => s.clone(), Value::Number(n) => n.to_string(), _ => String::new() };
     let who = b["autori"].as_array().map(|a| a.iter().filter_map(|a| a["nome"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-    [s("id"), s("titolo"), who, s("anno_pubblicazione"), s("posizione")].iter().map(|x| x.replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t")
+    [s("id"), s("titolo"), who, s("anno_pubblicazione"), s("posizione")].iter().map(|x| x.replace(char::is_control, " ")).collect::<Vec<_>>().join("\t")
 }
 
 /// What to write on the output, or what went wrong. A file is written only where the person says.
@@ -71,7 +75,7 @@ pub fn run(app: &App, args: &[String]) -> Res<Vec<u8>> {
                 if n < 200 { break; }
                 page += 1;
             }
-            Ok(if opt("--json").is_some() { format!("{}\n", serde_json::to_string_pretty(&all)?) } else { all.iter().map(|b| line(b) + "\n").collect() }.into_bytes())
+            Ok(if opt("--json").is_some() { coded(serde_json::to_string_pretty(&all)?) + "\n" } else { all.iter().map(|b| line(b) + "\n").collect() }.into_bytes())
         }
         Some("add") => {
             let b = if let Some(t) = opt("--title").filter(|_| words.is_empty()) {
@@ -96,7 +100,7 @@ pub fn run(app: &App, args: &[String]) -> Res<Vec<u8>> {
             let bytes = match ask(app, "GET", from, Value::Null)? { Reply::File { bytes, .. } => bytes, Reply::Json(_, v) => serde_json::to_vec(&v)? };
             if to == "-" { return Ok(bytes); }
             std::fs::write(to, bytes)?;
-            Ok(format!("{to}\t{}\n", catalog::today()).into_bytes())
+            Ok(format!("{}\t{}\n", plain(to).replace(['\n', '\t'], " "), catalog::today()).into_bytes())
         }
         _ => Err(wrong()),
     }

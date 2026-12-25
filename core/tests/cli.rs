@@ -35,3 +35,26 @@ fn a_code_is_looked_up_once_and_a_mistake_is_said() {
     let has = |l: &[&str]| cli::meant(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     assert!(has(&["search", "x"]) && has(&["--help"]) && !has(&[]) && !has(&["-psn_0_1234"]) && !has(&["/tmp/file"]));
 }
+
+#[test]
+fn what_is_printed_gives_no_orders_to_the_terminal() {
+    let (app, _dir) = library();
+    // ESC, BEL, DEL, and the C1 form of ESC [
+    let bad = "Rosso\u{1b}[31m\u{7}\u{7f}\u{9b}2J";
+    let b = serde_json::json!({ "titolo": bad, "autori": [{ "nome": format!("Autrice{bad}") }] });
+    app.handle(pinakes_core::Req::new("POST", "/api/books", b.to_string().into_bytes()));
+    // whatever the library itself lets in, also from a file made elsewhere
+    app.db().execute("UPDATE main.libri SET titolo = ?", [bad]).unwrap();
+    app.db().execute("UPDATE main.autori SET nome = ?", [format!("Autrice{bad}")]).unwrap();
+    let clean = |s: &str| assert!(!s.chars().any(|c| c.is_control() && c != '\n' && c != '\t'), "{s:?}");
+    let s = run(&app, &["search", "rosso"]).unwrap();
+    assert!(s.contains("Rosso") && s.contains("Autrice") && s.lines().count() == 1, "{s:?}");
+    clean(&s);
+    // as data nothing is lost: it is written in code
+    let j = run(&app, &["search", "rosso", "--json"]).unwrap();
+    clean(&j);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&j).unwrap()[0]["titolo"], bad);
+    // the whole library, and an error, on a terminal
+    clean(&cli::plain(&run(&app, &["export", "-"]).unwrap()));
+    assert_eq!(cli::plain("a\u{1b}]0;x\u{7}\r\nb\tc"), "a ]0;x  \nb\tc");
+}

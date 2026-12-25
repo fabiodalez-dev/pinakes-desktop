@@ -117,3 +117,29 @@ fn a_page_of_another_site_and_a_guess_get_nothing() {
     for _ in 0..5 { assert_eq!(with(18583, &format!("pnk_{}", "0".repeat(64)), "GET", "/api/v1/books", Value::Null).0, 401); }
     assert_eq!(with(18583, &k, "GET", "/api/v1/books", Value::Null).0, 429);
 }
+
+#[test]
+fn turned_off_the_house_stays_shut_even_when_the_door_of_the_programs_does_not_open() {
+    let (app, dir) = library(18584);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    ask(&app, "PUT", "/api/api", json!({ "accesa": true }));
+    // another program has the narrow place: only where a system lets both be there
+    let Ok(_other) = std::net::TcpListener::bind(("127.0.0.1", 18584)) else { return };
+    let (s, v) = call(&app, "PUT", "/api/net", json!({ "accesa": false }));
+    assert_eq!(s, 409, "it is said: {v}");
+    let kept: String = app.db().query_row("SELECT valore FROM impostazioni WHERE chiave = 'rete_accesa'", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, "", "off is kept, whatever happens next");
+    let n = ask(&app, "GET", "/api/net", Value::Null);
+    assert!(n["accesa"] == false && n["aperta"] == false, "{n}");
+    // from the rest of the house nobody answers any more
+    let out = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| { s.connect("192.0.2.1:9")?; s.local_addr() }).unwrap().ip();
+    if !out.is_loopback() {
+        let shut = (0..100).any(|_| { std::thread::sleep(std::time::Duration::from_millis(20)); TcpStream::connect_timeout(&(out, 18584).into(), std::time::Duration::from_secs(1)).is_err() });
+        assert!(shut, "the wide door is gone");
+    }
+    // nor at the next start
+    drop(app);
+    let app = Arc::new(App::with(dir.path(), Box::new(Recorded("tests/fixtures".into()))).unwrap());
+    home::attach(&app, Box::new(|_| None));
+    assert!(ask(&app, "GET", "/api/net", Value::Null)["aperta"] == false);
+}

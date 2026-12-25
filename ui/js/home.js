@@ -19,7 +19,8 @@ export async function homeBox(el) {
     const on = (id, f) => $(id, el)?.addEventListener('click', f);
     const turn = () => api('PUT', '/net', { accesa: true }).then(draw, orPort(turn));
     on('#accendi', turn);
-    on('#spegni', () => send('PUT', '', { accesa: false }));
+    // it is off also when what was to stay open for the programs did not open
+    on('#spegni', () => api('PUT', '/net', { accesa: false }).then(draw, async e => { fail(e); draw(await get('/net')); }));
     on('#invita', async () => { await invite(); draw(await get('/net')); });
     on('#parola', async () => {
       let r = null;

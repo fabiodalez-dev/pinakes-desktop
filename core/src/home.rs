@@ -3,7 +3,7 @@
 use crate::{api, archives, borrow, db, readers::{self, Who}, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
-use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
+use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
 use subtle::ConstantTimeEq;
 
 pub const PORT: u16 = 8470;
@@ -34,7 +34,7 @@ pub struct Home {
     reading: Mutex<()>,
 }
 /// `wide`: for the whole house. Otherwise only the programs of this computer reach it, and only with a key (api.rs).
-struct Door { port: u16, wide: bool, shut: Arc<AtomicBool> }
+struct Door { port: u16, wide: bool, shut: Arc<AtomicBool>, there: std::thread::JoinHandle<()> }
 struct Invite { code: String, manages: bool, reader: Option<String>, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
@@ -108,15 +108,24 @@ fn open(app: &App, wide: bool) -> Res<()> {
         }
     };
     let server = bound.map_err(|e| Error::new(409, "La porta è già usata da un altro programma: scegline un'altra.").with(json!({ "field": "porta", "detail": e.to_string() })))?;
+    server.set_nonblocking(true)?;
     if let Some(d) = door.take() { shut(d); }
     let flag = Arc::new(AtomicBool::new(false));
     let mine = flag.clone();
     // a thread that cannot start is an error to say, not a reason to fall
-    std::thread::Builder::new().spawn(move || {
-        for s in server.incoming() {
-            if flag.load(Ordering::SeqCst) { return; }
-            // out of handles for a moment: it must not turn round without rest
-            let Ok(s) = s else { std::thread::sleep(Duration::from_millis(100)); continue };
+    let there = std::thread::Builder::new().spawn(move || {
+        // it looks up by itself instead of waiting to be called: whoever shuts it need not reach it, which a firewall, or
+        // another program standing in front on this computer, may not allow. Right after somebody it looks up more often
+        let mut last = Instant::now();
+        loop {
+            if flag.load(Ordering::SeqCst) || me.strong_count() == 0 { return; }
+            let s = match server.accept() {
+                Ok((s, _)) => s,
+                Err(e) => { std::thread::sleep(Duration::from_millis(if e.kind() == std::io::ErrorKind::WouldBlock && last.elapsed() < Duration::from_secs(5) { 3 } else { 50 })); continue }
+            };
+            last = Instant::now();
+            // on some systems it takes after the door, and would not wait for what is on its way
+            if s.set_nonblocking(false).is_err() { continue; }
             let Some(app) = me.upgrade() else { return };
             let Ok(from) = s.peer_addr().map(|a| a.ip()) else { continue };
             if !local(from) || !enter(&app, from) { continue; }
@@ -128,14 +137,11 @@ fn open(app: &App, wide: bool) -> Res<()> {
             if started.is_err() { leave(&app, from); }
         }
     })?;
-    *door = Some(Door { port, wide, shut: mine });
+    *door = Some(Door { port, wide, shut: mine, there });
     Ok(())
 }
-fn shut(d: Door) {
-    d.shut.store(true, Ordering::SeqCst);
-    // it is waiting for somebody: this wakes it up
-    let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], d.port)), Duration::from_secs(1));
-}
+/// Comes back when the place is free: the one at the door looks up within a moment.
+fn shut(d: Door) { d.shut.store(true, Ordering::SeqCst); let _ = d.there.join(); }
 fn close(app: &App) {
     if let Some(d) = lock(&app.home.open).take() { shut(d); }
     lock(&app.home.invites).clear();
@@ -228,8 +234,13 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 db::set_setting(&app.db(), "rete_password", &kept)?;
             }
             if let Some(yes) = b["accesa"].as_bool() {
-                if yes { open(app, true)?; } else { lock(&app.home.invites).clear(); if api::on(app) { open(app, false)?; } else { close(app); } }
-                db::set_setting(&app.db(), "rete_accesa", if yes { "1" } else { "" })?;
+                if yes { open(app, true)?; db::set_setting(&app.db(), "rete_accesa", "1")?; } else {
+                    // off is written before anything that can fail, and the wide door is shut before the narrow one is tried
+                    let kept = db::set_setting(&app.db(), "rete_accesa", "");
+                    close(app);
+                    kept?;
+                    if api::on(app) { open(app, false)?; }
+                }
             }
         }
         // a code good for one device: for a quarter of an hour, or a day when it goes to somebody by message
@@ -446,7 +457,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
         ["books"] | ["loans"] | ["parts"] | ["options"] | ["authors"] | ["publishers"] | ["genres"] | ["types"] | ["collections"] | ["series", "tree"] => true,
-        ["books", "near"] => true,
+        ["books", "near"] | ["pocket"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,

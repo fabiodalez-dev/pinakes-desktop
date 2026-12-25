@@ -179,7 +179,7 @@ fn terminal(args: &[String]) -> i32 {
         unsafe { AttachConsole(u32::MAX); }
     }
     use pinakes_core::cli;
-    use std::io::Write;
+    use std::io::{IsTerminal, Write};
     let first = args.first().map(String::as_str).unwrap_or("");
     if first == "--version" { println!("{}", env!("CARGO_PKG_VERSION")); return 0; }
     if first != "search" && first != "add" && first != "export" { print!("{}", cli::HELP); return 0; }
@@ -191,8 +191,14 @@ fn terminal(args: &[String]) -> i32 {
     });
     match done {
         // who reads may have gone away: head, for example
-        Ok(b) => { let _ = std::io::stdout().write_all(&b); 0 }
-        Err(e) => { eprintln!("{}", say(&lang, &e.msg)); 1 }
+        Ok(b) => {
+            // a file or another program takes the data as they are; a terminal obeys what is written on it
+            let mut out = std::io::stdout();
+            let b = if out.is_terminal() { cli::plain(&String::from_utf8_lossy(&b)).into_bytes() } else { b };
+            let _ = out.write_all(&b);
+            0
+        }
+        Err(e) => { eprintln!("{}", cli::plain(&say(&lang, &e.msg))); 1 }
     }
 }
 /// As in tauri.conf.json: the folder of the data has this name.
