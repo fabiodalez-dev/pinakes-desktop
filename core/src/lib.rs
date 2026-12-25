@@ -30,6 +30,7 @@ pub mod media;
 pub mod names;
 pub mod people;
 mod pictures;
+mod pocket;
 pub mod places;
 pub mod replace;
 mod routes;

@@ -45,10 +45,10 @@ fn gather(c: &Connection, r: &Req, inventory: bool) -> Res<Book> {
     Ok(Book { title, groups, n, w, covers })
 }
 
-fn who(b: &Value) -> String { joined(b["autori"].as_array().into_iter().flatten().filter(|a| a["ruolo"] == "principale" || a["ruolo"] == "co-autore").map(|a| str(a, "nome").to_string()), ", ") }
-fn title(b: &Value) -> String { joined([str(b, "titolo").into(), str(b, "sottotitolo").into()], ". ") }
+pub(crate) fn who(b: &Value) -> String { joined(b["autori"].as_array().into_iter().flatten().filter(|a| a["ruolo"] == "principale" || a["ruolo"] == "co-autore").map(|a| str(a, "nome").to_string()), ", ") }
+pub(crate) fn title(b: &Value) -> String { joined([str(b, "titolo").into(), str(b, "sottotitolo").into()], ". ") }
 /// Publisher and year, code, place.
-fn about(b: &Value) -> String {
+pub(crate) fn about(b: &Value) -> String {
     let code = ["isbn13", "isbn10", "ean"].iter().map(|k| str(b, k)).find(|s| !s.is_empty()).unwrap_or("").to_string();
     let made = joined([str(&b["editori"][0], "nome").to_string(), b["anno_pubblicazione"].as_i64().map(|y| y.to_string()).unwrap_or_default()], ", ");
     joined([made, code, str(b, "posizione").into()], " — ")

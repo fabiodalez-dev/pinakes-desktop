@@ -710,6 +710,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
         ("GET", ["export", "loans"]) => history::export(&app.db(), r),
         // ---- to be read or printed
+        ("GET", ["pocket"]) => crate::pocket::page(app),
         ("GET", ["export", "page"]) => print::page(app, r),
         ("GET", ["export", "pdf"]) => print::pdf(app, r),
         ("POST", ["export", "markdown"]) => ok(crate::markdown::export(app, &r.json()?)?),
