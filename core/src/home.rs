@@ -29,6 +29,8 @@ pub struct Home {
     /// Reading a picture, or trying a password, is work: one at a time for whoever is outside, and neither waits for the other.
     busy: Mutex<()>,
     reading: Mutex<()>,
+    /// To open a book is work: whoever asks from the network waits for their turn.
+    pages: Mutex<()>,
 }
 struct Door { port: u16, shut: Arc<AtomicBool> }
 struct Invite { code: String, manages: bool, until: Instant }
@@ -295,7 +297,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso",
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso", "segno_id", "digitale_id",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
@@ -332,11 +334,17 @@ fn shown(app: &App, p: &[&str], v: &str) -> bool {
     }
 }
 
+/// The largest page of a book made for a phone or a tablet.
+const WIDE: u32 = 1600;
+
 /// The only door from the network to the library.
 fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     let path = r.path.clone();
     let p: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
     let no = || Reply::Json(403, json!({ "error": Error::new(403, "Questo si fa solo dal computer della biblioteca.").msg }));
+    // a file only passes through; everything else of it has to be opened, and that is done for one at a time
+    let _turn = (r.method == "GET" && matches!(&p[..], ["digital", _, what, ..] if *what != "file" && crate::digital::GUESTS.contains(what))).then(|| lock(&app.home.pages));
+    if _turn.is_some() && r.q("w").parse::<u32>().is_ok_and(|w| w > WIDE) { r.query.insert("w".into(), WIDE.to_string()); }
     match (r.method.as_str(), &p[..]) {
         ("GET", ["settings"]) => return Reply::Json(200, settings(app, g)),
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
@@ -387,6 +395,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         Reply::Json(s, mut v) => {
             // the files of a book are for the others only when its owner says so, and never where the reading got to
             let files = if p[0] == "books" && p.len() == 2 && get(app, "rete_file") == "1" { v["digitali"].take() } else { Value::Null };
+            // what was highlighted in a file is somebody's reading, and words of a file that may be shut
+            if let (["books", _, "diary"], Some(l)) = (&p[..], v["appunti"].as_array_mut()) { l.retain(|x| x["segno_id"].is_null()); }
             hush(&mut v);
             if let Value::Array(l) = files { v["digitali"] = l.iter().map(|f| json!({ "id": f["id"], "nome": f["nome"], "formato": f["formato"], "dimensione": f["dimensione"], "protetto": f["protetto"], "ascolto": f["ascolto"], "si_legge": f["si_legge"], "quando": f["quando"], "durata": f["durata"] })).collect(); }
             match &p[..] {
@@ -535,5 +545,34 @@ fn page(app: &App, url: &str) -> Out {
     match app.home.files.get().filter(|_| good).and_then(|f| f(p)) {
         Some(bytes) => Out { status: 200, mime: mime.into(), bytes, disk: None, more: format!("Cache-Control: {}\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n", if mime == "font/woff2" { "max-age=604800" } else { "no-cache" }) },
         None => error(gone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_book_is_opened_for_one_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        app.db().execute("INSERT INTO impostazioni (chiave, valore) VALUES ('rete_file', '1')", []).unwrap();
+        let req = |what: &str| Req::new("GET", &format!("/api/digital/1/{what}"), vec![]);
+        for manages in [false, true] {
+            let g = Guest { id: String::new(), manages };
+            for what in ["book", "part/0", "asset", "page/0", "words/0", "find", "chapters"] {
+                let turn = lock(&app.home.pages);
+                std::thread::scope(|s| {
+                    let (tell, hear) = std::sync::mpsc::channel();
+                    let (app, g) = (&app, &g);
+                    let r = req(what);
+                    s.spawn(move || { let _ = answer(app, g, r); let _ = tell.send(()); });
+                    // the file only passes through, and waits for nobody
+                    let _ = answer(app, g, req("file"));
+                    assert!(hear.recv_timeout(Duration::from_millis(50)).is_err(), "{what} did not wait");
+                    drop(turn);
+                    assert!(hear.recv().is_ok());
+                });
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@ use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::System
 
 /// How many places a search shows, and how much of a book it reads to find them.
 const FOUND: usize = 200;
-const SEARCHED: usize = 200 << 20;
+const SEARCHED: usize = 64 << 20;
 
 fn locked() -> Error { Error::new(422, "Protetto da DRM: si apre solo con il programma del venditore.") }
 
@@ -74,7 +74,8 @@ fn rules(s: &str) -> String {
     s.split(';').filter_map(|d| d.split_once(':')).filter_map(|(k, v)| {
         let (k, v) = (k.trim().to_lowercase(), v.trim().to_lowercase());
         let plain = !v.is_empty() && v.len() < 80 && v.chars().all(|c| c.is_ascii_alphanumeric() || " .,%#+-!".contains(c));
-        let good = OK.contains(&k.as_str()) || k.starts_with("margin") || k.starts_with("padding") || k.starts_with("border");
+        // a name that only begins well could close the sheet and open something else
+        let good = OK.contains(&k.as_str()) || re!(r"\A((margin|padding)(-(top|right|bottom|left))?|border(-(top|right|bottom|left))?(-(width|style|color))?)\z").is_match(&k);
         // letters as large as somebody else's screen would not follow the size chosen here
         let sized = match k.as_str() { "font-size" | "width" | "max-width" => v.trim_end_matches("!important").trim().ends_with(['%']) || v.contains("em") || v.chars().all(|c| c.is_ascii_alphabetic() || c == '-'), "display" => ["none", "block", "inline", "inline-block", "table", "table-row", "table-cell", "list-item"].contains(&v.as_str()), _ => true };
         // nothing hangs out of the page
@@ -107,18 +108,23 @@ fn chapter(e: &mut Epub, at: &HashMap<String, usize>, n: usize, styled: bool) ->
     let path = e.parts[*e.spine.get(n).ok_or_else(gone)?].path.clone();
     // a chapter that is missing or broken does not close the others
     let doc = markup::parse(&e.pack.words(&path).unwrap_or_default(), true);
+    Ok(made(e, at, &path, &doc, styled))
+}
+fn made(e: &mut Epub, at: &HashMap<String, usize>, path: &str, doc: &El, styled: bool) -> (El, String, Vec<Value>) {
     let mut css = String::new();
     if styled {
         for l in doc.all("link").into_iter().filter(|l| l.attr("rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet"))).take(20) {
-            if let Some(s) = l.attr("href").and_then(|h| ebook::joined(&path, h)).and_then(|p| e.pack.words(&p).ok()) { sheet(&s, &mut css); }
+            if let Some(s) = l.attr("href").and_then(|h| ebook::joined(path, h)).and_then(|p| e.pack.words(&p).ok()) { sheet(&s, &mut css); }
         }
         for s in doc.all("style") { sheet(&s.inside(), &mut css); }
+        // whatever got through, a sheet is not a page
+        if css.contains('<') { css.clear(); }
     }
-    let body = doc.find("body").unwrap_or(&doc);
+    let body = doc.find("body").unwrap_or(doc);
     let mut out = El::new("div").set("class", &format!("libro {}", body.attr("class").unwrap_or("")));
-    let mut p = Page { base: &path, at, links: vec![] };
+    let mut p = Page { base: path, at, links: vec![] };
     p.clean(body, &mut out);
-    Ok((out, css, p.links))
+    (out, css, p.links)
 }
 fn html(e: El) -> String { let mut o = El::default(); o.kids.push(Node::El(e)); o.inside() }
 
@@ -229,22 +235,26 @@ fn find(app: &App, id: i64, q: &str) -> Res<Value> {
     if want.len() < 2 { return Err(Error::new(422, "Scrivi almeno due lettere.").with(json!({ "field": "q" }))); }
     let f = digital::one(&app.db(), id)?;
     let path = digital::there(app, &f)?;
-    let (mut out, mut read) = (vec![], 0);
+    let (mut out, mut read, mut cut) = (vec![], 0, false);
     match f["formato"].as_str() {
         Some("epub") => {
             let mut e = Epub::open(&path)?;
             if e.locked { return Err(locked()); }
             let at = spine(&e);
             for n in 0..e.spine.len() {
-                let s = chapter(&mut e, &at, n, false)?.0.text();
+                let path = e.parts[e.spine[n]].path.clone();
+                // what counts is what had to be opened, before it is taken apart: a chapter can be all but words
+                let s = e.pack.words(&path).unwrap_or_default();
                 read += s.len();
-                if read > SEARCHED || !seek(&flat(&s, false), &want, |mut x| { x["parte"] = json!(n); out.push(x); out.len() < FOUND }) { break; }
+                if read > SEARCHED { cut = true; break; }
+                let s = made(&mut e, &at, &path, &markup::parse(&s, true), false).0.text();
+                if !seek(&flat(&s, false), &want, |mut x| { x["parte"] = json!(n); out.push(x); out.len() < FOUND }) { break; }
             }
         }
         Some("pdf") => { let b = at_hand(&path)?; safely(|| pdf::each(&b, |n, w| seek(&flat(&w.text, true), &want, |mut x| { x["parte"] = json!(n); out.push(x); out.len() < FOUND })))?; }
         _ => {}
     }
-    Ok(json!({ "items": out, "altri": out.len() >= FOUND }))
+    Ok(json!({ "items": out, "altri": cut || out.len() >= FOUND }))
 }
 
 fn asset(app: &App, id: i64, name: &str) -> Res<Reply> {

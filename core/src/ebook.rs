@@ -15,6 +15,8 @@ pub const WORDS: u64 = 20 << 20;
 /// One picture inside a book.
 pub const PICTURE: u64 = 40 << 20;
 const ENTRIES: usize = 50_000;
+/// The chapters of a book.
+const CHAPTERS: usize = 5000;
 /// What has to be read all at once to be understood.
 pub const WHOLE: u64 = 400 << 20;
 
@@ -150,7 +152,9 @@ impl Epub {
             parts.push(Part { id: i.attr("id").unwrap_or("").into(), path, mime: i.attr("media-type").unwrap_or("").into(), props: i.attr("properties").unwrap_or("").into() });
         }
         let at: std::collections::HashMap<&str, usize> = parts.iter().enumerate().map(|(n, p)| (p.id.as_str(), n)).collect();
-        let spine = opf.find("spine").map(|s| s.all("itemref")).unwrap_or_default().into_iter().filter_map(|i| at.get(i.attr("idref")?).copied()).collect();
+        // a chapter named twice is read once
+        let mut seen = std::collections::HashSet::new();
+        let spine = opf.find("spine").map(|s| s.all("itemref")).unwrap_or_default().into_iter().filter_map(|i| at.get(i.attr("idref")?).copied()).filter(|i| seen.insert(parts[*i].path.clone())).take(CHAPTERS).collect();
         // fonts that are only scrambled do not lock a book
         let locked = pack.words("META-INF/encryption.xml").is_ok_and(|s| markup::parse(&s, false).all("EncryptedData").iter().any(|d| d.find("EncryptionMethod").and_then(|m| m.attr("Algorithm")).is_none_or(|a| !["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"].contains(&a))));
         Ok(Epub { pack, opf_path, opf, parts, spine, locked })

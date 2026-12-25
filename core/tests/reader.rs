@@ -148,3 +148,44 @@ fn what_is_highlighted_is_a_quotation_of_the_diary() {
     l.del(&f);
     assert_eq!(notes()[0]["testo"], "resta");
 }
+
+/// An EPUB with these chapters, whose spine names them in this order.
+fn epub(l: &Lib, css: &str, parts: &[(&str, String)], order: &[usize]) -> String {
+    use std::io::Write;
+    let path = l.1.join(format!("{}.epub", parts.len() * 1000 + order.len()));
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let mut put = |n: &str, s: &str| { z.start_file(n, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).unwrap(); z.write_all(s.as_bytes()).unwrap(); };
+    put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"l.opf\"/></rootfiles></container>");
+    put("l.opf", &format!("<package><metadata><title>Prova</title></metadata><manifest>{}</manifest><spine>{}</spine></package>", parts.iter().enumerate().map(|(i, p)| format!("<item id=\"c{i}\" href=\"{}\" media-type=\"application/xhtml+xml\"/>", p.0)).collect::<String>(), order.iter().map(|i| format!("<itemref idref=\"c{i}\"/>")).collect::<String>()));
+    put("s.css", css);
+    for (n, s) in parts { put(n, &format!("<html><head><link rel=\"stylesheet\" href=\"s.css\"/></head><body>{s}</body></html>")); }
+    z.finish().unwrap();
+    let b = l.book(json!({ "titolo": "Prova" }));
+    format!("/api/digital/{}", l.post("/api/digital", json!({ "libro_id": b, "percorso": path }))["id"])
+}
+
+#[test]
+fn the_name_of_a_measure_is_only_a_name() {
+    let l = lib();
+    let bad = "p{margin</style><img src=x onerror=alert(1)>:1px;padding-x<b:2px;border\\3c:1px;margin-left:2em;border-top-width:1px}";
+    let f = epub(&l, bad, &[("a.xhtml", "<p style='margin&lt;/style&gt;:1px;padding:1em'>uno</p>".into())], &[0]);
+    let p = l.get(&format!("{f}/part/0"));
+    assert_eq!(p["css"], ".libro p{margin-left:2em;border-top-width:1px}\n");
+    assert!(p["html"].as_str().unwrap().contains("<p style=\"padding:1em\">uno</p>"), "{p}");
+}
+
+#[test]
+fn a_book_made_to_be_heavy_is_searched_up_to_a_limit() {
+    let l = lib();
+    // little to carry, much to open, and not a word of text in it
+    let mut parts: Vec<(String, String)> = (0..70).map(|i| (format!("p{i}.xhtml"), format!("<!--{}-->", " ".repeat(1 << 20)))).collect();
+    parts.push(("fine.xhtml".into(), "<p>laggiù</p>".into()));
+    let parts: Vec<(&str, String)> = parts.iter().map(|p| (p.0.as_str(), p.1.clone())).collect();
+    let f = epub(&l, "", &parts, &(0..71).collect::<Vec<_>>());
+    let r = l.get(&format!("{f}/find?q=laggi%C3%B9"));
+    assert_eq!((&r["items"], &r["altri"]), (&json!([]), &json!(true)), "what was not looked at is said");
+    // the same chapter a thousand times is one chapter
+    let f = epub(&l, "", &[("a.xhtml", "<p>una volta sola</p>".into())], &[0; 1000]);
+    assert_eq!(l.get(&format!("{f}/book"))["parti"].as_array().unwrap().len(), 1);
+    assert_eq!(l.get(&format!("{f}/find?q=volta"))["items"].as_array().unwrap().len(), 1);
+}

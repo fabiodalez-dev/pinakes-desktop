@@ -81,12 +81,14 @@ mark{color:#1b1720}${Object.entries(COLOURS).map(([k, c]) => `mark.${k}{backgrou
     // a new frame for each chapter: an old one that changes page would become a step of the way back
     const f = document.createElement('iframe');
     f.setAttribute('sandbox', 'allow-same-origin'); f.title = t('Testo del libro'); f.tabIndex = -1;
-    f.srcdoc = `<!doctype html><html lang="${B.codice ?? ''}"><head><meta charset="utf-8"><style>${d.css}</style><style id="s">${style()}</style></head><body>${d.html.replaceAll('src="libro-dentro:', `src="${inBook(`digital/${id}/asset?p=`)}`)}</body></html>`;
+    f.srcdoc = `<!doctype html><html lang="${B.codice ?? ''}"><head><meta charset="utf-8"><style id="c"></style><style id="s">${style()}</style></head><body>${d.html.replaceAll('src="libro-dentro:', `src="${inBook(`digital/${id}/asset?p=`)}`)}</body></html>`;
     const ready = new Promise(ok => { f.onload = ok; });
     box.replaceChildren(f);
     await ready;
     if (me !== turn) return false;
-    frame = f; doc = f.contentDocument; part = n; links = d.vai; paint();
+    frame = f; doc = f.contentDocument; part = n;
+    // as words, never as a piece of the page
+    $('#c', doc).textContent = d.css; links = d.vai; paint();
     return true;
   };
   const show = async (p, lit) => {

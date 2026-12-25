@@ -440,3 +440,26 @@ fn how_somebody_reads_is_not_for_guests() {
     let m = invited(&app, 18541, true);
     assert_eq!(m.get(&format!("/api/books/{b}/diary")).1["sedute"][0]["pagine"], 20);
 }
+
+#[test]
+fn what_was_highlighted_is_not_for_guests() {
+    let (app, _dir) = library(18562);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Commedia" }))["id"].clone();
+    ask(&app, "POST", &format!("/api/books/{b}/notes"), json!({ "testo": "Scritta a mano", "citazione": 1 }));
+    let f = ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": std::fs::canonicalize("tests/fixtures/dante.pdf").unwrap() }))["id"].clone();
+    ask(&app, "POST", &format!("/api/digital/{f}/marks"), json!({ "tipo": "evidenza", "punto": { "parte": 1, "da": 0, "a": 9 }, "testo": "NASCOSTO", "nota": "NASCOSTO" }));
+    let at = format!("/api/books/{b}/diary");
+    let g = invited(&app, 18562, false);
+    for open in [false, true] {
+        ask(&app, "PUT", "/api/net", json!({ "file": open }));
+        let d = g.get(&at).1.to_string();
+        assert!(d.contains("Scritta a mano") && !d.contains("NASCOSTO") && !d.contains("segno_id") && !d.contains("digitale_id"), "{d}");
+        assert_eq!(g.get(&format!("/api/digital/{f}/marks")).0, 403);
+    }
+    // a page asked from the network is never larger than a screen
+    let (s, _, v) = wire(18562, &format!("GET /api/digital/{f}/page/0?w=3000 HTTP/1.1\r\nHost: 127.0.0.1:18562\r\nCookie: {}\r\n\r\n", g.cookie));
+    assert_eq!((s, image::load_from_memory(&v).unwrap().width()), (200, 1600));
+    assert!(invited(&app, 18562, true).get(&at).1.to_string().contains("NASCOSTO"));
+}
