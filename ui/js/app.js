@@ -5,6 +5,7 @@ import { catalogue } from './catalogue.js';
 import { archives, around, editUnit, unit } from './archives.js';
 import { group, groups, serie } from './groups.js';
 import { view } from './view.js';
+import { author } from './authors.js';
 import { covers, paint, turn } from './motion.js';
 import { batch, tidy } from './tidy.js';
 import { entrance } from './home.js';
@@ -169,7 +170,7 @@ function follow(path, target, qs) {
   const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
   document.body.classList.toggle('pieno', front);
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
-  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|autore\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
   sections(path);
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
@@ -182,7 +183,7 @@ function follow(path, target, qs) {
 }
 
 const ROUTES = [
-  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo)?\/autore\/(\d+)$/, author], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
 ];
@@ -198,7 +199,7 @@ export async function render() {
   const el = document.createElement('div'), me = ++shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
+    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/archivio' && path.startsWith('/autore/')) || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   $('#side').classList.remove('aperto');

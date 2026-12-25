@@ -7,33 +7,38 @@ const label = k => ({
   luogo_pubblicazione: t('Luogo di pubblicazione'), lingua: t('Lingua'), original_languages: t('Lingua originale'), numero_pagine: t('Pagine'), formato: t('Formato'), tipo_media: t('Tipo'), durata_minuti: t('Durata'), numero_catalogo: t('Numero di catalogo'),
   paese: t('Paese'), isbn13: 'ISBN-13', isbn10: 'ISBN-10', ean: 'EAN', classificazione_dewey: 'Dewey', classificazione_eta: t('Età consigliata'), prezzo: t('Prezzo'), parole_chiave: t('Parole chiave'), interpreti: t('Interpreti'), tracce: t('Tracce'),
   descrizione: t('Descrizione'), identificatori: t('Su altri siti'), copertina_url: t('Copertina'), sottotitoli: t('Sottotitoli'), dimensioni: t('Dimensioni'), from_where: t('Provenienza'), condition_lt: t('Condizioni'), proprietario: t('Di chi è'),
-  dedica: t('Dedica'), review: t('Recensione'), private_comment: t('Note'),
+  biografia: t('Biografia'), data_nascita: t('Nascita'), data_morte: t('Morte'), nazionalita: t('Nazionalità'), sito_web: t('Sito web'), ritratto_url: t('Ritratto'), dedica: t('Dedica'), review: t('Recensione'), private_comment: t('Note'),
 })[k];
 
 const empty = v => v == null || v === '' || (typeof v === 'object' && !Object.keys(v).length);
 /** A value as it is read, whatever it is made of. */
-function say(k, v, b) {
+function say(k, v, mine) {
   if (empty(v)) return h`<p>${t('Niente')}</p>`;
-  if (k === 'copertina_url') return h`<img class="prova" src="${/^https?:/.test(v) ? remoteCover(v) : coverUrl(b)}" alt="">`;
+  if (k.endsWith('_url')) return h`<img class="prova" src="${mine ?? remoteCover(v)}" alt="">`;
   const s = k === 'autori' ? v.map(a => a.ruolo === 'principale' ? a.nome : `${a.nome} (${t(ROLES[a.ruolo])})`).join(', ') : k === 'editori' ? v.join(', ')
     : k === 'identificatori' ? Object.entries(v).map(([s, n]) => `${siteName(s)}: ${n}`).join('\n') : k === 'tipo_media' ? t(MEDIA[v]) : k === 'prezzo' ? new Intl.NumberFormat(locale, { minimumFractionDigits: 2 }).format(v) : String(v);
   return h`<p class="testo">${s}</p>`;
 }
-/** Each field where the catalogues say something else, to accept or to leave: what is empty is proposed, what is written is not.
- *  False when they say nothing else, null when it was given up. */
+/** What was found beside what is there, field by field, to accept or to leave: what is empty is proposed, what is written is not.
+ *  `now` gives the address of the picture there is. `submit` gets only the fields chosen. */
+export const pickFields = ({ title, intro, campi, now, there, submit }) => ask({
+  title, ok: t('Prendi i campi scelti'),
+  body: h`${intro}${campi.map((c, i) => h`<div class="confronto" role="group" aria-labelledby="cn${i}"><label class="check"><input type="checkbox" name="c${i}" ${empty(c.ora) ? h`checked` : ''}> <b id="cn${i}">${label(c.campo)}</b></label><div><small>${t('Adesso')}</small>${say(c.campo, c.ora, now(c.campo))}</div><div><small>${there}</small>${say(c.campo, c.trovato)}</div></div>`)}`,
+  ready: d => d.classList.add('largo'),
+  submit: v => {
+    const set = Object.fromEntries(campi.filter((_, i) => v['c' + i]).map(c => [c.campo, c.trovato]));
+    if (!Object.keys(set).length) throw new Error(t('Scegli almeno un campo, oppure annulla.'));
+    return submit(set);
+  },
+});
+/** False when the catalogues say nothing else, null when it was given up. */
 export async function compareDialog(b) {
   const r = await get(`/books/${b.id}/compare`);
   if (!r.campi.length) return false;
-  return ask({
-    title: t('Confronta con i cataloghi'), ok: t('Prendi i campi scelti'),
-    body: h`<p>${t('Fonti')}: ${r.fonti.map(f => f === 'Fonte personale' ? t('Fonte personale') : f).join(', ')}. ${r.sicuro ? '' : t('Controlla che sia la tua edizione.')}</p>
-      ${r.campi.map((c, i) => h`<div class="confronto" role="group" aria-labelledby="cn${i}"><label class="check"><input type="checkbox" name="c${i}" ${empty(c.ora) ? h`checked` : ''}> <b id="cn${i}">${label(c.campo)}</b></label><div><small>${t('Adesso')}</small>${say(c.campo, c.ora, b)}</div><div><small>${t('Nei cataloghi')}</small>${say(c.campo, c.trovato, b)}</div></div>`)}`,
-    ready: d => d.classList.add('largo'),
-    submit: async v => {
-      const set = Object.fromEntries(r.campi.filter((_, i) => v['c' + i]).map(c => [c.campo, c.trovato])), presi = Object.keys(set).length;
-      if (!presi) throw new Error(t('Scegli almeno un campo, oppure annulla.'));
-      return { ...await api('PUT', `/books/${b.id}`, set), presi };
-    },
+  return pickFields({
+    title: t('Confronta con i cataloghi'), there: t('Nei cataloghi'), campi: r.campi, now: k => k === 'copertina_url' ? coverUrl(b) : null,
+    intro: h`<p>${t('Fonti')}: ${r.fonti.map(f => f === 'Fonte personale' ? t('Fonte personale') : f).join(', ')}. ${r.sicuro ? '' : t('Controlla che sia la tua edizione.')}</p>`,
+    submit: async set => ({ ...await api('PUT', `/books/${b.id}`, set), presi: Object.keys(set).length }),
   });
 }
 

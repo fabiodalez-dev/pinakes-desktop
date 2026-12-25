@@ -850,6 +850,9 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
             if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
         }
+        for a in catalog::rows(&src, "SELECT id, ritratto FROM autori WHERE ritratto IS NOT NULL", &[])? {
+            if !a["ritratto"].as_str().is_some_and(safe_name) { src.execute("UPDATE autori SET ritratto = NULL WHERE id = ?", [a["id"].as_i64()])?; }
+        }
         for f in catalog::rows(&src, "SELECT id, file FROM foto", &[])? {
             if !f["file"].as_str().is_some_and(safe_name) { src.execute("DELETE FROM foto WHERE id = ?", [f["id"].as_i64()])?; }
         }

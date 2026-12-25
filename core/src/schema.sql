@@ -5,6 +5,9 @@ CREATE TABLE editori (
 CREATE TABLE autori (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL CHECK (trim(nome) <> ''), pseudonimo TEXT,
   data_nascita TEXT, data_morte TEXT, nazionalita TEXT, biografia TEXT, sito_web TEXT,
+  -- who they are on Wikidata; where the text and the picture come from, and under which licence they may be shown
+  wikidata TEXT, biografia_fonte TEXT, biografia_licenza TEXT,
+  ritratto TEXT, ritratto_fonte TEXT, ritratto_licenza TEXT, ritratto_autore TEXT,
   chiave TEXT NOT NULL -- names::search_form with sorted words: "Levi, Primo" = "Primo Levi"
 );
 CREATE INDEX autori_chiave ON autori(chiave);

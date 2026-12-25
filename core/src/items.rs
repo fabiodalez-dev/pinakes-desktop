@@ -4,7 +4,7 @@ use crate::{isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys},
 use serde_json::{json, Map, Value};
 
 type Book = Map<String, Value>;
-type Got<T> = Result<T, String>;
+pub(crate) type Got<T> = Result<T, String>;
 
 fn s(v: &Value) -> &str {
     text::trim(v.as_str().unwrap_or(""))
@@ -177,13 +177,18 @@ fn deezer(web: &dyn Fetch, b: &Book) -> Option<String> {
 
 const WD: &str = "https://www.wikidata.org/w/api.php?format=json&action=";
 
-fn ids(e: &Value, p: &str) -> Vec<String> {
+pub(crate) fn ids(e: &Value, p: &str) -> Vec<String> {
     let c: Vec<&Value> = list(&e["claims"][p]).filter(|c| c["rank"] != "deprecated").collect();
     c.iter().filter_map(|c| c["mainsnak"]["datavalue"]["value"]["id"].as_str()).map(String::from).collect()
 }
 /// The first good value of a property that is a word: the preferred one, else one not deprecated.
-fn word(e: &Value, p: &str) -> Option<String> {
+pub(crate) fn word(e: &Value, p: &str) -> Option<String> {
     let of = |rank: &str| list(&e["claims"][p]).filter(|c| c["rank"] == rank).find_map(|c| c["mainsnak"]["datavalue"]["value"].as_str().map(String::from));
+    of("preferred").or_else(|| of("normal"))
+}
+/// The value of a property that is not a word, chosen the same way.
+pub(crate) fn first<'a>(e: &'a Value, p: &str) -> Option<&'a Value> {
+    let of = |rank: &str| list(&e["claims"][p]).find(|c| c["rank"] == rank && c["mainsnak"]["datavalue"].is_object()).map(|c| &c["mainsnak"]["datavalue"]);
     of("preferred").or_else(|| of("normal"))
 }
 /// The pages of the same film on the other sites.
@@ -195,7 +200,7 @@ fn elsewhere(b: &mut Book, q: &str, e: &Value) {
 fn first_year(e: &Value) -> Option<i64> {
     list(&e["claims"]["P577"]).filter_map(|c| c["mainsnak"]["datavalue"]["value"]["time"].as_str()?.get(1..5)?.parse().ok()).min()
 }
-fn label(e: &Value, l: &str) -> String {
+pub(crate) fn label(e: &Value, l: &str) -> String {
     [l, "mul", "en", "it"].iter().map(|l| s(&e["labels"][*l]["value"])).find(|x| !x.is_empty()).unwrap_or("").into()
 }
 /// Whether Discogs takes the token. Its search is only for who has one.
@@ -208,7 +213,7 @@ pub fn token_state(web: &dyn Fetch, token: &str) -> &'static str {
 }
 
 /// Wikidata can say "too busy" with a good status: asked again a moment later, and never taken for "nothing found".
-fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
+pub(crate) fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
     for turn in 0..3 {
         if turn > 0 { std::thread::sleep(std::time::Duration::from_millis(700)); }
         let d = get_json(web, &format!("{WD}{what}"), None)?.unwrap_or_default();
@@ -218,7 +223,7 @@ fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
     }
     Err("HTTP 503".into())
 }
-fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
+pub(crate) fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
     if q.is_empty() { return Ok(json!({})); }
     Ok(wikidata(web, &format!("wbgetentities&ids={}&props={props}&languages={l}%7Cen%7Cit%7Cmul", q.join("%7C")))?["entities"].take())
 }

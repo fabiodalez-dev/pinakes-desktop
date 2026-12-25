@@ -171,4 +171,6 @@ fn a_library_of_0_4_0_loses_nothing() {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
     }
+    // an author of before says nothing of where the text comes from, and has no portrait
+    assert!(is["autori"].iter().all(|a| ["wikidata", "biografia_fonte", "ritratto"].iter().all(|k| a[*k] == "Null")));
 }

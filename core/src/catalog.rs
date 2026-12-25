@@ -703,7 +703,7 @@ pub fn loan_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
 /// (table, editable columns, column of the count join)
 fn entity(kind: &str) -> Res<(&'static str, &'static [&'static str], &'static str)> {
     Ok(match kind {
-        "authors" => ("autori", &["nome", "pseudonimo", "data_nascita", "data_morte", "nazionalita", "biografia", "sito_web"], "SELECT count(DISTINCT j.libro_id) FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE j.autore_id = t.id AND l.deleted_at IS NULL"),
+        "authors" => ("autori", &["nome", "pseudonimo", "data_nascita", "data_morte", "nazionalita", "biografia", "sito_web", "wikidata", "biografia_fonte", "biografia_licenza", "ritratto", "ritratto_fonte", "ritratto_licenza", "ritratto_autore"], "SELECT count(DISTINCT j.libro_id) FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE j.autore_id = t.id AND l.deleted_at IS NULL"),
         "publishers" => ("editori", &["nome", "sito_web", "note"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
         "series" => ("collane", &["nome", "descrizione", "tipo", "parent_id", "volumi", "ordine"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM collane g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN s ON s.id = j.collana_id)"),
         "shelves" => ("posizioni", &["stanza", "scaffale", "mensola", "genere_id", "ordine"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (SELECT id FROM libri WHERE posizione_id = t.id UNION SELECT libro_id FROM copie WHERE posizione_id = t.id)"),
@@ -764,7 +764,8 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
             Value::String(s) if ["genere_id", "ordine", "parent_id", "volumi"].contains(col) => s.trim().parse().map(Sql::Integer).unwrap_or(if *col == "ordine" { Sql::Integer(0) } else { Sql::Null }),
             Value::String(s) if *col == "nome" || kind == "shelves" => Sql::Text(text::collapse(s)),
             Value::String(s) if text::trim(s).is_empty() => Sql::Null,
-            Value::String(s) if *col == "sito_web" && !(s.starts_with("https://") || s.starts_with("http://")) => return Err(bad("L'indirizzo deve iniziare con http:// o https://", col)),
+            Value::String(s) if ["sito_web", "biografia_fonte", "ritratto_fonte"].contains(col) && !(s.starts_with("https://") || s.starts_with("http://")) => return Err(bad("L'indirizzo deve iniziare con http:// o https://", col)),
+            Value::String(s) if *col == "wikidata" && !crate::authors::is_id(s) || *col == "ritratto" && !(crate::exchange::safe_name(s) && s.starts_with(&format!("p{}-", id.unwrap_or(0)))) => return Err(bad("Valore non valido.", col)),
             Value::String(s) => Sql::Text(text::trim(s).into()),
             Value::Number(n) => n.as_i64().map(Sql::Integer).unwrap_or(Sql::Null),
             _ if kind == "shelves" && !["genere_id", "ordine"].contains(col) => Sql::Text(String::new()),
@@ -774,6 +775,14 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
         v.push(x);
     }
     if kind == "authors" {
+        // a text or a picture that is taken away takes with it where it came from
+        for part in ["biografia", "ritratto"] {
+            if k.iter().position(|x| *x == part).is_some_and(|i| v[i] == Sql::Null) {
+                for col in cols.iter().filter(|x| x.starts_with(&format!("{part}_"))) {
+                    match k.iter().position(|x| x == col) { Some(i) => v[i] = Sql::Null, None => { k.push(col); v.push(Sql::Null); } }
+                }
+            }
+        }
         let old = id.map(|i| entity_get(c, kind, i)).transpose()?;
         let day = |f: &str| b.get(f).or(old.as_ref().map(|o| &o[f])).and_then(|v| v.as_str()).map(text::trim).filter(|s| !s.is_empty()).map(String::from);
         if let (Some(a), Some(z)) = (day("data_nascita"), day("data_morte")) {
@@ -917,6 +926,12 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
                 c.execute("UPDATE generi SET parent_id = ? WHERE parent_id = ?", [keep, o])?;
                 c.execute("UPDATE libri SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
                 c.execute("UPDATE posizioni SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
+            }
+        }
+        // where a text or a picture came from goes with it, never to another one
+        if kind == "authors" {
+            for (part, more) in [("biografia", "biografia_fonte = NULL, biografia_licenza = NULL"), ("ritratto", "ritratto_fonte = NULL, ritratto_licenza = NULL, ritratto_autore = NULL")] {
+                c.execute(&format!("UPDATE autori SET {more} WHERE id = ?1 AND (SELECT coalesce({part}, '') <> '' FROM autori WHERE id = ?2)"), [o, keep])?;
             }
         }
         // what the kept record does not say is taken from the merged one

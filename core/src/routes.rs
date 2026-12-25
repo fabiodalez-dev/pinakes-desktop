@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, replace, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, authors, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, replace, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -703,6 +703,21 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(json!({}))
         }
         // ---- people, publishers, series, shelves, genres
+        // ---- who an author is
+        ("GET", ["authors", id, "people"]) => {
+            let a = catalog::entity_get(&app.db(), "authors", num(id)?)?;
+            // under the name on the spine when nobody has the other
+            for name in [&a["nome"], &a["pseudonimo"]].into_iter().filter_map(Value::as_str) {
+                let items = authors::search(&*web(app)?, name, &keys(app)?.lingua)?;
+                if !items.is_empty() { return ok(json!({ "items": items })); }
+            }
+            ok(json!({ "items": [] }))
+        }
+        ("GET", ["authors", id, "people", q]) => {
+            catalog::entity_get(&app.db(), "authors", num(id)?)?;
+            ok(authors::one(&*web(app)?, q, &keys(app)?.lingua)?)
+        }
+        ("PUT", ["authors", id]) => ok(save_author(app, num(id)?, r.json()?)?),
         (_, [kind, rest @ ..]) if KINDS.contains(kind) => match (m, rest) {
             ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"), r.q("solo") == "nome")?),
             ("POST", []) => {
@@ -744,6 +759,22 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         },
         _ => Err(not_found()),
     }
+}
+
+/// Saves an author; with the address of a portrait, the picture comes first: without it nothing changes.
+fn save_author(app: &App, id: i64, mut b: Value) -> Res<Value> {
+    let old = catalog::entity_get(&app.db(), "authors", id)?;
+    if let Some(url) = b["ritratto_url"].as_str().filter(|u| !u.is_empty()) {
+        let bytes = pictures::photo(&scrape::cover(&*web(app)?, url)?).ok_or_else(|| Error::new(422, "L'indirizzo non contiene un'immagine utilizzabile."))?;
+        let name = format!("p{id}-{}.jpg", chrono::Utc::now().timestamp_micros());
+        std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
+        b["ritratto"] = json!(name);
+    }
+    let new = if b["ritratto_url"].is_string() { b["ritratto"].clone() } else { Value::Null };
+    if let Err(e) = tx(app, |c| catalog::entity_save(c, "authors", Some(id), &b)) { drop_covers(app, &[&new]); return Err(e); }
+    let a = catalog::entity_get(&app.db(), "authors", id)?;
+    if a["ritratto"] != old["ritratto"] { drop_covers(app, &[&old["ritratto"]]); }
+    Ok(a)
 }
 
 /// What a pasted list holds, in its order.

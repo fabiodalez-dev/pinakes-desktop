@@ -308,6 +308,7 @@ fn shown(app: &App, p: &[&str], v: &str) -> bool {
     match p {
         ["covers", id] if id.starts_with('a') => one("SELECT unita_id FROM archivio_file WHERE file = ?", v).is_some_and(|u| archives::kind("units").and_then(|k| archives::get(&c, k, u, true)).is_ok()),
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
+        ["covers", id] if id.starts_with('p') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
         ["covers", id] | ["books", id, "diary"] => id.parse().is_ok_and(book),
         _ => true,
     }

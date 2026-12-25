@@ -31,12 +31,14 @@ const fill = async lib => {
   await lib.api('POST', `/books/${b.id}/readings`, { inizio: '2020-01-01', fine: '2020-02-01', voto: 5 });
   await lib.api('POST', '/loans', { libro_id: b.id, persona: 'Marta', data_prestito: '2025-01-01', data_scadenza: '2025-02-01' });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
-  Object.assign(ids, { b: b.id, s });
+  const a = b.autori[0].id;
+  await lib.api('PUT', `/authors/${a}`, await lib.api('GET', `/authors/${a}/people/Q12807`));
+  Object.assign(ids, { b: b.id, s, a });
 };
 /** What a page has wrong, in words short enough to be read. */
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
-const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
+const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino', autore: () => `/autore/${ids.a}`, 'autore da vedere': () => `/catalogo/autore/${ids.a}` };
 for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}: nothing in the way`, async ({ app }) => {
     await app.open(typeof to === 'function' ? to() : to);
@@ -56,6 +58,20 @@ test('dialogs', async ({ app }) => {
   await app.open('/prestiti');
   await app.getByRole('button', { name: 'Modifica' }).click();
   expect(await wrong(app)).toEqual([]);
+});
+test('dialogs where one chooses what to take', async ({ app }) => {
+  const see = async title => { await expect(app.getByRole('dialog').getByRole('heading', { name: title })).toBeVisible(); expect(await wrong(app)).toEqual([]); };
+  await app.open(`/autore/${ids.a}`);
+  await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
+  await see('Chi è Umberto Eco?');
+  await app.getByRole('button', { name: 'Avanti' }).click();
+  await see('Umberto Eco');
+  await app.open('/sistemare');
+  await app.getByRole('button', { name: 'Trova e sostituisci' }).click();
+  await see('Trova e sostituisci');
+  await app.getByLabel('Testo da cercare').fill('rosa');
+  await app.getByRole('button', { name: 'Mostra le modifiche' }).click();
+  await see(/^Modifiche/);
 });
 test('a field can be told from the page', async ({ app }) => {
   await app.open('/nuovo');

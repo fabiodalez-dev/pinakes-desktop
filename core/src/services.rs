@@ -31,7 +31,7 @@ pub const ALL: [Service; 18] = [
     Service { id: "musicbrainz", hosts: &["musicbrainz.org", "coverartarchive.org"], key: None, pause: 1100 },
     free("deezer", &["api.deezer.com"]),
     Service { id: "tmdb", hosts: &["api.themoviedb.org"], key: Some("tmdb_key"), pause: 50 },
-    free("wikidata", &["www.wikidata.org", "wikipedia.org"]),
+    free("wikidata", &["www.wikidata.org", "wikipedia.org", "wikimedia.org"]),
     Service { id: "omdb", hosts: &["www.omdbapi.com"], key: Some("omdb_key"), pause: 200 },
     Service { id: "europeana", hosts: &["api.europeana.eu"], key: Some("europeana_key"), pause: 200 },
 ];

@@ -4,6 +4,7 @@
 #[macro_use]
 pub mod text;
 pub mod archives;
+pub mod authors;
 pub mod archive_xml;
 pub mod catalog;
 pub mod collections;

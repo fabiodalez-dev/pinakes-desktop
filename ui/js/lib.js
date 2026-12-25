@@ -95,6 +95,8 @@ export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tip
 export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? '&mini=1' : ''}`;
 /** A photograph of a copy at home, whole or small. */
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** The portrait keeps the name it was born with, also when its author has become another one. */
+export const portrait = a => a.ritratto ? `${base}${a.ritratto.split('-')[0]}?v=${a.ritratto}` : '';
 /** A picture of an archive. */
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
