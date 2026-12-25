@@ -713,6 +713,7 @@ pub struct Keys {
     pub tmdb: Option<String>,
     pub omdb: Option<String>,
     pub comicvine: Option<String>,
+    pub europeana: Option<String>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
     /// Seconds the server is waited for.
@@ -852,6 +853,7 @@ pub fn sources(i13: &str) -> Vec<&'static str> {
 }
 
 pub(crate) const CUSTOM: &str = "Fonte personale";
+const EUROPEANA: &str = "Europeana";
 
 /// Every catalogue of books, by name: the weekly check asks each one.
 pub fn catalogues() -> Vec<&'static str> { ["SBN", "Open Library"].into_iter().chain(SRU.iter().map(|c| c.name)).collect() }
@@ -862,6 +864,7 @@ pub fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Bo
         "Open Library" => open_library(web, i13),
         "Google Books" => google(web, i13, k.google.as_deref()),
         CUSTOM => custom(web, k, i13),
+        EUROPEANA => k.europeana.as_deref().map_or(Ok(None), |key| crate::europeana::by_isbn(web, i13, key)),
         n => {
             let c = SRU.iter().find(|c| c.name == n).ok_or("unknown catalogue")?;
             Ok(c.ask(web, &(c.isbn)(i13), 1)?.into_iter().next().map(|x| x.0))
@@ -895,10 +898,15 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     };
     let mut found = round(&names);
     // nobody knows it, or only one's own server without a title: the other great libraries are asked too, at the price of some more seconds
-    if !found.iter().any(|(_, r)| matches!(r, Ok(Some(b)) if b.contains_key("titolo"))) {
+    let titled = |found: &[(&str, Result<Option<Book>, String>)]| found.iter().any(|(_, r)| matches!(r, Ok(Some(b)) if b.contains_key("titolo")));
+    if !titled(&found) {
         let rest: Vec<&'static str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
         found.extend(round(&rest));
         names.extend(rest);
+    }
+    if keys.europeana.is_some() && !titled(&found) {
+        found.extend(round(&[EUROPEANA]));
+        names.push(EUROPEANA);
     }
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();
     let (mut out, mut used, mut covers, mut own) = (Book::new(), vec![], vec![], None);
@@ -1011,13 +1019,15 @@ pub fn by_text(web: &dyn Fetch, q: &str, keys: &Keys) -> Res<Value> {
             l.into_iter().map(|t| t.join().unwrap_or_else(|_| Err("internal".into()))).collect::<Vec<Found>>()
         }));
     }
+    if let Some(k) = keys.europeana.as_deref().filter(|_| !all.iter().flatten().any(|v| !v.is_empty())) { all.push(crate::europeana::search(web, &q, k)); }
     // Google without a key is not asked: its empty answer proves nothing
     if all.iter().filter(|r| r.is_err()).count() + usize::from(keys.google.is_none()) >= all.len() {
         return Err(Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova."));
     }
     let mut out: Vec<Value> = vec![];
     for x in all.into_iter().flatten().flatten() {
-        let same = |a: &Value, b: &Value| isbn::variants(a["isbn"].as_str().unwrap_or("")) == isbn::variants(b["isbn"].as_str().unwrap_or(""));
+        // two without an ISBN are two books
+        let same = |a: &Value, b: &Value| a["isbn"].is_string() && isbn::variants(a["isbn"].as_str().unwrap_or("")) == isbn::variants(b["isbn"].as_str().unwrap_or(""));
         if !out.iter().any(|o| same(o, &x)) {
             out.push(x);
         }

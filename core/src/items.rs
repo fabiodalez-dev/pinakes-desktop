@@ -4,7 +4,7 @@ use crate::{comicvine, isbn, lang, scrape::{self, enc, get_json, person, put, Fe
 use serde_json::{json, Map, Value};
 
 type Book = Map<String, Value>;
-type Got<T> = Result<T, String>;
+pub(crate) type Got<T> = Result<T, String>;
 
 fn s(v: &Value) -> &str {
     text::trim(v.as_str().unwrap_or(""))
@@ -177,13 +177,18 @@ fn deezer(web: &dyn Fetch, b: &Book) -> Option<String> {
 
 const WD: &str = "https://www.wikidata.org/w/api.php?format=json&action=";
 
-fn ids(e: &Value, p: &str) -> Vec<String> {
+pub(crate) fn ids(e: &Value, p: &str) -> Vec<String> {
     let c: Vec<&Value> = list(&e["claims"][p]).filter(|c| c["rank"] != "deprecated").collect();
     c.iter().filter_map(|c| c["mainsnak"]["datavalue"]["value"]["id"].as_str()).map(String::from).collect()
 }
 /// The first good value of a property that is a word: the preferred one, else one not deprecated.
-fn word(e: &Value, p: &str) -> Option<String> {
+pub(crate) fn word(e: &Value, p: &str) -> Option<String> {
     let of = |rank: &str| list(&e["claims"][p]).filter(|c| c["rank"] == rank).find_map(|c| c["mainsnak"]["datavalue"]["value"].as_str().map(String::from));
+    of("preferred").or_else(|| of("normal"))
+}
+/// The value of a property that is not a word, chosen the same way.
+pub(crate) fn first<'a>(e: &'a Value, p: &str) -> Option<&'a Value> {
+    let of = |rank: &str| list(&e["claims"][p]).find(|c| c["rank"] == rank && c["mainsnak"]["datavalue"].is_object()).map(|c| &c["mainsnak"]["datavalue"]);
     of("preferred").or_else(|| of("normal"))
 }
 /// The pages of the same film on the other sites.
@@ -195,7 +200,7 @@ fn elsewhere(b: &mut Book, q: &str, e: &Value) {
 fn first_year(e: &Value) -> Option<i64> {
     list(&e["claims"]["P577"]).filter_map(|c| c["mainsnak"]["datavalue"]["value"]["time"].as_str()?.get(1..5)?.parse().ok()).min()
 }
-fn label(e: &Value, l: &str) -> String {
+pub(crate) fn label(e: &Value, l: &str) -> String {
     [l, "mul", "en", "it"].iter().map(|l| s(&e["labels"][*l]["value"])).find(|x| !x.is_empty()).unwrap_or("").into()
 }
 /// Whether Discogs takes the token. Its search is only for who has one.
@@ -208,7 +213,7 @@ pub fn token_state(web: &dyn Fetch, token: &str) -> &'static str {
 }
 
 /// Wikidata can say "too busy" with a good status: asked again a moment later, and never taken for "nothing found".
-fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
+pub(crate) fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
     for turn in 0..3 {
         if turn > 0 { std::thread::sleep(std::time::Duration::from_millis(700)); }
         let d = get_json(web, &format!("{WD}{what}"), None)?.unwrap_or_default();
@@ -218,7 +223,7 @@ fn wikidata(web: &dyn Fetch, what: &str) -> Got<Value> {
     }
     Err("HTTP 503".into())
 }
-fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
+pub(crate) fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
     if q.is_empty() { return Ok(json!({})); }
     Ok(wikidata(web, &format!("wbgetentities&ids={}&props={props}&languages={l}%7Cen%7Cit%7Cmul", q.join("%7C")))?["entities"].take())
 }
@@ -327,7 +332,7 @@ fn film_of_tmdb(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Got<Option<
 fn answer(web: &dyn Fetch, b: Option<Book>, from: &str) -> Res<Value> {
     let mut b = b.ok_or_else(none)?;
     let mut used = vec![from];
-    if b["tipo_media"] == "disco" && !b.contains_key("copertina_url") {
+    if b.get("tipo_media").is_some_and(|t| t == "disco") && !b.contains_key("copertina_url") {
         if let Some(u) = deezer(web, &b) {
             b.insert("copertina_url".into(), json!(u));
             used.push("Deezer");
@@ -342,6 +347,7 @@ fn none() -> Error {
 pub(crate) fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
     if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
+    if e == "europeana" { return Error::new(502, "Europeana rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "tmdb" { return Error::new(502, "TMDB rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "comicvine" { return Error::new(502, "Comic Vine rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
@@ -426,6 +432,10 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
         Some(("musicbrainz", i)) if re!(r"\A[0-9a-f-]{36}\z").is_match(i) => answer(web, get_json(web, &format!("{MB}/{i}?inc=artists+labels+recordings+release-groups+genres&fmt=json"), None).map_err(down)?.as_ref().and_then(from_musicbrainz), "MusicBrainz"),
         Some(("deezer", i)) if re!(r"\A\d{1,15}\z").is_match(i) => answer(web, get_json(web, &format!("{DZ}/album/{i}"), None).map_err(down)?.as_ref().and_then(from_deezer), "Deezer"),
         Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata"),
+        Some(("europeana", i)) => {
+            let t = keys.europeana.as_deref().ok_or_else(none)?;
+            answer(web, crate::europeana::one(web, i, t).map_err(down)?, "Europeana")
+        }
         Some(("tmdb", i)) if services::number("tmdb", i).is_some() => {
             let t = keys.tmdb.as_deref().ok_or_else(none)?;
             answer(web, film_of_tmdb(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }, t).map_err(down)?, "TMDB")

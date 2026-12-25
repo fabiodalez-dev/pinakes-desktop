@@ -39,6 +39,7 @@ const fill = async lib => {
   await fetch(`${lib.url}api/books/${b.id}/attachments?nome=scontrino.pdf`, { method: 'POST', body: '%PDF-1.4' });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
   const { autori: [a], editori: [e] } = await lib.api('GET', `/books/${b.id}`);
+  await lib.api('PUT', `/authors/${a.id}`, await lib.api('GET', `/authors/${a.id}/people/Q12807`));
   Object.assign(ids, { b: b.id, s, a: a.id, e: e.id, p: (await lib.api('GET', '/people')).items[0].id });
 };
 /** What a page has wrong, in words short enough to be read. */
@@ -73,6 +74,30 @@ for (const colorScheme of ['light', 'dark']) test(`dialogs, ${colorScheme}`, asy
   }
   await app.open('/prestiti');
   await app.getByRole('button', { name: 'Modifica' }).click();
+  expect(await wrong(app)).toEqual([]);
+});
+test('dialogs where one chooses what to take', async ({ app }) => {
+  const see = async title => { await expect(app.getByRole('dialog').getByRole('heading', { name: title })).toBeVisible(); expect(await wrong(app)).toEqual([]); };
+  await app.open(`/autore/${ids.a}`);
+  await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
+  await see('Chi è Umberto Eco?');
+  await app.getByRole('button', { name: 'Avanti' }).click();
+  await see('Umberto Eco');
+  await app.open('/sistemare');
+  await app.getByRole('button', { name: 'Trova e sostituisci' }).click();
+  await see('Trova e sostituisci');
+  await app.getByLabel('Testo da cercare').fill('rosa');
+  await app.getByRole('button', { name: 'Mostra le modifiche' }).click();
+  await see(/^Modifiche/);
+});
+test('what is exported, and a library that comes in', async ({ app }) => {
+  await app.open('/scambio');
+  await app.getByRole('button', { name: 'Stampa il catalogo' }).click();
+  for (const f of ['pdf', 'inventario', 'pagina', 'markdown', 'json', 'csv']) { await app.getByRole('dialog').getByLabel('Formato').selectOption(f); expect(await wrong(app)).toEqual([]); }
+  await app.keyboard.press('Escape');
+  const file = { formato: 'pinakes-desktop', tabelle: { libri: [{ titolo: 'Da fuori', copertina: '9-1.jpg' }], strana: [] } };
+  await app.locator('#imp input').setInputFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await expect(app.locator('#ant').getByRole('button', { name: 'Importa' })).toBeVisible();
   expect(await wrong(app)).toEqual([]);
 });
 for (const colorScheme of ['light', 'dark']) test(`a field can be told from the page, ${colorScheme}`, async ({ app }) => {

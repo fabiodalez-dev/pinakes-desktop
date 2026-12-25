@@ -44,7 +44,7 @@ export async function seriesList(el, _m, q) {
 }
 const groupDialog = x => ask({ title: x ? t('Modifica') : t('Nuova raccolta'), body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required maxlength="200"', ph: t('Da leggere quest’estate') })}${field('nota', t('Nota'), x?.nota, { area: 1 })}`, submit: async v => { const r = await api(x ? 'PUT' : 'POST', '/collections' + (x ? '/' + x.id : ''), v); toast(t('Salvato.')); return r; } });
 /** Everything that is in a list, page after page. */
-async function whole(q) { let l = [], r; do { r = await get('/books', { ...q, per: 200, page: r ? r.page + 1 : 1 }); l = l.concat(r.items); } while (l.length < r.total && r.items.length); return l; }
+export async function whole(q) { let l = [], r; do { r = await get('/books', { ...q, per: 200, page: r ? r.page + 1 : 1 }); l = l.concat(r.items); } while (l.length < r.total && r.items.length); return l; }
 /** Chooses items one after the other, by title. */
 function pickItems(title, done) {
   const ids = new Map();

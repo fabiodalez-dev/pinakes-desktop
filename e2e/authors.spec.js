@@ -1,0 +1,51 @@
+// The page of an author, in the two areas; Wikidata and Wikipedia answer from the recorded answers.
+const { test, expect } = require('./lib.js');
+
+test('an author is recognised, filled in and seen by who browses', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Il nome della rosa', autori: [{ nome: 'Umberto Eco' }] });
+  await lib.api('POST', '/books', { titolo: 'Baudolino', autori: [{ nome: 'Umberto Eco' }], is_desiderata: 1 });
+  await app.open('/archivio/autori');
+  await app.locator('main').getByRole('link', { name: 'Umberto Eco' }).click();
+  await expect(app.locator('.filtrato h2')).toHaveText('Umberto Eco');
+  await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
+  const d = app.getByRole('dialog');
+  await expect(d.getByRole('radio')).toHaveCount(2);
+  await d.getByRole('radio', { name: /semiologo, filosofo/ }).check();
+  await d.getByRole('button', { name: 'Avanti' }).click();
+  // everything is empty here, so everything is proposed; the website is left out
+  await d.getByRole('checkbox', { name: 'Sito web' }).uncheck();
+  await d.getByRole('button', { name: 'Prendi i campi scelti' }).click();
+  await app.toast('Salvato.');
+  const me = app.locator('.filtrato');
+  await expect(me.getByRole('img', { name: 'Ritratto di Umberto Eco' })).toBeVisible();
+  await expect.poll(() => me.locator('img').evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(me).toContainText('5 gennaio 1932 – 19 febbraio 2016, Italia');
+  await expect(me).toContainText('Testo di prova: semiologo');
+  await expect(me.locator('.origine')).toHaveText('Testo: Wikipedia, CC BY-SA 4.0. Ritratto: Anna Prova, CC BY-SA 3.0');
+  await expect(me.getByRole('link', { name: 'Sito web' })).toHaveCount(0);
+
+  // the twin page in the other area shows the same, with nothing to change
+  await app.locator('#aree').getByRole('link', { name: 'Consulta' }).click();
+  await expect(me).toContainText('Testo di prova');
+  await expect(me.getByRole('img', { name: 'Ritratto di Umberto Eco' })).toBeVisible();
+  for (const name of ['Modifica', 'Cerca su Wikipedia', 'Togli il ritratto']) await expect(app.getByRole('button', { name })).toHaveCount(0);
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await app.locator('.volume').first().click();
+  await expect(app.locator('h1')).toHaveText('Il nome della rosa');
+  await app.locator('.firme').getByRole('link', { name: 'Umberto Eco' }).click();
+  await expect(app).toHaveURL(/#\/catalogo\?autore=\d+$/);
+});
+
+test('the portrait can be taken away, and a name nobody has is said', async ({ app, lib }) => {
+  const a = await lib.api('POST', '/authors', { nome: 'Umberto Eco' });
+  await lib.api('PUT', `/authors/${a.id}`, await lib.api('GET', `/authors/${a.id}/people/Q12807`));
+  await app.open(`/autore/${a.id}`);
+  await app.getByRole('button', { name: 'Togli il ritratto' }).click();
+  await app.getByRole('dialog').getByRole('button', { name: 'Togli' }).click();
+  await expect(app.locator('.filtrato img')).toHaveCount(0);
+  await expect(app.locator('.filtrato .origine')).toHaveText('Testo: Wikipedia, CC BY-SA 4.0');
+  const b = await lib.api('POST', '/authors', { nome: 'Nessuno Conosciuto' });
+  await app.open(`/autore/${b.id}`);
+  await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
+  await app.toast('Wikidata non conosce nessuno con questo nome.');
+});

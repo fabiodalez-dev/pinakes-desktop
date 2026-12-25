@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 const REGULAR: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 const BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
-const MM: f32 = 72.0 / 25.4;
+pub(crate) const MM: f32 = 72.0 / 25.4;
 
 /// Name, width, height, then for a sheet: columns, rows, left and top margin, gap between columns.
 type Shape = (&'static str, f32, f32, Option<(usize, usize, f32, f32, f32)>);
@@ -88,18 +88,18 @@ fn book(b: &Value, show: &dyn Fn(&str) -> bool, name: &str, qr: Option<&str>) ->
     Ok(l)
 }
 
-struct Fonts(Font, Font, ttf_parser::Face<'static>, ttf_parser::Face<'static>);
+pub(crate) struct Fonts(pub(crate) Font, pub(crate) Font, ttf_parser::Face<'static>, ttf_parser::Face<'static>);
 
 impl Fonts {
-    fn new() -> Option<Self> {
+    pub(crate) fn new() -> Option<Self> {
         Some(Fonts(Font::new(REGULAR.to_vec().into(), 0)?, Font::new(BOLD.to_vec().into(), 0)?, ttf_parser::Face::parse(REGULAR, 0).ok()?, ttf_parser::Face::parse(BOLD, 0).ok()?))
     }
-    fn width(&self, t: &str, bold: bool, size: f32) -> f32 {
+    pub(crate) fn width(&self, t: &str, bold: bool, size: f32) -> f32 {
         let f = if bold { &self.3 } else { &self.2 };
         t.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).unwrap_or(1200) as f32).sum::<f32>() / f.units_per_em() as f32 * size
     }
     /// Breaks between words, and inside one only when it is longer than the line.
-    fn wrap(&self, t: &str, bold: bool, size: f32, max: f32) -> Vec<String> {
+    pub(crate) fn wrap(&self, t: &str, bold: bool, size: f32, max: f32) -> Vec<String> {
         let mut out: Vec<String> = vec![String::new()];
         for w in t.split_whitespace() {
             let last = out.last_mut().unwrap();

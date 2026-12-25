@@ -36,7 +36,7 @@ test('quotes keep the accents: books, people, series; a name opens its own books
     await expect(app.locator('tbody tr'), k + s).toHaveCount(n);
   }
   await app.open('/archivio/autori');
-  await app.getByRole('link', { name: 'Rolf Häffner' }).click();
+  await app.getByRole('link', { name: 'Rolf Häffner', exact: true }).click();
   await expect(app.locator('.filtrato h2')).toHaveText('Rolf Häffner');
   await expect(app.locator('.volume')).toHaveCount(1);
   await expect(app.locator('.volume')).toContainText('Libro di Häffner');

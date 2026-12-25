@@ -2,7 +2,7 @@
 import { $, $$, api, checkbox, count, day, fail, field, get, h, icon, locale, money, openLink, put, t, toast, values } from './lib.js';
 
 /** The numbers an item has elsewhere, and for which kind of item each one is asked. */
-const SITES = { imdb: ['IMDb', 'dvd', 'tt0053779'], tmdb: ['TMDB', 'dvd', 'movie/439'], rotten: ['Rotten Tomatoes', 'dvd', 'm/la_dolce_vita'], metacritic: ['Metacritic', 'dvd', 'movie/la-dolce-vita'], letterboxd: ['Letterboxd', 'dvd', 'la-dolce-vita'], discogs_release: ['Discogs', 'disco', '249504'], mb_release: ['MusicBrainz', 'disco', ''], ol_opera: ['Open Library', 'libro', 'OL27448W'], comicvine: ['Comic Vine', 'fumetto', '4000-6'], bgg: ['BoardGameGeek', 'gioco', '13'], wikidata: ['Wikidata', 'dvd videogioco gioco', 'Q18407'] };
+const SITES = { imdb: ['IMDb', 'dvd', 'tt0053779'], tmdb: ['TMDB', 'dvd', 'movie/439'], rotten: ['Rotten Tomatoes', 'dvd', 'm/la_dolce_vita'], metacritic: ['Metacritic', 'dvd', 'movie/la-dolce-vita'], letterboxd: ['Letterboxd', 'dvd', 'la-dolce-vita'], discogs_release: ['Discogs', 'disco', '249504'], mb_release: ['MusicBrainz', 'disco', ''], ol_opera: ['Open Library', 'libro', 'OL27448W'], comicvine: ['Comic Vine', 'fumetto', '4000-6'], bgg: ['BoardGameGeek', 'gioco', '13'], goodreads: ['Goodreads', 'libro', '18133'], worldcat: ['WorldCat (OCLC)', 'libro', '8954772'], librarything: ['LibraryThing', 'libro', '1386'], google_books: ['Google Books', 'libro', 'zyTCAlFPjgYC'], wikidata: ['Wikidata', 'dvd videogioco gioco', 'Q18407'] };
 const KIND = { discogs_master: 'Discogs, tutte le edizioni', mb_gruppo: 'MusicBrainz, tutte le edizioni' };
 const FROM = { imdb: 'IMDb', rotten: 'Rotten Tomatoes', metacritic: 'Metacritic' };
 
@@ -17,6 +17,9 @@ export const votes = b => b.valutazioni.length ? h`<ul class="critica" aria-labe
   const page = b.collegamenti.find(l => l.schema === v.fonte), body = h`<b>${said(v)}</b><span>${FROM[v.fonte]}</span>`;
   return h`<li ${v.voti ? h`title="${t('Voti: {n}', { n: count(v.voti) })}"` : ''}>${page ? outside(page.url, body) : body}</li>`;
 })}</ul><p class="letti">${t('Letti da OMDb il {d}', { d: day(b.valutazioni[0].letto_il) })}</p>` : '';
+/** The catalogue of the libraries of the whole world: where to look for what nobody here knows. */
+export const worldcat = q => outside('https://search.worldcat.org/search?q=' + encodeURIComponent(/^[\d\s-]{8,}x?$/i.test(q) ? 'bn:' + q.replace(/[\s-]/g, '') : q), t('Cerca su WorldCat'));
+export const siteName = s => SITES[s]?.[0] ?? s;
 export const links = b => h`<div class="chips">${b.collegamenti.map(l => outside(l.url, KIND[l.schema] ? t(KIND[l.schema]) : l.nome))}</div>`;
 
 /** On the page that manages an item: votes to read again, pages elsewhere, what a record is worth. */
@@ -47,11 +50,11 @@ export function wireElsewhere(el, b, redraw) {
 }
 
 /** The fields of the form for the numbers elsewhere. One with something in it is never hidden. */
-export const numberFields = b => h`<fieldset id="numeri"><legend>${t('Su altri siti')}</legend><p>${t('Incolla l’indirizzo della pagina: ne tengo solo il numero.')}</p><div class="griglia">${Object.entries(SITES).map(([k, [name, , ph]]) => field('id_' + k, name, b.identificatori?.[k], { ph, attrs: 'autocomplete="off" spellcheck="false"' }))}</div></fieldset>`;
+export const numberFields = b => h`<fieldset id="numeri"><legend>${t('Su altri siti')}</legend><p>${t('Incolla l’indirizzo della pagina: ne tengo solo il numero.')}<span data-isbn hidden> ${t('Goodreads, WorldCat, LibraryThing e Google Books li trovo già dall’ISBN: scrivili solo se portano altrove.')}</span></p><div class="griglia">${Object.entries(SITES).map(([k, [name, , ph]]) => field('id_' + k, name, b.identificatori?.[k], { ph, attrs: 'autocomplete="off" spellcheck="false"' }))}</div></fieldset>`;
 export function showNumbers(form, kind) {
   let any = false;
   for (const [k, [, of]] of Object.entries(SITES)) { const i = form.elements['id_' + k], on = of.split(' ').includes(kind) || !!i.value; i.closest('.f').hidden = !on; any ||= on; }
-  $('#numeri', form).hidden = !any;
+  $('#numeri', form).hidden = !any; $('#numeri [data-isbn]', form).hidden = !['libro', 'fumetto'].includes(kind);
 }
 /** Takes the numbers out of the values of the form; those it does not show stay as they were. */
 export function takeNumbers(v, b) {
@@ -64,12 +67,12 @@ export function takeNumbers(v, b) {
 /** What leaves the computer. */
 const WHY = { schermo: 'Film e giochi', libri: 'Ricevono l’ISBN, oppure titolo e autore.', dischi: 'Ricevono codice a barre o numero di catalogo, oppure artista e titolo.', film: 'Ricevono il titolo, oppure il numero del film.', fumetti: 'Riceve il titolo che cerchi, oppure il numero dell’albo.' };
 const GROUPS = [
-  ['Libri', WHY.libri, [['sbn', 'Servizio Bibliotecario Nazionale (SBN)'], ['openlibrary', 'Open Library'], ['google', 'Google Books'], ['bnf', 'BnF'], ['dnb', 'DNB'], ['libris', 'Libris'], ['loc', 'Library of Congress'], ['bibsys', 'BIBSYS'], ['k10plus', 'K10plus'], ['goodreads', 'Goodreads'], ['amazon', 'Amazon']]],
+  ['Libri', WHY.libri, [['sbn', 'Servizio Bibliotecario Nazionale (SBN)'], ['openlibrary', 'Open Library'], ['google', 'Google Books'], ['bnf', 'BnF'], ['dnb', 'DNB'], ['libris', 'Libris'], ['loc', 'Library of Congress'], ['bibsys', 'BIBSYS'], ['k10plus', 'K10plus'], ['goodreads', 'Goodreads'], ['amazon', 'Amazon'], ['europeana', 'Europeana']]],
   ['Dischi', WHY.dischi, [['discogs', 'Discogs'], ['musicbrainz', 'MusicBrainz, Cover Art Archive'], ['deezer', 'Deezer']]],
   ['Fumetti', WHY.fumetti, [['comicvine', 'Comic Vine']]],
   [WHY.schermo, WHY.film, [['tmdb', 'TMDB'], ['wikidata', 'Wikidata, Wikipedia'], ['omdb', 'OMDb']]],
 ];
-export const switches = off => h`<h2>${t('A chi chiedo')}</h2><p>${t('Quelli che togli non vengono mai interrogati. Discogs, Google Books, TMDB, OMDb e Comic Vine rispondono solo con la tua chiave.')}</p><div class="fonti">${GROUPS.map(([k, what, all]) => h`<div role="group" aria-label="${t(k)}"><h3>${t(k)}</h3><p>${t(what)}</p>${all.map(([id, name]) => h`<label class="check"><input type="checkbox" data-servizio="${id}" ${off.includes(id) ? '' : h`checked`}> ${name}</label>`)}</div>`)}</div>`;
+export const switches = off => h`<h2>${t('A chi chiedo')}</h2><p>${t('Quelli che togli non vengono mai interrogati. Discogs, Google Books, TMDB, OMDb, Comic Vine ed Europeana rispondono solo con la tua chiave.')}</p><div class="fonti">${GROUPS.map(([k, what, all]) => h`<div role="group" aria-label="${t(k)}"><h3>${t(k)}</h3><p>${t(what)}</p>${all.map(([id, name]) => h`<label class="check"><input type="checkbox" data-servizio="${id}" ${off.includes(id) ? '' : h`checked`}> ${name}</label>`)}</div>`)}</div>`;
 export const turnedOff = form => $$('[data-servizio]', form).filter(i => !i.checked).map(i => i.dataset.servizio).join(',');
 export const credits = () => h`<section class="blocco" id="crediti"><h2>${t('Fonti e crediti')}</h2><p><img src="tmdb.svg" alt="TMDB" width="150" height="20"></p><p>${t('Questo prodotto usa l’API di TMDB ma non è approvato né certificato da TMDB.')}</p><p>${t('I voti dei film sono letti tramite OMDb (licenza CC BY-NC 4.0). IMDb, Rotten Tomatoes e Metacritic sono marchi dei rispettivi proprietari: questo programma non è affiliato a nessuno di loro.')}</p><p>${t('Questo programma usa l’API di Discogs ma non è affiliato, sponsorizzato né approvato da Discogs.')}</p><p>${t('I dati dei fumetti vengono da Comic Vine, che non ha nulla a che fare con questo programma.')}</p></section>`;
 

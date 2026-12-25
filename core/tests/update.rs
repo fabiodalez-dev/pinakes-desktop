@@ -246,6 +246,8 @@ fn a_library_of_0_4_1_keeps_how_to_reach_its_publishers() {
     assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")));
     assert!(was["editori"].iter().any(|e| e["indirizzo"].contains("Biancamano")));
     assert_eq!(was["editori"], is["editori"]);
+    // an author of before says nothing of where the text comes from, and has no portrait
+    assert!(is["autori"].iter().all(|a| ["wikidata", "biografia_fonte", "ritratto"].iter().all(|k| a[*k] == "Null")));
     // the places and the people are made into what they are today from here too
     assert_eq!(was["posizioni"].is_empty(), is["posizioni"].is_empty());
     assert!(!was["prestiti"].is_empty() && !is["persone"].is_empty());

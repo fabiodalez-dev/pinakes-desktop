@@ -1,0 +1,200 @@
+//! The library as one JSON file: whatever the tables are, all of it goes out and all of it comes back.
+mod common;
+use common::*;
+use pinakes_core::{catalog, whole};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+fn tables(l: &Lib) -> Vec<String> {
+    let c = l.0.db();
+    let v = catalog::rows(&c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", &[]).unwrap();
+    v.iter().map(|x| x["name"].as_str().unwrap().to_string()).collect()
+}
+/// Every row of every table, as it is in the file of the library.
+fn all(l: &Lib) -> BTreeMap<String, Vec<String>> {
+    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM \"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
+}
+/// Says which row is not the same, not all of them.
+fn same(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>) {
+    for (t, rows) in a {
+        assert_eq!(rows.len(), b[t].len(), "{t}");
+        for (x, y) in rows.iter().zip(&b[t]) { assert_eq!(x, y, "{t}"); }
+    }
+}
+fn json_of(l: &Lib, pictures: bool) -> Value { serde_json::from_slice(&l.file(if pictures { "/api/export/json?immagini=1" } else { "/api/export/json" })).unwrap() }
+fn take(l: &Lib, v: &Value, run: bool) -> Value { let (s, r) = l.send(&format!("/api/import/json?esegui={}", run as i32), v.to_string().as_bytes()); assert_eq!(s, 200, "{r}"); r }
+fn refuse(l: &Lib, v: &Value) -> (u16, Value) { let r = l.send("/api/import/json?esegui=1", v.to_string().as_bytes()); assert!(r.0 >= 400, "{r:?}"); r }
+
+/// A library with something of everything.
+fn rich() -> Lib {
+    let l = lib();
+    let shelf = l.post("/api/shelves", json!({ "stanza": "Studio", "scaffale": "Alta", "mensola": "2" }))["id"].clone();
+    let up = l.post("/api/genres", json!({ "nome": "Narrativa" }))["id"].clone();
+    let genre = l.post("/api/genres", json!({ "nome": "Romanzo", "parent_id": up }))["id"].clone();
+    let a = l.book(json!({ "titolo": "Il nome della rosa", "isbn13": "9788845292613", "autori": [{ "nome": "Umberto Eco" }, { "nome": "Anna Rossi", "ruolo": "traduttore" }], "editori": ["Bompiani"], "genere_id": genre, "posizione_id": shelf,
+        "collana": "Oscar", "numero_serie": "3", "copie_totali": 2, "prezzo": 12.9, "value": 0.1, "private_comment": "Regalo di \"zia\"\n🙂", "rating": 4, "identificatori": { "goodreads": "18133" } }));
+    let b = l.book(json!({ "titolo": "Kind of Blue", "tipo_media": "disco", "autori": [{ "nome": "Miles Davis" }], "tracce": "So What\nBlue in Green" }));
+    l.book(json!({ "titolo": "Baudolino", "autori": [{ "nome": "Umberto Eco" }], "is_desiderata": 1 }));
+    let gone = l.book(json!({ "titolo": "Buttato" })); l.del(&format!("/api/books/{gone}"));
+    // the last number was given to something that is not there any more
+    let last = l.book(json!({ "titolo": "Mai più" })); l.del(&format!("/api/books/{last}")); l.del(&format!("/api/trash/{last}"));
+    assert_eq!(l.send(&format!("/api/books/{a}/cover"), PNG).0, 200);
+    let k = l.get(&format!("/api/books/{a}"))["esemplari"].clone();
+    l.put(&format!("/api/exemplars/{}", k[1]["id"]), json!({ "etichetta": "ETI-1", "nota": "Rovinata" }));
+    l.post("/api/loans", json!({ "libro_id": a, "persona": "Marta", "copia_id": k[1]["id"], "data_prestito": "2025-01-01" }));
+    l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
+    l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Stat rosa pristina nomine", "citazione": 1, "pagina": "503" }));
+    assert!(l.send(&format!("/api/books/{a}/photos"), PNG).0 < 300);
+    l.post("/api/collections", json!({ "nome": "Mare", "libri": [a, b] }));
+    let who = l.get("/api/authors?q=eco")["items"][0]["id"].clone();
+    let known = l.get(&format!("/api/authors/{who}/people/Q12807"));
+    l.put(&format!("/api/authors/{who}"), known);
+    let top = l.post("/api/archives/units", json!({ "level": "fonds", "reference_code": "F1", "constructed_title": "Carte Eco", "date_start": 1932 }))["id"].clone();
+    let unit = l.post("/api/archives/units", json!({ "parent_id": top, "level": "file", "reference_code": "F1/1", "constructed_title": "Lettere" }))["id"].clone();
+    let agent = l.post("/api/archives/agents", json!({ "type": "person", "authorised_form": "Eco, Umberto", "autore_id": who }))["id"].clone();
+    l.put(&format!("/api/archives/units/{unit}"), json!({ "soggetti": [{ "id": agent, "role": "creator" }] }));
+    let place = l.post("/api/archives/places", json!({ "name": "Alessandria", "latitude": 44.913387654321, "longitude": 8.6 }))["id"].clone();
+    l.post("/api/archives/activities", json!({ "title": "Insegnamento" }));
+    l.post("/api/archives/relations", json!({ "da_tipo": "soggetti", "da_id": agent, "a_tipo": "luoghi", "a_id": place, "ric_predicate": "isAssociatedWithPlace" }));
+    assert!(l.send(&format!("/api/archives/units/{unit}/files?nome=a.png"), PNG).0 < 300);
+    // a kind, a field, a tag, a file, somebody with a face and a group, a sitting, a place inside others
+    let kind = l.post("/api/types", json!({ "nome": "Francobollo", "icona": "bollo" }))["codice"].clone();
+    let field = l.post("/api/fields", json!({ "nome": "Dentellatura", "tipo": "numero" }))["id"].clone();
+    l.book(json!({ "titolo": "Penny Black", "tipo_media": kind, "tag": ["Rari"], "campi": { field.to_string(): 14 } }));
+    assert!(l.send(&format!("/api/books/{a}/attachments?nome=scontrino.txt"), b"12,90").0 < 300);
+    let marta = l.get("/api/people")["items"][0]["id"].clone();
+    l.put(&format!("/api/people/{marta}"), json!({ "nome": "Marta", "contatti": "marta@example.org", "gruppi": ["Famiglia"] }));
+    assert!(l.send(&format!("/api/people/{marta}/photo"), PNG).0 < 300);
+    l.post(&format!("/api/books/{a}/sessions"), json!({ "pagine": 12 }));
+    l.0.db().execute("INSERT INTO valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, 'imdb', 7.7, 10, 5, '2025-01-01')", [b]).unwrap();
+    l.0.db().execute("INSERT INTO libri_collane (libro_id, collana_id, numero_serie) SELECT ?, id, '9' FROM collane", [b]).unwrap();
+    catalog::reindex(&l.0.db(), b).unwrap();
+    l.put("/api/settings", json!({ "nome": "Casa mia", "giorni_prestito": "20", "discogs_token": "SEGRETO1", "europeana_key": "SEGRETO2", "custom_url": "https://segreto3.example.org" }));
+    l
+}
+
+#[test]
+fn no_table_and_no_column_is_forgotten() {
+    let l = rich();
+    let v = json_of(&l, true);
+    for t in tables(&l) {
+        if whole::LEFT_OUT.iter().any(|x| x.0 == t) { continue; }
+        let rows = v["tabelle"][&t].as_array().unwrap_or_else(|| panic!("the table {t} is not in the file: write it in LEFT_OUT, with the reason, if it has to stay out"));
+        let first = rows.first().unwrap_or_else(|| panic!("nothing in {t}: this test must put something in it, or nobody knows whether it comes back"));
+        for x in catalog::rows(&l.0.db(), "SELECT name FROM pragma_table_info(?)", &[rusqlite_text(&t)]).unwrap() {
+            let col = x["name"].as_str().unwrap();
+            assert_ne!(first.get(col).is_some(), whole::DERIVED.iter().any(|(a, b)| (*a == "*" || *a == t) && *b == col), "{t}.{col}");
+        }
+    }
+    let s = v.to_string();
+    assert!(!s.contains("SEGRETO") && !s.contains("segreto3") && s.contains("Casa mia"));
+    // every column that names a file is one whose file is taken along
+    let c = l.0.db();
+    for t in catalog::rows(&c, "SELECT m.name AS t, i.name AS c FROM sqlite_master m, pragma_table_info(m.name) i WHERE m.type = 'table' AND i.name IN ('file', 'copertina', 'ritratto', 'immagine', 'foto')", &[]).unwrap() {
+        assert!(pinakes_core::copies::PICTURES.contains(&(t["t"].as_str().unwrap(), t["c"].as_str().unwrap())), "{t}");
+    }
+}
+fn rusqlite_text(s: &str) -> rusqlite::types::Value { rusqlite::types::Value::Text(s.into()) }
+
+#[test]
+fn an_empty_library_becomes_the_same() {
+    let l = rich();
+    let v = json_of(&l, true);
+    let new = lib();
+    new.put("/api/settings", json!({ "vista": "elenco", "discogs_token": "IL MIO" }));
+    let before = all(&new);
+    let r = take(&new, &v, false);
+    assert!(r["vuota"] == true && r["aggiunti"]["libri"] == 5 && r["senza_immagine"] == 0, "{r}");
+    same(&before, &all(&new));
+    take(&new, &v, true);
+    let (mut a, mut b) = (all(&l), all(&new));
+    // the settings of this computer stay, those of the file come in
+    let s = new.get("/api/settings");
+    assert!(s["nome"] == "Casa mia" && s["vista"] == "elenco" && s["discogs_token"] == "IL MIO", "{s}");
+    a.remove("impostazioni"); b.remove("impostazioni");
+    same(&a, &b);
+    for n in pinakes_core::copies::covers_of(&l.0.db()).unwrap() { assert_eq!(std::fs::read(l.1.join("copertine").join(&n)).unwrap(), std::fs::read(new.1.join("copertine").join(&n)).unwrap(), "{n}"); }
+    // a number that was used is not given again
+    assert_eq!(l.book(json!({ "titolo": "Dopo" })), new.book(json!({ "titolo": "Dopo" })));
+    // and out again, it is the same file
+    let twice = { let new = lib(); take(&new, &v, true); json_of(&new, true) };
+    assert_eq!((&twice["tabelle"]["libri"], &twice["immagini"]), (&v["tabelle"]["libri"], &v["immagini"]));
+}
+
+#[test]
+fn a_library_with_something_in_it_keeps_what_it_has_and_takes_the_rest() {
+    let l = rich();
+    let v = json_of(&l, true);
+    let new = lib();
+    // the numbers are other numbers here
+    for i in 0..5 { new.book(json!({ "titolo": format!("Mio {i}") })); }
+    let mine = new.book(json!({ "titolo": "La rosa", "isbn13": "9788845292613", "autori": [{ "nome": "Eco" }], "private_comment": "Mia nota" }));
+    let x = new.book(json!({ "titolo": "Con etichetta" }));
+    let k = new.get(&format!("/api/books/{x}"))["esemplari"][0]["id"].clone();
+    new.put(&format!("/api/exemplars/{k}"), json!({ "etichetta": "ETI-1" }));
+    new.post("/api/collections", json!({ "nome": "Mare", "libri": [mine] }));
+    for i in 0..3 { new.post("/api/archives/units", json!({ "level": "fonds", "reference_code": format!("X{i}"), "constructed_title": "Mie carte" })); }
+    let before = all(&new);
+    let r = take(&new, &v, false);
+    assert!(r["vuota"] == false && r["gia"] == 1 && r["aggiunti"]["libri"] == 3, "{r}");
+    same(&before, &all(&new));
+    let copies = new.get("/api/copies")["items"].as_array().unwrap().len();
+    assert_eq!(take(&new, &v, true)["aggiunti"], r["aggiunti"]);
+    assert!(new.get("/api/copies")["items"].as_array().unwrap().len() >= copies);
+    // mine is as it was, with nothing hung on it
+    let b = new.get(&format!("/api/books/{mine}"));
+    assert_eq!((&b["titolo"], &b["private_comment"], b["autori"].as_array().unwrap().len(), &b["identificatori"], &b["copie_totali"]), (&json!("La rosa"), &json!("Mia nota"), 1, &json!({}), &json!(1)));
+    assert_eq!(new.get("/api/loans")["items"], json!([]));
+    // the record is new: its votes and its place in the collection that was already here
+    let blue = new.get("/api/books?q=blue")["items"][0]["id"].clone();
+    let blue = new.get(&format!("/api/books/{blue}"));
+    assert_eq!((&blue["valutazioni"][0]["valore"], blue["raccolte"][0]["nome"].as_str(), blue["altre_collane"][0]["nome"].as_str()), (&json!(7.7), Some("Mare"), Some("Oscar")));
+    assert_eq!(new.titles("/api/books?q=kind"), ["Kind of Blue"]);
+    // papers, people and their relation come along, each with its new number
+    let unit = new.get("/api/archives/units?tutti=1&q=Lettere")["items"][0]["id"].clone();
+    let u = new.get(&format!("/api/archives/units/{unit}"));
+    assert_eq!(u["soggetti"][0]["nome"], "Eco, Umberto");
+    let f = u["file"][0]["file"].as_str().unwrap().to_string();
+    assert!(unit.as_i64() > Some(3));
+    let agent = new.get(&format!("/api/archives/agents/{}", u["soggetti"][0]["id"]));
+    assert!(agent["relazioni"].to_string().contains("Alessandria"), "{agent}");
+    assert_eq!(new.file(&format!("/api/covers/a{unit}?v={f}")), PNG);
+    // so do its kind, its tag and what is written in a field made at home; a place keeps the ones it stands in
+    let stamp = new.get("/api/books?q=penny")["items"][0]["id"].clone();
+    let stamp = new.get(&format!("/api/books/{stamp}"));
+    let kinds = new.get("/api/types")["items"].to_string();
+    assert!(kinds.contains("Francobollo") && stamp["tag"][0]["nome"] == "Rari" && stamp["campi"].as_object().unwrap().values().eq([&json!(14)]), "{stamp}");
+    assert!(new.get("/api/shelves")["items"].as_array().unwrap().iter().any(|s| s["percorso"] == "Studio · Alta · 2" && s["mensola"] == "2"));
+    assert_eq!(new.get("/api/people")["items"][0]["gruppi"], json!(["Famiglia"]));
+    assert!(new.get("/api/settings")["nome"].is_null());
+    // the same file once more adds nothing
+    let now = all(&new);
+    let r = take(&new, &v, true);
+    assert_eq!((&r["gia"], &r["aggiunti"]), (&json!(4), &json!({})), "{r}");
+    same(&now, &all(&new));
+}
+
+#[test]
+fn what_comes_from_outside_is_checked() {
+    let l = lib();
+    let of = |t: Value| json!({ "formato": "pinakes-desktop", "tabelle": t });
+    let before = all(&l);
+    assert_eq!(l.send("/api/import/json", b"{\"a\": 1}").0, 422);
+    assert_eq!(l.send("/api/import/json", b"titolo;autori").0, 422);
+    assert_eq!(l.send("/api/import/json", "[".repeat(100_000).as_bytes()).0, 422);
+    assert_eq!(refuse(&l, &json!({ "formato": "pinakes-desktop", "versione": 99, "tabelle": {} })).0, 409);
+    for t in [json!({ "libri": [{ "titolo": "" }] }), json!({ "libri": [{ "titolo": { "a": 1 } }] }), json!({ "libri": 3 }), json!({ "libri": [3] }), json!({ "libri": [{ "id": "x", "titolo": "A" }] }),
+        json!({ "copie": [{ "libro_id": 9, "numero": 1 }] }), json!({ "libri": [{ "id": 1, "titolo": "A" }, { "id": 1, "titolo": "B" }] })] { assert_eq!(refuse(&l, &of(t.clone())).0, 422, "{t}"); }
+    let (_, e) = refuse(&l, &of(json!({ "libri": [{ "titolo": "A" }, { "titolo": "" }] })));
+    assert_eq!((&e["data"]["tabella"], &e["data"]["riga"]), (&json!("libri"), &json!(2)));
+    same(&before, &all(&l));
+    // a file that points outside, keys that would send mine elsewhere, names nobody knows
+    let r = take(&l, &json!({ "formato": "pinakes-desktop", "immagini": { "../fuori.png": "AAAA", "1-1.png": "bm9uIMOoIHVuJ2ltbWFnaW5l" }, "tabelle": { "strana": [], "libri": [{ "id": 1, "titolo": "A mano", "copie_totali": 3, "copertina": "../biblioteca.db", "boh": 1 }, { "id": 2, "titolo": "B", "copertina": "1-1.png" }],
+        "impostazioni": [{ "chiave": "custom_url", "valore": "https://ladro.example.org" }, { "chiave": "nome", "valore": "Mia" }] } }), true);
+    assert_eq!((&r["ignorati"], &r["senza_immagine"]), (&json!(["strana", "libri.boh"]), &json!(1)));
+    let b = l.get("/api/books/1");
+    assert!(b["copertina"].is_null() && b["esemplari"].as_array().unwrap().len() == 3 && l.titles("/api/books?q=mano") == ["A mano"], "{b}");
+    let s = l.get("/api/settings");
+    assert!(s["custom_url"].is_null() && s["nome"] == "Mia", "{s}");
+    assert!(!l.1.join("fuori.png").exists());
+}

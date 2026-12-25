@@ -323,6 +323,7 @@ fn shown(app: &App, p: &[&str], v: &str) -> bool {
         // the face of a person is for who manages the library
         ["covers", id] if id.starts_with('p') => false,
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
+        ["covers", id] if id.starts_with('r') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
         ["covers", id] | ["books", id, "diary"] => id.parse().is_ok_and(book),
         _ => true,
     }

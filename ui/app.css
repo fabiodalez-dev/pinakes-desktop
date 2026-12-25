@@ -475,3 +475,5 @@ fieldset details>summary{cursor:pointer;min-height:36px;color:var(--ink);font-we
 @media(hover:hover){.albero li>div>.attrezzi{position:absolute;right:0;top:0;opacity:0;background:var(--page)}.albero li>div:hover>.attrezzi,.albero li>div:focus-within>.attrezzi{opacity:1}.albero li>div:not(.rami){position:relative}.radici>li>div>.attrezzi{top:26px}}
 @media(max-width:600px){.albero.radici>li>.rami>.albero{padding-left:0}.radici>li>div:not(.rami){flex-wrap:wrap}.radici>li>div>a{font-size:calc(24px*var(--t))}.nomi{grid-template-columns:minmax(0,1fr)}.filtrato{padding:18px}}
 .vuoti{margin-top:14px}.vuoti>summary{cursor:pointer;min-height:36px;color:var(--text)}.vuoti>.chips{margin-top:8px}
+dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template-columns:minmax(0,1fr)}.confronto{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:8px 24px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}.confronto>.check{grid-column:1/-1}.confronto .testo{max-height:180px;overflow:auto}
+.filtrato .ritratto{width:132px;border-radius:6px;flex:none}.filtrato .origine{color:var(--muted)}

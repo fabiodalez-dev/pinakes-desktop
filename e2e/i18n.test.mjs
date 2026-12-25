@@ -9,12 +9,14 @@ const keys = new Set();
 for (const f of readdirSync(root + 'ui/js')) {
   const s = read('ui/js/' + f);
   all(/\bt\('((?:[^'\\]|\\.)*)'/g, s).forEach(k => keys.add(k));
-  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
+  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS|ROWS) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
   for (const m of s.matchAll(/fixed\(\[(.*?)\]/g)) all(/'([^']*)'/g, m[1]).forEach(k => keys.add(k));
   all(/\|\| '([A-Z]\w+)'/g, s).forEach(k => keys.add(k));
 }
 for (const f of readdirSync(root + 'core/src').filter(f => f.endsWith('.rs'))) {
   const s = read('core/src/' + f);
+  // the words written in what is printed or exported
+  all(/\.say\("([^"]+)"/g, s).forEach(k => keys.add(k));
   // messages are the capitalised sentences given to the two error makers, also through an if
   for (const m of s.matchAll(/(?:Error::new\(\d+,|\(\d{3},|\bbad\(|"avviso":)([^;]{0,400})/g)) all(/"([A-Z][^"\\]*[ ][^"\\]*)"/g, m[1]).filter(k => !/^(SELECT|INSERT|UPDATE|DELETE) /.test(k)).forEach(k => keys.add(k));
 }

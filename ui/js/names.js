@@ -1,8 +1,9 @@
 // Authors and publishers: the whole list, to search and put in order or only to look at, and a page for each one.
-import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, put, ROLES, shown, sure, t, toast, waitFocus } from './lib.js';
+import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, portrait, put, ROLES, shown, sure, t, toast, waitFocus } from './lib.js';
 import { instead, go, render } from './app.js';
 import { genreOf } from './genres.js';
 import { outside } from './services.js';
+import { askWikipedia, origin } from './authors.js';
 
 const KIND = { autori: ['authors', 'Autori', 'autore', 'Chi ha scritto, tradotto, illustrato o inciso quello che hai.'], editori: ['publishers', 'Editori', 'editore', 'Case editrici, etichette e distributori di quello che hai.'] };
 const looking = () => location.hash.startsWith('#/catalogo/');
@@ -104,12 +105,16 @@ export async function heading(p, look, wish) {
   const facts = [did(x), life(x), x.nazionalita].filter(Boolean).join(', '), words = x.biografia || !look && x.note;
   // how to reach a publisher: only where one manages
   const reach = look || one === 'autore' ? [] : [x.indirizzo, x.telefono, x.email, x.referente_nome && [`${t('Referente')}: ${x.referente_nome}`, x.referente_telefono, x.referente_email].filter(Boolean).join(', '), x.codice_fiscale && `${t('Codice fiscale')}: ${x.codice_fiscale}`].filter(Boolean);
-  const html = h`<section class="filtrato" aria-labelledby="di-chi"><div><p>${one === 'autore' ? wrote(x) ? t('Filtrato per autore') : t('Filtrato per collaboratore') : t('Filtrato per editore')}</p><h2 id="di-chi">${called(k, x)}</h2>${facts ? h`<p>${facts}</p>` : ''}${reach.map(r => h`<p>${r}</p>`)}${words ? h`<p class="testo breve">${words}</p>` : ''}${words?.length > 260 ? h`<button type="button" class="link" id="di-piu" aria-expanded="false">${t('Leggi tutto')}</button>` : ''}
-      ${!p[other] && near.items.length > 1 ? h`<div class="vicini" role="group" aria-label="${other === 'editore' ? t('Pubblicato da') : t('Autori pubblicati')}">${near.items.slice(0, 12).map(o => h`<a class="chip" href="#${base}?${one}=${id}&${other}=${o.id}">${o.pseudonimo || o.nome} <small>${count(o.n)}</small></a>`)}</div>` : ''}</div>
-    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
+  const from = one === 'autore' ? origin(x) : [];
+  const html = h`<section class="filtrato" aria-labelledby="di-chi">${x.ritratto ? h`<img class="ritratto" src="${portrait(x)}" alt="${t('Ritratto di {n}', { n: x.nome })}">` : ''}<div><p>${one === 'autore' ? wrote(x) ? t('Filtrato per autore') : t('Filtrato per collaboratore') : t('Filtrato per editore')}</p><h2 id="di-chi">${called(k, x)}</h2>${facts ? h`<p>${facts}</p>` : ''}${reach.map(r => h`<p>${r}</p>`)}${words ? h`<p class="testo breve">${words}</p>` : ''}${words?.length > 260 ? h`<button type="button" class="link" id="di-piu" aria-expanded="false">${t('Leggi tutto')}</button>` : ''}
+      ${from.length ? h`<p class="origine"><small>${from.map((s, i) => h`${i ? '. ' : ''}${s}`)}</small></p>` : ''}${!p[other] && near.items.length > 1 ? h`<div class="vicini" role="group" aria-label="${other === 'editore' ? t('Pubblicato da') : t('Autori pubblicati')}">${near.items.slice(0, 12).map(o => h`<a class="chip" href="#${base}?${one}=${id}&${other}=${o.id}">${o.pseudonimo || o.nome} <small>${count(o.n)}</small></a>`)}</div>` : ''}</div>
+    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`${one === 'autore' ? h`<button type="button" class="b" id="wiki">${icon('rete')}${t('Cerca su Wikipedia')}</button>` : ''}${x.ritratto ? h`<button type="button" class="b" id="di-foto">${icon('foto')}${t('Togli il ritratto')}</button>` : ''}<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
   const wire = el => {
     $('#di-mod', el)?.addEventListener('click', async () => { if (await edit(k, x)) render(); });
     $('#di-via', el)?.addEventListener('click', async () => { if (await remove(k, [x])) go('/archivio/' + k); });
+    const wait = async (b, f) => { b.disabled = true; try { await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
+    $('#wiki', el)?.addEventListener('click', e => wait(e.currentTarget, () => askWikipedia(x)));
+    $('#di-foto', el)?.addEventListener('click', async e => { const b = e.currentTarget; if (await sure(t('Togliere il ritratto?'), t('Puoi cercarlo di nuovo quando vuoi.'), t('Togli'))) wait(b, async () => { await api('PUT', `/authors/${id}`, { ritratto: '' }); render(); }); });
     $('#di-piu', el)?.addEventListener('click', e => { const on = $('.filtrato .testo', el).classList.toggle('breve'); e.target.setAttribute('aria-expanded', String(!on)); e.target.textContent = on ? t('Leggi tutto') : t('Riduci'); });
   };
   return { html, wire };
