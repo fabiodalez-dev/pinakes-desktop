@@ -5,6 +5,7 @@ import { length, shelfGrid, track } from './books.js';
 import { photoMoment, span } from './diary.js';
 import { neighbours } from './catalogue.js';
 import { handle, paint } from './motion.js';
+import { links, votes } from './services.js';
 
 const to = q => '#/catalogo?' + new URLSearchParams(q);
 const DIARY = { disco: 'Diario di ascolto', audiolibro: 'Diario di ascolto', dvd: 'Diario di visione' };
@@ -54,10 +55,10 @@ export async function view(el, m) {
       <div class="dire">${kind !== 'libro' || b.genere_percorso.length ? h`<p class="ramo">${join([...(kind === 'libro' ? [] : [h`<a href="${to(media)}">${t(MEDIA[kind])}</a>`]), ...b.genere_percorso.map(g => h`<a href="${to({ ...media, genere: g.id })}">${g.nome}</a>`)])}</p>` : ''}
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
         ${first.length ? h`<p class="firme autori">${join(first.map(a => who(a, media)))}</p>` : ''}
-        ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}
+        ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
         <ul class="segni"><li>${state(b)}${out ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
     <div class="corpo"><article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
-      <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}</aside></article>
+      <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
     ${shelfOf(t('Nella collana {n}', { n: b.collana }), inSeries)}${author ? shelfOf(t('Altro di {n}', { n: author.pseudonimo || author.nome }), others) : ''}</div>`);
   paint(b);
   handle(el);

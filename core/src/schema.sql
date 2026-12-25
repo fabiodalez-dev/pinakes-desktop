@@ -108,3 +108,16 @@ CREATE TABLE foto (
 CREATE INDEX foto_libro ON foto(libro_id);
 CREATE INDEX foto_prestito ON foto(prestito_id);
 CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL) WITHOUT ROWID;
+-- The number the item has on other sites: IMDb, Discogs, MusicBrainz...
+CREATE TABLE identificatori (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  schema TEXT NOT NULL, valore TEXT NOT NULL,
+  PRIMARY KEY (libro_id, schema)
+) WITHOUT ROWID;
+CREATE INDEX i_identificatori ON identificatori(schema, valore);
+-- What others think of it, with the day it was read.
+CREATE TABLE valutazioni (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  fonte TEXT NOT NULL, valore REAL NOT NULL, scala REAL NOT NULL, voti INTEGER, letto_il TEXT NOT NULL,
+  PRIMARY KEY (libro_id, fonte)
+) WITHOUT ROWID;

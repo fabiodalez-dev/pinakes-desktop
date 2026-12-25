@@ -1,0 +1,157 @@
+// The other sites: votes and pages of a film, what a record is worth, the collection of Discogs, who is asked.
+// TMDB, OMDb and Discogs answer only to a key: the answers here are made up, in the form their documentation gives.
+const { test, expect } = require('./lib.js');
+test.describe.configure({ mode: 'serial' });
+let film;
+const opened = app => app.addInitScript(() => { window.usciti = []; window.open = u => { window.usciti.push(u); return null; }; });
+
+test('without keys the page of a film says how to have the votes, and nothing is asked', async ({ app, lib }) => {
+  film = (await lib.api('POST', '/books', { titolo: 'la dolce vita', tipo_media: 'dvd', autori: [{ nome: 'Federico Fellini' }] })).id;
+  await app.open(`/libro/${film}`);
+  await expect(app.locator('#critica')).toContainText('Con una chiave gratuita di OMDb');
+  await expect(app.locator('#voti, #altrove, #mercato')).toHaveCount(0);
+  await app.open('/aggiungi?tipo=dvd');
+  await expect(app.getByRole('link', { name: 'Aggiungi la chiave' })).toHaveAttribute('href', '#/impostazioni');
+});
+test('the keys are set one by one in the settings', async ({ app }) => {
+  await app.open('/impostazioni');
+  for (const [id, name, field] of [['tmdb', 'TMDB', 'Chiave di TMDB'], ['omdb', 'OMDb', 'Chiave di OMDb']]) {
+    const card = app.locator('.servizio', { has: app.getByRole('heading', { name }) });
+    for (const [stato, word] of [['rifiutato', 'Chiave rifiutata'], ['finito', 'Finito per oggi'], ['ok', 'Collegato']]) {
+      await app.route(`**/api/settings/${id}`, r => r.fulfill({ json: { stato } }));
+      await card.getByLabel(field).fill('prova');
+      await card.getByRole('button', { name: 'Salva e prova' }).click();
+      await expect(card.locator('.stato')).toHaveText(word);
+      await app.unroute(`**/api/settings/${id}`);
+    }
+  }
+  await expect(app.locator('#crediti img[alt=TMDB]')).toBeVisible();
+  await expect(app.locator('#crediti')).toContainText('non è approvato né certificato da TMDB');
+});
+test('the votes are read, and shown in both areas with the page of each', async ({ app }) => {
+  await opened(app);
+  await app.open(`/libro/${film}`);
+  await app.getByRole('button', { name: 'Leggi i voti' }).click();
+  await expect(app.locator('.critica li')).toHaveText(['8,0IMDb', '95%Rotten Tomatoes', '93Metacritic']);
+  await expect(app.getByRole('button', { name: 'Aggiorna i voti' })).toBeVisible();
+  await app.open(`/scheda/${film}`);
+  await expect(app.locator('.critica b')).toHaveText(['8,0', '95%', '93']);
+  await expect(app.locator('main')).toContainText('Letti da OMDb il');
+  await expect(app.locator('main').locator('input, select, textarea, form, a[href^="#/libro/"]')).toHaveCount(0);
+  // the site opens outside: this page stays where it is
+  await app.locator('.critica a').first().click();
+  await app.locator('aside').getByRole('link', { name: 'Letterboxd' }).click();
+  expect(await app.evaluate(() => window.usciti)).toEqual(['https://www.imdb.com/title/tt0053779/', 'https://letterboxd.com/film/la-dolce-vita/']);
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${film}$`));
+});
+test('films go in the order of their vote, only where there are films', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Senza voto', tipo_media: 'dvd' });
+  await lib.api('POST', '/books', { titolo: 'Un libro' });
+  await app.open('/catalogo');
+  await expect(app.locator('[name=sort] option[value=imdb]')).toHaveCount(0);
+  await app.open('/catalogo?media=dvd');
+  await app.locator('[name=sort]').selectOption('imdb');
+  await expect(app).toHaveURL(/sort=imdb/);
+  await expect(app.locator('.volume b')).toHaveText(['la dolce vita', 'Senza voto']);
+});
+test('the number of a page is corrected by pasting its address', async ({ app }) => {
+  await app.open(`/libro/${film}/modifica`);
+  await expect(app.getByLabel('IMDb')).toHaveValue('tt0053779');
+  await expect(app.getByLabel('Discogs')).toBeHidden();
+  await app.getByLabel('Letterboxd').fill('https://example.org/altro');
+  await app.getByRole('button', { name: 'Salva', exact: true }).click();
+  await expect(app.getByLabel('Letterboxd')).toHaveAttribute('aria-invalid', 'true');
+  await app.getByLabel('Letterboxd').fill('');
+  await app.getByLabel('Rotten Tomatoes').fill('https://www.rottentomatoes.com/m/1000001_prova');
+  await app.getByRole('button', { name: 'Salva', exact: true }).click();
+  await expect(app.locator('#altrove a')).toHaveCount(5);
+  await expect(app.locator('#altrove').getByRole('link', { name: 'Rotten Tomatoes' })).toHaveAttribute('href', 'https://www.rottentomatoes.com/m/1000001_prova');
+  await expect(app.locator('.critica li')).toHaveCount(3);
+});
+test('with its key a film comes from TMDB, with the votes at once', async ({ app, lib }) => {
+  for (const b of (await lib.api('GET', '/books?media=dvd')).items) await lib.api('DELETE', `/books/${b.id}`);
+  await app.open('/aggiungi?tipo=dvd');
+  await app.locator('main [name=q]').fill('la dolce vita');
+  await app.locator('main [name=q]').press('Enter');
+  await app.locator('#ris').getByRole('button').first().click();
+  await expect(app.locator('.trovato')).toContainText('Marcello Mastroianni, Anita Ekberg');
+  await expect(app.locator('.trovato')).toContainText('TMDB');
+  await app.waitForTimeout(600);
+  await app.getByRole('button', { name: 'Aggiungi alla biblioteca' }).click();
+  await app.toast('Aggiunto: La dolce vita');
+  const b = (await lib.api('GET', '/books?media=dvd')).items[0];
+  await app.open(`/scheda/${b.id}`);
+  await expect(app.locator('.critica b')).toHaveText(['8,0', '95%', '93']);
+  await expect(app.locator('.racconto')).toContainText('sette notti e sette albe. (TMDB)');
+});
+test('the collection of Discogs comes in, page after page, with copies and wants', async ({ app, lib }) => {
+  await app.open('/scambio');
+  await expect(app.locator('#discogs')).toContainText('Serve il token di Discogs.');
+  await lib.api('PUT', '/settings', { discogs_token: 'prova' });
+  await app.open('/scambio');
+  const box = app.locator('#discogs');
+  await box.getByRole('button', { name: 'Leggi il mio account' }).click();
+  await expect(box).toContainText('La collezione: 3');
+  await box.getByLabel('Poi cerca copertine e tracce').uncheck();
+  await box.getByRole('button', { name: 'Importa' }).click();
+  await expect(box).toContainText('Importazione finita. Nuovi: 3, completati: 0, già a posto: 0.');
+  const all = (await lib.api('GET', '/books?media=disco&sort=titolo')).items.map(b => [b.titolo, b.copie_totali, b.is_desiderata]);
+  expect(all.sort()).toEqual([['Disco Due', 1, 0], ['Disco Tre', 0, 1], ['Disco Uno', 2, 0]]);
+});
+test('an import cut short says so and goes on from there', async ({ app }) => {
+  await app.open('/scambio');
+  const box = app.locator('#discogs');
+  await box.getByRole('button', { name: 'Leggi il mio account' }).click();
+  await box.getByLabel('Poi cerca copertine e tracce').uncheck();
+  await app.route('**/api/import/discogs?*pagina=2*', r => r.fulfill({ status: 502, json: { error: 'Discogs non risponde.' } }));
+  await box.getByRole('button', { name: 'Importa' }).click();
+  await expect(box.locator('.avviso')).toHaveClass(/male/);
+  await app.unroute('**/api/import/discogs?*pagina=2*');
+  await box.getByRole('button', { name: 'Riprendi' }).click();
+  await expect(box).toContainText('Importazione finita. Nuovi: 0');
+});
+test('what a record is worth is read when asked, and a price becomes its value', async ({ app, lib }) => {
+  const id = (await lib.api('GET', '/books?q=Disco%20Uno')).items[0].id;
+  await app.open(`/libro/${id}`);
+  await expect(app.locator('#mercato dl')).toHaveCount(0);
+  await app.getByRole('button', { name: 'Guarda quanto vale' }).click();
+  await expect(app.locator('#mercato dl')).toContainText('4,25 su 5, da 18 persone');
+  await expect(app.locator('#mercato dl')).toContainText('4, da 12,50');
+  await expect(app.locator('#mercato')).toContainText('Dati forniti da Discogs');
+  await app.getByRole('button', { name: /Segna 14,00.* come valore/ }).click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', `/books/${id}`)).value).toBe(14);
+});
+test('a service is turned off in the settings, and stays off', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  await app.getByRole('group', { name: 'Film' }).getByLabel('OMDb').uncheck();
+  await app.getByRole('group', { name: 'Dischi' }).getByLabel('Deezer').uncheck();
+  await app.locator('form').getByRole('button', { name: 'Salva', exact: true }).click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', '/settings')).servizi_spenti).toBe('deezer,omdb');
+  await app.open('/impostazioni');
+  await expect(app.getByLabel('Deezer')).not.toBeChecked();
+  await expect(app.getByLabel('MusicBrainz')).toBeChecked();
+  const b = (await lib.api('GET', '/books?media=dvd')).items[0];
+  await app.open(`/libro/${b.id}`);
+  await expect(app.locator('#voti')).toHaveCount(0);
+  await expect(app.locator('.critica li')).toHaveCount(3);
+});
+test('the new pages stand on a narrow window', async ({ app, lib }) => {
+  await app.setViewportSize({ width: 390, height: 800 });
+  const f = (await lib.api('GET', '/books?media=dvd')).items[0].id, d = (await lib.api('GET', '/books?media=disco')).items[0].id;
+  for (const p of [`/scheda/${f}`, `/libro/${f}`, `/libro/${f}/modifica`, `/scheda/${d}`, `/libro/${d}`, '/scambio', '/impostazioni']) {
+    await app.open(p);
+    expect(await app.evaluate(() => document.documentElement.scrollWidth), p).toBeLessThanOrEqual(390);
+  }
+});
+test('going to something far down a page moves the page, never the menu', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { servizi_spenti: '' });
+  const d = (await lib.api('GET', '/books?q=Disco%20Uno')).items[0].id;
+  for (const [p, s] of [['/scambio', '#dove'], [`/libro/${d}`, '#mercato']]) {
+    await app.setViewportSize({ width: 1280, height: 600 });
+    await app.open(p);
+    await app.locator(s).evaluate(x => x.scrollIntoView({ block: 'center' }));
+    expect(await app.evaluate(() => [document.documentElement.scrollTop, document.body.scrollTop, Math.round(document.querySelector('#side').getBoundingClientRect().top)]), p).toEqual([0, 0, 0]);
+  }
+});

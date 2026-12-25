@@ -1,6 +1,6 @@
 //! Records and films. Discogs (with the owner's token) and MusicBrainz know records, Deezer lends
 //! a cover, Wikidata and Wikipedia know films.
-use crate::{isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys}, text, Error, Res};
+use crate::{isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys}, services, text, tmdb, Error, Res};
 use serde_json::{json, Map, Value};
 
 type Book = Map<String, Value>;
@@ -28,9 +28,15 @@ fn credited(b: &mut Book, names: impl Iterator<Item = String>) {
     }
 }
 
+/// Keeps the numbers the item has on other sites, when they look like one.
+fn numbered(b: &mut Book, all: &[(&str, String)]) {
+    let good: Map<String, Value> = all.iter().filter(|(_, v)| v != "0").filter_map(|(k, v)| Some((k.to_string(), json!(services::number(k, v)?)))).collect();
+    if !good.is_empty() { b.insert("identificatori".into(), Value::Object(good)); }
+}
+
 // ---- Discogs ---------------------------------------------------------------
 
-fn discogs(web: &dyn Fetch, path: &str, token: &str) -> Got<Option<Value>> {
+pub(crate) fn discogs(web: &dyn Fetch, path: &str, token: &str) -> Got<Option<Value>> {
     get_json(web, &format!("https://api.discogs.com{path}"), Some(("Authorization", &format!("Discogs token={token}")))).map_err(|e| if e == "HTTP 401" { "token".into() } else { e })
 }
 /// Discogs numbers people who share a name: "Prince (2)".
@@ -77,6 +83,7 @@ pub fn from_discogs(r: &Value) -> Option<Book> {
     if let Some(e) = list(&r["identifiers"]).filter(|i| i["type"] == "Barcode").find_map(|i| isbn::normalize_ean(s(&i["value"]))) { b.insert("ean".into(), json!(e)); }
     let img = list(&r["images"]).find(|i| i["type"] == "primary").or(r["images"].get(0));
     put(&mut b, "copertina_url", img.map(|i| s(&i["uri"])).unwrap_or(""));
+    numbered(&mut b, &[("discogs_release", r["id"].to_string()), ("discogs_master", r["master_id"].to_string())]);
     b.contains_key("titolo").then_some(b)
 }
 
@@ -127,6 +134,7 @@ pub fn from_musicbrainz(r: &Value) -> Option<Book> {
     if total > 0 { b.insert("durata_minuti".into(), json!((total + 30) / 60)); }
     if let Some(e) = isbn::normalize_ean(s(&r["barcode"])) { b.insert("ean".into(), json!(e)); }
     if r["cover-art-archive"]["front"] == true { put(&mut b, "copertina_url", format!("https://coverartarchive.org/release/{}/front-500", s(&r["id"]))); }
+    numbered(&mut b, &[("mb_release", s(&r["id"]).into()), ("mb_gruppo", s(&r["release-group"]["id"]).into())]);
     b.contains_key("titolo").then_some(b)
 }
 
@@ -172,6 +180,17 @@ const WD: &str = "https://www.wikidata.org/w/api.php?format=json&action=";
 fn ids(e: &Value, p: &str) -> Vec<String> {
     let c: Vec<&Value> = list(&e["claims"][p]).filter(|c| c["rank"] != "deprecated").collect();
     c.iter().filter_map(|c| c["mainsnak"]["datavalue"]["value"]["id"].as_str()).map(String::from).collect()
+}
+/// The first good value of a property that is a word: the preferred one, else one not deprecated.
+fn word(e: &Value, p: &str) -> Option<String> {
+    let of = |rank: &str| list(&e["claims"][p]).filter(|c| c["rank"] == rank).find_map(|c| c["mainsnak"]["datavalue"]["value"].as_str().map(String::from));
+    of("preferred").or_else(|| of("normal"))
+}
+/// The pages of the same film on the other sites.
+fn elsewhere(b: &mut Book, q: &str, e: &Value) {
+    let w = |p: &str| word(e, p).unwrap_or_default();
+    let tmdb = word(e, "P4947").map(|n| format!("movie/{n}")).or_else(|| word(e, "P4983").map(|n| format!("tv/{n}"))).unwrap_or_default();
+    numbered(b, &[("wikidata", q.into()), ("imdb", w("P345")), ("tmdb", tmdb), ("rotten", w("P1258")), ("metacritic", w("P1712")), ("letterboxd", w("P6127"))]);
 }
 fn first_year(e: &Value) -> Option<i64> {
     list(&e["claims"]["P577"]).filter_map(|c| c["mainsnak"]["datavalue"]["value"]["time"].as_str()?.get(1..5)?.parse().ok()).min()
@@ -226,6 +245,7 @@ fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
     let long = &e["claims"]["P2047"][0]["mainsnak"]["datavalue"]["value"];
     if let Some(m) = s(&long["amount"]).trim_start_matches('+').parse::<f64>().ok().filter(|_| s(&long["unit"]).ends_with("Q7727")) { b.insert("durata_minuti".into(), json!(m.round() as i64)); }
     b.insert("tipo_media".into(), json!("dvd"));
+    elsewhere(&mut b, q, e);
     // the plot comes from Wikipedia, in the reader's language when there is one
     for l in [l, "en"] {
         let page = s(&e["sitelinks"][format!("{l}wiki")]["title"]);
@@ -237,6 +257,21 @@ fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
         break;
     }
     Ok(b.contains_key("titolo").then_some(b))
+}
+
+/// A film as TMDB tells it, with what only Wikidata has: the country in the reader's language, the other sites.
+fn film_of_tmdb(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Got<Option<Book>> {
+    let Some(mut b) = tmdb::one(web, which, l, key)? else { return Ok(None) };
+    let q = s(&b["identificatori"]["wikidata"]).to_string();
+    // it is an addition: the film is already there without it
+    if let Some(w) = (!q.is_empty()).then(|| film(web, &q, l).ok().flatten()).flatten() {
+        for (k, v) in w {
+            if k == "identificatori" {
+                for (k, v) in v.as_object().unwrap() { b["identificatori"].as_object_mut().unwrap().entry(k.clone()).or_insert(v.clone()); }
+            } else { b.entry(k).or_insert(v); }
+        }
+    }
+    Ok(Some(b))
 }
 
 // ---- one door --------------------------------------------------------------
@@ -256,9 +291,10 @@ fn answer(web: &dyn Fetch, b: Option<Book>, from: &str) -> Res<Value> {
 fn none() -> Error {
     Error::new(404, "Nessun catalogo conosce questo codice. Prova a cercare il titolo, o inserisci i dati a mano.")
 }
-fn down(e: String) -> Error {
+pub(crate) fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
     if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
+    if e == "tmdb" { return Error::new(502, "TMDB rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
 }
 
@@ -341,8 +377,27 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
         Some(("musicbrainz", i)) if re!(r"\A[0-9a-f-]{36}\z").is_match(i) => answer(web, get_json(web, &format!("{MB}/{i}?inc=artists+labels+recordings+release-groups+genres&fmt=json"), None).map_err(down)?.as_ref().and_then(from_musicbrainz), "MusicBrainz"),
         Some(("deezer", i)) if re!(r"\A\d{1,15}\z").is_match(i) => answer(web, get_json(web, &format!("{DZ}/album/{i}"), None).map_err(down)?.as_ref().and_then(from_deezer), "Deezer"),
         Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata"),
+        Some(("tmdb", i)) if services::number("tmdb", i).is_some() => {
+            let t = keys.tmdb.as_deref().ok_or_else(none)?;
+            answer(web, film_of_tmdb(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }, t).map_err(down)?, "TMDB")
+        }
         _ => Err(none()),
     }
+}
+
+/// The same item asked by the number already written down: there is no edition to guess.
+/// A catalogue that cannot answer now is an error, not an item without a number.
+pub fn by_number(web: &dyn Fetch, numbers: &Value, keys: &Keys) -> Res<Option<Value>> {
+    let mut busy = None;
+    for (k, r) in [("tmdb", "tmdb"), ("discogs_release", "discogs"), ("mb_release", "musicbrainz"), ("wikidata", "wikidata")] {
+        let Some(n) = numbers[k].as_str() else { continue };
+        match by_ref(web, &format!("{r}:{n}"), keys) {
+            Ok(v) => return Ok(Some(v)),
+            Err(e) if e.status == 404 => {}
+            Err(e) => { busy.get_or_insert(e); }
+        }
+    }
+    busy.map_or(Ok(None), Err)
 }
 
 /// Puts the item itself before its covers: whoever searches for a title alone finds many artists under it,
@@ -380,13 +435,21 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
     }
     let l = if keys.lingua.is_empty() { "it" } else { keys.lingua.as_str() };
     if kind == "dvd" {
+        let mut warn = Value::Null;
+        if let Some(t) = &keys.tmdb {
+            match tmdb::search(web, &q, l, t) {
+                Ok(v) if !v.is_empty() => return Ok(json!({ "items": v })),
+                Err(e) if e == "tmdb" => warn = json!("TMDB rifiuta la chiave: controllala nelle impostazioni."),
+                _ => {}
+            }
+        }
         // films, series, short, animated and documentary films
         let d = wikidata(web, &format!("query&list=search&srlimit=12&srsearch={}", enc(&format!("{q} haswbstatement:P31=Q11424|P31=Q5398426|P31=Q24862|P31=Q202866|P31=Q93204|P31=Q506240|P31=Q29168811|P31=Q1259759")))).map_err(down)?;
         let found: Vec<String> = list(&d["query"]["search"]).map(|x| s(&x["title"]).to_string()).filter(|i| i.starts_with('Q')).collect();
         let e = entities(web, &found, "labels%7Cclaims", l).map_err(down)?;
         let by: Vec<String> = found.iter().filter_map(|i| ids(&e[i], "P57").into_iter().next()).collect();
         let names = entities(web, &by, "labels", l).map_err(down)?;
-        return Ok(json!({ "items": found.iter().filter(|i| !label(&e[*i], l).is_empty()).map(|i| json!({ "rif": format!("wikidata:{i}"), "titolo": label(&e[i], l), "autore": ids(&e[i], "P57").first().map(|d| label(&names[d], l)), "anno": first_year(&e[i]), "fonte": "Wikidata" })).collect::<Vec<_>>() }));
+        return Ok(json!({ "avviso": warn, "items": found.iter().filter(|i| !label(&e[*i], l).is_empty()).map(|i| json!({ "rif": format!("wikidata:{i}"), "titolo": label(&e[i], l), "autore": ids(&e[i], "P57").first().map(|d| label(&names[d], l)), "anno": first_year(&e[i]), "fonte": "Wikidata" })).collect::<Vec<_>>() }));
     }
     let (mut out, mut failed) = (vec![], None);
     if let Some(t) = &keys.discogs {

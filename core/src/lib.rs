@@ -18,6 +18,9 @@ mod pictures;
 mod routes;
 pub mod scrape;
 pub mod search;
+pub mod services;
+mod discogs;
+pub mod tmdb;
 pub mod tidy;
 pub mod diary;
 

@@ -119,3 +119,15 @@ fn a_library_of_0_1_8_keeps_its_loans_and_begins_its_diary() {
     let c = l.get("/api/copies")["items"][0].clone();
     assert_eq!(shape(&l.1.join("copie").join(c["nome"].as_str().unwrap())), shape(&f));
 }
+
+#[test]
+fn a_library_of_0_2_0_has_room_for_numbers_and_votes() {
+    let f = fixtures().join("library-0.2.0.db");
+    let (l, new) = (opened_from(&f), lib());
+    let live = l.1.join("biblioteca.db");
+    assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
+    let (was, is) = (all(&f), all(&live));
+    for (t, rows) in &was { assert_eq!(rows, &is[t], "{t}"); }
+    assert!(is["identificatori"].is_empty() && is["valutazioni"].is_empty());
+    assert_eq!(l.put("/api/books/2", serde_json::json!({ "identificatori": { "imdb": "tt0053779" } }))["identificatori"]["imdb"], "tt0053779");
+}

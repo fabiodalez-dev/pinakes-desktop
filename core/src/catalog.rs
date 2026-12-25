@@ -364,6 +364,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             }
         }
     }
+    if let Some(n) = b.get("identificatori").filter(|n| n.is_object()) { crate::services::save_numbers(c, id, n)?; }
     reindex(c, id)?;
     if old.is_none() || ["stato_lettura", "date_started", "date_read", "rating"].iter().any(|k| b.contains_key(*k)) {
         crate::diary::follow(c, id, old.as_ref(), b.contains_key("rating"))?;
@@ -451,6 +452,9 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
     if !b["deleted_at"].is_null() {
         return Err(Error::new(404, "Libro non trovato."));
     }
+    b["identificatori"] = crate::services::numbers(c, id)?;
+    b["collegamenti"] = json!(crate::services::links(&b["identificatori"]));
+    b["valutazioni"] = json!(crate::services::votes(c, id)?);
     b["genere_percorso"] = json!(rows(c, "WITH RECURSIVE t(id, nome, parent_id, n) AS (SELECT id, nome, parent_id, 0 FROM generi WHERE id = ?1 UNION ALL SELECT g.id, g.nome, g.parent_id, n + 1 FROM generi g JOIN t ON g.id = t.parent_id WHERE n < 20) SELECT id, nome FROM t ORDER BY n DESC", &[b["genere_id"].as_i64().map(Sql::Integer).unwrap_or(Sql::Null)])?);
     Ok(b)
 }
@@ -533,6 +537,7 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
         "autore" => format!("l.ordine_autore = '', l.ordine_autore {desc}, l.ordine_titolo, l.id"),
         "anno" => format!("l.anno_pubblicazione IS NULL, l.anno_pubblicazione {desc}, l.ordine_titolo, l.id"),
         "voto" => format!("l.rating IS NULL, l.rating {desc}, l.ordine_titolo, l.id"),
+        "imdb" => format!("(SELECT valore FROM valutazioni v WHERE v.libro_id = l.id AND v.fonte = 'imdb') IS NULL, (SELECT valore FROM valutazioni v WHERE v.libro_id = l.id AND v.fonte = 'imdb') {desc}, l.ordine_titolo, l.id"),
         "letto" => format!("l.date_read IS NULL, l.date_read {desc}, l.id"),
         "collana" => format!("col.nome IS NULL, in_ordine(col.nome) {desc}, CASE WHEN l.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(l.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(l.numero_serie AS REAL) {desc}, l.numero_serie {desc}, l.id"),
         "posizione" => format!("l.posizione_id IS NULL, in_ordine(posizione) {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),

@@ -872,7 +872,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

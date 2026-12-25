@@ -10,9 +10,11 @@ const APART: &str = "non_doppioni";
 
 /// Items with a gap a catalogue could fill. Those asked lately are only counted, unless `all`.
 pub fn incomplete(c: &Connection, all: bool) -> Res<Value> {
+    // a film without votes is one more thing to fill, for who has the key that reads them
+    let votes = db::setting(c, "omdb_key")?.is_some_and(|k| !k.is_empty()) && !crate::services::is_off(&db::setting(c, crate::services::OFF)?.unwrap_or_default(), "omdb");
     let since = (chrono::Local::now().date_naive() - chrono::Duration::days(REST)).to_string();
-    let v: Vec<(i64, bool)> = c.prepare("SELECT id, coalesce(cercato_il > ?1, 0) FROM libri l WHERE deleted_at IS NULL AND (copertina IS NULL OR anno_pubblicazione IS NULL OR titolo IN (isbn13, isbn10, ean) OR (descrizione IS NULL AND tracce IS NULL) OR NOT EXISTS (SELECT 1 FROM libri_autori WHERE libro_id = l.id) OR NOT EXISTS (SELECT 1 FROM libri_editori WHERE libro_id = l.id)) ORDER BY id")?
-        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let v: Vec<(i64, bool)> = c.prepare("SELECT id, coalesce(cercato_il > ?1, 0) FROM libri l WHERE deleted_at IS NULL AND ((?2 AND tipo_media = 'dvd' AND NOT EXISTS (SELECT 1 FROM valutazioni v WHERE v.libro_id = l.id)) OR copertina IS NULL OR anno_pubblicazione IS NULL OR titolo IN (isbn13, isbn10, ean) OR (descrizione IS NULL AND tracce IS NULL) OR NOT EXISTS (SELECT 1 FROM libri_autori WHERE libro_id = l.id) OR NOT EXISTS (SELECT 1 FROM libri_editori WHERE libro_id = l.id)) ORDER BY id")?
+        .query_map(params![since, votes], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let ids: Vec<i64> = v.iter().filter(|x| all || !x.1).map(|x| x.0).collect();
     Ok(json!({ "recenti": v.len() - ids.len(), "ids": ids }))
 }
@@ -93,6 +95,9 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
             "proprietario", "dedica", "durata_minuti", "interpreti", "sottotitoli", "classificazione_eta", "codice_regione", "tracce", "numero_catalogo", "paese", "autori", "editori"] {
             if !has(&set, k) && !empty(&o[k]) { set.insert(k.into(), o[k].clone()); }
         }
+        for (k, v) in o["identificatori"].as_object().into_iter().flatten() {
+            if mine["identificatori"][k].is_null() && set.get("identificatori").is_none_or(|s| s[k].is_null()) { set.entry("identificatori").or_insert(json!({}))[k] = v.clone(); }
+        }
         for k in ["preferito", "firmata", "non_prestare"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
         if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
     }
@@ -101,6 +106,10 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     for o in &others {
         let id = o["id"].as_i64();
         for t in ["prestiti", "letture", "appunti", "foto"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        // the votes are of the film: they follow it only when both are the same one
+        if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
+            c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;
+        }
         catalog::delete(c, id.unwrap_or(0))?;
     }
     set.insert("is_desiderata".into(), json!(!owned as i64));

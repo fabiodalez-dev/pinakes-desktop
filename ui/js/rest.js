@@ -1,5 +1,6 @@
 import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render, restart } from './app.js';
+import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
@@ -189,6 +190,7 @@ export async function files(el) {
   put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
     <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing, Goodreads o StoryGraph.')}</p><br>
       <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
+    ${discogsBox(s)}
     <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. Le cerco nei cataloghi per codice o per titolo, senza toccare quello che hai scritto tu.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
     <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')}</p><button class="b p" id="esp">${t('Esporta')}</button></div>
       <div class="riquadro"><h2>${t('Copia di sicurezza')}</h2><p>${t('Un solo file con libri, copertine e prestiti. Tienilo su un altro disco.')} ${s.ultimo_backup ? t('Ultima copia: {d}', { d: day(s.ultimo_backup) }) : t('Non ne hai ancora fatta una.')}</p><div class="azioni"><button class="b p" id="bk">${t('Salva una copia')}</button>${native ? h`<button class="b" id="rip">${t('Ripristina una copia')}</button>` : h`<label class="b" id="rip"><input type="file" class="sr" accept=".zip">${t('Ripristina una copia')}</label>`}</div></div></section>
@@ -199,6 +201,7 @@ export async function files(el) {
   const box = $('#ant', el), drop = $('#imp', el);
   $('#mod', el).onclick = () => save('/export?formato=modello').catch(fail);
   $('#tutti', el)?.addEventListener('click', () => complete(todo.ids));
+  wireDiscogs(el, complete);
   $('input', drop).onchange = e => { if (e.target.files[0]) preview(e.target.files[0]); e.target.value = ''; };
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('sopra'); };
   drop.ondragleave = () => drop.classList.remove('sopra');
@@ -259,11 +262,14 @@ export async function settings(el) {
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
         ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token lo interrogo per primo.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
+        ${service('tmdb', 'TMDB', t('Film e serie: trama, interpreti, locandina ed età consigliata nella tua lingua. Con la chiave lo interrogo per primo.'), s.tmdb_key, h`${field('tmdb_key', t('Chiave di TMDB'), s.tmdb_key, { help: t('È gratuita per uso personale: vanno bene sia la chiave API sia il token di lettura.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di TMDB'))}
+        ${service('omdb', 'OMDb', t('I voti di IMDb, Rotten Tomatoes e Metacritic nella scheda di ogni film.'), s.omdb_key, h`${field('omdb_key', t('Chiave di OMDb'), s.omdb_key, { help: t('È gratuita, fino a mille richieste al giorno: arriva per email.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Chiedi la chiave sul sito di OMDb'))}
         ${service('google', 'Google Books', t('Libri: dati, descrizioni e copertine, anche di edizioni recenti.'), s.google_key, h`${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('È gratuita: si crea nella console di Google Cloud, attivando Books API.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Google'))}
         ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un tuo server, come il plugin API Book Scraper di Pinakes web. Lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Al posto di {isbn} metto il codice. Se non c’è, lo aggiungo in fondo come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('La mando nell’intestazione X-API-Key. Lasciala vuota se il server non la chiede.'), attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
-      <h2>${t('Sempre attivi, senza account')}</h2><dl class="fonti">${[[t('Libri'), 'Servizio Bibliotecario Nazionale (SBN), Open Library, BnF, DNB, Libris, Library of Congress, K10plus, BIBSYS'], [t('Dischi'), 'MusicBrainz, Deezer'], [t('Film'), 'Wikidata, Wikipedia'], [t('Copertine'), 'Open Library, Goodreads, Amazon, Cover Art Archive, Deezer']].map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></fieldset>
+      ${switches((s.servizi_spenti || '').split(','))}</fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
+    ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself
@@ -277,7 +283,7 @@ export async function settings(el) {
     b.disabled = false;
   };
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
-  const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
+  const SITE = { discogs: 'https://www.discogs.com/settings/developers', tmdb: 'https://www.themoviedb.org/settings/api', omdb: 'https://www.omdbapi.com/apikey.aspx', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
   $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
   $$('[data-prova]', el).forEach(b => b.onclick = async () => {
     const card = b.closest('.servizio'), inputs = $$('input', card), note = $('.esito', card), mark = $('.stato', card), show = (c, w) => { mark.className = 'stato ' + c; mark.textContent = w; };
@@ -287,13 +293,13 @@ export async function settings(el) {
       await api('PUT', '/settings', v); Object.assign(s, v);
       const r = await get('/settings/' + b.dataset.prova), k = r.stato, got = [r.titolo && t('titolo'), r.descrizione && t('descrizione'), r.copertina && t('copertina')].filter(Boolean);
       if (r.codice && k in SAID) { note.hidden = false; note.textContent = k === 'ok' && got.length ? t('Per {c} ha dato: {n}.', { c: r.codice, n: got.join(', ') }) : t(SAID[k], { c: r.codice }); }
-      show(...{ sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
+      show(...{ sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], finito: ['fuori', t('Finito per oggi')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
     } catch (x) { showError(b.form, x); }
     b.disabled = false;
   });
   $('form', el).onsubmit = async e => {
     e.preventDefault();
-    const v = values(e.target), fresh = v.discogs_token?.trim() && v.discogs_token.trim() !== s.discogs_token;
+    const v = { ...values(e.target), servizi_spenti: turnedOff(e.target) }, fresh = v.discogs_token?.trim() && v.discogs_token.trim() !== s.discogs_token;
     try {
       await api('PUT', '/settings', v); await restart(); toast(t('Salvato.'));
       // a wrong token is told here, not at the next record

@@ -13,7 +13,8 @@ pub struct Page {
 pub type Key<'a> = Option<(&'a str, &'a str)>;
 
 pub trait Fetch: Send + Sync {
-    /// `key` is a header (name, value) for services that want one.
+    /// `key` is a header (name, value) for services that want one. A name that begins with "?" is a piece of the
+    /// address instead, added only as the request leaves: no log, error or recorded name ever holds it.
     fn get(&self, url: &str, key: Key) -> Result<Page, String>;
     /// The same, waiting for as many seconds as said: a server of one's own may be slow.
     fn get_within(&self, url: &str, key: Key, _secs: u64) -> Result<Page, String> {
@@ -84,7 +85,11 @@ impl Web {
         for turn in 0..5 {
             allowed(&u)?;
             self.wait_turn(u.host_str().unwrap_or(""));
-            let mut rq = self.0.get(u.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
+            let mut to = u.clone();
+            if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) {
+                if u.host_str().map(String::from) == origin && u.scheme() == "https" { to.query_pairs_mut().append_pair(n, k); }
+            }
+            let mut rq = self.0.get(to.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
             if let Some(n) = secs {
                 rq = rq.config().timeout_global(Some(Duration::from_secs(n))).build();
             }
@@ -93,9 +98,9 @@ impl Web {
                 if u.host_str().map(String::from) != origin || u.scheme() != "https" {
                     return Err("redirect not allowed".into());
                 }
-                rq = rq.header(n, k);
+                if !n.starts_with('?') { rq = rq.header(n, k); }
             }
-            let mut r = rq.call().map_err(|e| e.to_string())?;
+            let mut r = rq.call().map_err(|e| match key { Some((_, k)) => e.to_string().replace(k, "…"), None => e.to_string() })?;
             let status = r.status().as_u16();
             // MusicBrainz says "busy" now and then, and is not a moment later
             if status == 503 && turn < 2 && u.host_str() == Some("musicbrainz.org") {
@@ -117,15 +122,16 @@ impl Web {
         Err("too many redirects".into())
     }
 
-    /// The services that ask for one request a second get one a second, however many books are waiting.
+    /// The services that ask for a pause between two requests get it, however many books are waiting.
     fn wait_turn(&self, host: &str) {
-        if !["musicbrainz.org", "api.discogs.com"].contains(&host) {
+        let pause = crate::services::pause(host);
+        if pause == 0 {
             return;
         }
         let at = {
             let mut m = self.1.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();
-            let at = m.get(host).map(|t| *t + Duration::from_millis(1100)).filter(|t| *t > now).unwrap_or(now);
+            let at = m.get(host).map(|t| *t + Duration::from_millis(pause)).filter(|t| *t > now).unwrap_or(now);
             m.insert(host.into(), at);
             at
         };
@@ -421,6 +427,7 @@ pub fn open_library(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
     }
     put(&mut b, "sottotitolo", ol_text(&e["subtitle"]));
     let work = e["works"][0]["key"].as_str().filter(|k| re!(r"\A/works/OL\d+W\z").is_match(k)).and_then(|k| get_json(web, &format!("{B}{k}.json"), None).ok().flatten()).unwrap_or(Value::Null);
+    if let Some(w) = e["works"][0]["key"].as_str().and_then(|k| crate::services::number("ol_opera", k.rsplit('/').next()?)) { b.insert("identificatori".into(), json!({ "ol_opera": w })); }
     let mut people: Vec<&str> = e["authors"].as_array().into_iter().flatten().filter_map(|a| a["key"].as_str()).collect();
     if people.is_empty() {
         people = work["authors"].as_array().into_iter().flatten().filter_map(|a| a["author"]["key"].as_str()).collect();
@@ -703,6 +710,8 @@ pub struct Keys {
     /// Language of the interface: films have a title in each.
     pub lingua: String,
     pub google: Option<String>,
+    pub tmdb: Option<String>,
+    pub omdb: Option<String>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
     /// Seconds the server is waited for.

@@ -1,12 +1,12 @@
 # Handoff
 
-For whoever takes this project over, person or agent, without having seen how it was made. Written on 25 December 2026, at version 0.2.0. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
+For whoever takes this project over, person or agent, without having seen how it was made. Written on 25 December 2026, at version 0.3.0. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
 
 ## In one minute
 
 - **What it is.** Pinakes Desktop, a personal library for the computer at home: books, records, films, shelves, labels, loans, wishes, reading. It is the home edition of [Pinakes](https://github.com/fabiodalez-dev/Pinakes), a library system for the web in PHP, rewritten in Rust.
-- **Where it is.** Repository `fabiodalez-dev/pinakes-desktop` (private), folder `/Users/fabio/Documents/GitHub/pinakes-desktop`. It is complete on its own: it shares no files with the web project and needs none of them to build, test or release.
-- **Where the web project is.** Repository `fabiodalez-dev/Pinakes` (public), folder `/Users/fabio/Documents/GitHub/biblioteca`. It has its own rules, in its `CLAUDE.md` and `updater.md`: do not carry the habits of one over to the other, releases above all.
+- **Where it is.** Repository `fabiodalez-dev/pinakes-desktop` (public since 25 December 2026). It is complete on its own: it shares no files with the web project and needs none of them to build, test or release.
+- **Where the web project is.** Repository `fabiodalez-dev/Pinakes` (public). It has its own rules, in its `CLAUDE.md` and `updater.md`: do not carry the habits of one over to the other, releases above all.
 - **State.** Working and released for macOS (Apple silicon and Intel), Windows and Linux. See "Where things stand" for what is not finished.
 
 ## What was asked
@@ -44,9 +44,9 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 
 A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`, whose commands have tests of their own on Tauri's mock window. The ones that open a system dialog (`save`, `backup`, `restore`, `choose_folder`) are not covered by any.
 
-In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `diary.rs` readings, notes and photographs; `tidy.rs` duplicates and names to merge; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
+In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `services.rs` the register of the services (hosts, pauses, keys, switches), the numbers an item has on other sites and the votes; `tmdb.rs` films and series; `discogs.rs` prices and the import of an account; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `diary.rs` readings, notes and photographs; `tidy.rs` duplicates and names to merge; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
 
-In `ui/js`: `app.js` the pages and the menu, `catalogue.js` the whole collection and `view.js` one item, both without the menu and only to look at, `books.js` the collection and the page that manages a book, `diary.js` readings, notes and photographs on it, `tidy.js` what is to be sorted out and adding many at a time, `rest.js` the other pages, `lib.js` the shared pieces.
+In `ui/js`: `app.js` the pages and the menu, `catalogue.js` the whole collection and `view.js` one item, both without the menu and only to look at, `books.js` the collection and the page that manages a book, `diary.js` readings, notes and photographs on it, `tidy.js` what is to be sorted out and adding many at a time, `services.js` votes, links, Discogs and the switches, `rest.js` the other pages, `lib.js` the shared pieces.
 
 ## Working on it
 
@@ -101,7 +101,7 @@ The macOS runners for Apple silicon sometimes never start and the job ends as `c
 - **No open port, no account, no telemetry.** The application goes out only to ask the catalogues.
 - **A change that cannot be undone makes a copy first** (`copies::make`), and stops if the copy fails. The copy of the day is made before the first change of any kind, and a failure there is only logged. Copies hold no pictures: a cover file is deleted only when no copy names it.
 - **Personal keys never leave the computer in a backup, and are never taken from one.** The same holds for the address of the user's own catalogue: a backup made by someone else could otherwise send the key somewhere else.
-- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So a change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, now 3: version 2 added the order of names and titles, version 3 the readings, notes, photographs and the fields of loans and copies. A copy of the library is set aside before it is updated, and `core/tests/update.rs` does it on libraries written by the earlier versions.
+- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So a change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, now 4: version 4 added the numbers on other sites and the votes, version 2 added the order of names and titles, version 3 the readings, notes, photographs and the fields of loans and copies. A copy of the library is set aside before it is updated, and `core/tests/update.rs` does it on libraries written by the earlier versions.
 - **Import never erases.** An empty cell changes nothing, and the catalogues fill in only what is missing. The web version differs on purpose.
 - **The export for the web is two files, to be imported in order.** No single format of Pinakes web carries everything. Covers do not travel: the web looks them up again by ISBN.
 - **The requests to the catalogues carry the public address of Pinakes** (`https://github.com/fabiodalez-dev/Pinakes`), with the owner's consent. Without a contact address Wikidata allows about ten requests a minute.
@@ -117,6 +117,16 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Catalogue.** `ui/js/catalogue.js`, the front page. Short filters come with `/overview`; authors, publishers, series and genres are asked to `/overview/<filter>` when their box is opened, sixty at a time, narrowed by what is typed. Going back from an item finds the same covers at the same height.
 - **Looking and managing.** Covers lead to `#/scheda/<id>` (`view.js`) in the first area and to `#/libro/<id>` in the second. `neighbours` in `catalogue.js` gives the item before and after, in the order the catalogue was last seen in.
 - **Overview.** `catalog::overview` counts every choice under the other filters, never under its own, so a choice can be changed without removing it first. The selection lives in the address (`#/?media=disco&stato=letto`), and the collection opens on the same one.
+
+## The other services (0.3.0)
+
+- **The keys are the user's.** None is in the program. TMDB takes the long token in a header, the short key only in the address; OMDb only in the address. A key whose name begins with `?` is added in `scrape.rs` as the request leaves, on the first host only, and is taken out of any error.
+- **A service switched off** (`servizi_spenti`) is behind `services::Chosen`, which answers for it as if it knew nothing. Every lookup goes through `web(app)` in `routes.rs`: a new one must too.
+- **Votes** stay in the library with the day they were read; they are read again with the rest after a week, or with their button. Without a number on IMDb the film is looked for by title, and taken only if the director or the year agree; one marked *to be checked again* waits for its owner.
+- **Prices of Discogs are never kept**, only shown when asked: their terms limit what may be stored, and I could not read them in full. Only the owner's own choice, *Set as the value*, writes one.
+- **The import of Discogs** is one request per page of a hundred; the page carries `visti`, how many times each record was met, so two copies on two pages are two copies.
+- **The answers of TMDB, OMDb and Discogs in the tests are made up** from their documentation, since they answer only to a key. They were never tried with a real one.
+- The owner asked to remove no source for now. To be weighed one day: Deezer's terms on copies, Goodreads read from its pages, the pictures of Amazon.
 
 ## Traps already met
 
@@ -139,11 +149,11 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 Not finished or not verified:
 
-- **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. For 0.2.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
-- **Discogs with a real token** was never tried: only the owner can enter theirs. A wrong one is refused correctly, and the good answers are tested on recorded data.
+- **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. For 0.2.0 and 0.3.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
+- **Discogs, TMDB and OMDb with a real key** were never tried: only the owner can enter theirs. A wrong one is refused correctly.
 - **The dialogs of the system** (choosing a file or a folder, saving a backup) were never pressed in the real window, nor were two restores at the same instant.
 - **StoryGraph**: its columns are written from what is published about them, and were never tried on a file somebody really exported.
-- **Updates**: the program says when there is a newer version, only if the releases are public. It does not install it: a signed updater needs the repository to be public.
+- **Updates**: the program says when there is a newer version. It does not install it: that needs a signed updater, which can be made now that the repository is public.
 - **The catalogues** are asked for real once a week by `sources.yml`. On 25 December 2026 K10plus was not answering.
 
 In the web project, born from this work:

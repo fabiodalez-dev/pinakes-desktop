@@ -8,6 +8,7 @@ There is no server, no account and no database to install. The application opens
 
 - **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
 - **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
+- **More, with keys of your own.** Films and series from TMDB in your language; the votes of IMDb, Rotten Tomatoes and Metacritic through OMDb; your whole Discogs collection and wantlist, with the prices of each record. All these keys are free for personal use. Every service can be switched off in the settings.
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
 - **An area to browse, an area to manage.** The first is the front page of the library: covers that turn, a large search that takes ISBNs too, filters by author, publisher, genre, series, place, language, decade, reading and rating, and a page for each item with nothing to fill in. The second has the menu and every tool. A switch in the top right corner goes from one to the other.
 - **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
@@ -73,6 +74,12 @@ The tests use recorded answers of the catalogues and need no network. [docs/TEST
 ## Taking it over
 
 [docs/HANDOFF.md](docs/HANDOFF.md) tells what was asked, what was done and why, how to release, and what is still open.
+
+## Sources
+
+<img src="ui/tmdb.svg" alt="TMDB" width="150">
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Film ratings are read through [OMDb](https://www.omdbapi.com) (CC BY-NC 4.0). This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. IMDb, Rotten Tomatoes and Metacritic are trademarks of their owners, with whom this project has no affiliation.
 
 ## License
 
