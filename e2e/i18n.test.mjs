@@ -9,7 +9,7 @@ const keys = new Set();
 for (const f of readdirSync(root + 'ui/js')) {
   const s = read('ui/js/' + f);
   all(/\bt\('((?:[^'\\]|\\.)*)'/g, s).forEach(k => keys.add(k));
-  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
+  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS|GAPS|EVENT) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
   for (const m of s.matchAll(/fixed\(\[(.*?)\]/g)) all(/'([^']*)'/g, m[1]).forEach(k => keys.add(k));
   all(/\|\| '([A-Z]\w+)'/g, s).forEach(k => keys.add(k));
 }

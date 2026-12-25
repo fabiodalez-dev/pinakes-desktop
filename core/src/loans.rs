@@ -106,7 +106,7 @@ pub fn renew(c: &Connection, ids: &[i64], b: &Value) -> Res<Value> {
     let to = written(b, "scadenza")?;
     let days = b["giorni"].as_i64().or_else(|| word(b, "giorni").and_then(|s| s.parse().ok()));
     if to.is_none() && !days.is_some_and(|d| (1..=3650).contains(&d)) { return Err(bad("Valore non valido.", "giorni")); }
-    let (mut done, mut left, mut waited) = (vec![], vec![], vec![]);
+    let (mut done, mut left, mut waited, mut why) = (vec![], vec![], vec![], None);
     for id in ids {
         let x = one(c, *id)?;
         let old = x["data_scadenza"].as_str();
@@ -114,14 +114,18 @@ pub fn renew(c: &Connection, ids: &[i64], b: &Value) -> Res<Value> {
             let from = old.and_then(date).unwrap_or_default().max(date(&today()).unwrap_or_default());
             from.checked_add_days(Days::new(days.unwrap_or(0) as u64)).unwrap_or(from).format("%Y-%m-%d").to_string()
         } };
-        let why = if !x["data_restituzione"].is_null() { "Il prestito è già chiuso." } else if old.is_some_and(|o| *new <= *o) || *new < *x["data_prestito"].as_str().unwrap_or("") { "La nuova data deve venire dopo quella di adesso." } else { "" };
-        if !why.is_empty() { left.push(json!({ "id": id, "titolo": x["titolo"], "errore": why })); continue; }
-        noted(c, *id, old, &new)?;
-        c.execute("UPDATE prestiti SET data_scadenza = ? WHERE id = ?", params![new, id])?;
-        if x["attesa"].as_i64().unwrap_or(0) > 0 { waited.push(x["titolo"].clone()); }
-        done.push(json!({ "id": id, "scadenza": new }));
+        if !x["data_restituzione"].is_null() { why = Some(bad("Il prestito è già chiuso.", "scadenza")); }
+        else if old.is_some_and(|o| *new <= *o) || *new < *x["data_prestito"].as_str().unwrap_or("") { why = Some(bad("La nuova data deve essere successiva a quella attuale.", "scadenza")); }
+        else {
+            noted(c, *id, old, &new)?;
+            c.execute("UPDATE prestiti SET data_scadenza = ? WHERE id = ?", params![new, id])?;
+            if x["attesa"].as_i64().unwrap_or(0) > 0 { waited.push(x["titolo"].clone()); }
+            done.push(json!({ "id": id, "scadenza": new }));
+            continue;
+        }
+        left.push(json!({ "id": id, "titolo": x["titolo"], "errore": why.as_ref().map(|e| e.msg.clone()) }));
     }
-    if done.is_empty() { return Err(bad(left.first().and_then(|x| x["errore"].as_str()).unwrap_or("Nessun prestito selezionato."), "scadenza")); }
+    if done.is_empty() { return Err(why.unwrap_or_else(|| bad("Nessun prestito selezionato.", "scadenza"))); }
     Ok(json!({ "rinnovati": done, "saltati": left, "attesi": waited }))
 }
 /// Takes back the last time the day was moved.
@@ -177,10 +181,10 @@ pub fn book(c: &Connection, b: &Value) -> Res<i64> {
     if l["non_prestare"] == 1 { return Err(Error::new(409, "Hai segnato di non prestarlo: per farlo, toglilo dalla scheda.")); }
     let who = match b["persona_id"].as_i64() { Some(i) => people::get(c, i)?["id"].as_i64().unwrap_or(i), None => people::named(c, b["persona"].as_str().unwrap_or(""))? };
     people::reach(c, who, word(b, "contatto").as_deref())?;
-    if c.query_row("SELECT EXISTS (SELECT 1 FROM prestiti WHERE libro_id = ? AND persona_id = ? AND data_restituzione IS NULL)", [item, who], |r| r.get(0))? { return Err(bad("Ce l’ha già questa persona.", "persona")); }
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM prestiti WHERE libro_id = ? AND persona_id = ? AND data_restituzione IS NULL)", [item, who], |r| r.get(0))? { return Err(bad("L’elemento è già in prestito a questa persona.", "persona")); }
     // the wait that ended with a loan is no wait
     c.execute("DELETE FROM prenotazioni WHERE libro_id = ? AND persona_id = ? AND prestito_id IS NOT NULL", [item, who])?;
-    if c.query_row("SELECT EXISTS (SELECT 1 FROM prenotazioni WHERE libro_id = ? AND persona_id = ?)", [item, who], |r| r.get(0))? { return Err(Error::new(409, "Questa persona lo aspetta già.").with(json!({ "field": "persona" }))); }
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM prenotazioni WHERE libro_id = ? AND persona_id = ?)", [item, who], |r| r.get(0))? { return Err(Error::new(409, "Questa persona ha già una prenotazione.").with(json!({ "field": "persona" }))); }
     c.execute("INSERT INTO prenotazioni (libro_id, persona_id, giorno, dal, nota, ordine) VALUES (?1, ?2, ?3, ?4, ?5, (SELECT coalesce(max(ordine), 0) + 1 FROM prenotazioni WHERE libro_id = ?1))", params![item, who, today(), written(b, "dal")?, word(b, "nota")])?;
     Ok(c.last_insert_rowid())
 }
@@ -218,7 +222,7 @@ pub fn borrow(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
     let old = id.map(|i| crate::diary::one(c, "presi", i)).transpose()?.unwrap_or(Value::Null);
     let now = |k: &str| if b.get(k).is_some() { word(b, k) } else { old[k].as_str().map(String::from) };
     let title = now("titolo").ok_or_else(|| bad("Il titolo è obbligatorio.", "titolo"))?;
-    let who = now("persona").ok_or_else(|| bad("Scrivi di chi è.", "persona"))?;
+    let who = now("persona").ok_or_else(|| bad("Indica il proprietario.", "persona"))?;
     let person = match old["persona_id"].as_i64() { Some(p) if b.get("persona").is_none() => p, _ => people::named(c, &who)? };
     let from = now("dal").unwrap_or_else(today);
     let (by, back) = (now("entro"), now("reso"));
@@ -257,7 +261,7 @@ fn words(c: &Connection) -> Res<[&'static str; 14]> {
         Some("fr") => ["Retour prévu", "Réservé", "À rendre", "Reçu de prêt", "Prêté à", "Sorti le", "Retour avant le", "Rendu le", "Exemplaire", "État", "Notes", "Signature de l’emprunteur", "Signature du prêteur", "%d/%m/%Y"],
         Some("de") => ["Rückgabe fällig", "Vorgemerkt", "Zurückzugeben", "Leihschein", "Verliehen an", "Verliehen am", "Rückgabe bis", "Zurückgegeben am", "Exemplar", "Zustand", "Notizen", "Unterschrift des Entleihers", "Unterschrift des Verleihers", "%d.%m.%Y"],
         Some("da") => ["Skal tilbage", "Reserveret", "Skal afleveres", "Lånekvittering", "Udlånt til", "Udlånt den", "Tilbage senest", "Afleveret den", "Eksemplar", "Stand", "Noter", "Låntagers underskrift", "Udlåners underskrift", "%d.%m.%Y"],
-        _ => ["Da riavere", "Prenotato", "Da restituire", "Ricevuta di prestito", "Prestato a", "Uscito il", "Rientro entro il", "Restituito il", "Copia", "Condizioni", "Note", "Firma di chi prende", "Firma di chi presta", "%d/%m/%Y"],
+        _ => ["Scadenza", "Prenotato", "Da restituire", "Ricevuta di prestito", "Prestato a", "Uscito il", "Rientro entro il", "Restituito il", "Copia", "Condizioni", "Note", "Firma di chi prende", "Firma di chi presta", "%d/%m/%Y"],
     })
 }
 /// A calendar for the other programs: what is expected back, what is wanted for a day, what is to be given back.

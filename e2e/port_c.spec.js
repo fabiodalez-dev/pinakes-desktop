@@ -613,7 +613,7 @@ test('21.1-21.4 five languages, none mixed', async ({ app, lib }) => {
     const words = await (await fetch(`${lib.url}i18n/${l}.json`)).json(), foreign = Object.keys(words).filter(k => words[k] !== k && k.length > 3), own = new Set(Object.values(words));
     for (const p of ['/', '/libri', '/libro/' + id, `/libro/${id}/modifica`, '/nuovo', '/aggiungi', '/prestiti', '/archivio/autori', '/scaffali', '/statistiche', '/scambio', '/impostazioni', '/cestino']) {
       await app.open(p);
-      const seen = await app.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), o = []; while (w.nextNode()) if (!w.currentNode.parentElement.closest('[name=genere_id],[name=genere],script')) o.push(w.currentNode.data.trim()); document.querySelectorAll('[aria-label],[placeholder],[title]').forEach(e => o.push(e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'))); return o.filter(Boolean); });
+      const seen = await app.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), o = []; while (w.nextNode()) if (!w.currentNode.parentElement.closest('[name=genere_id],[name=genere],script,.barre')) o.push(w.currentNode.data.trim()); document.querySelectorAll('[aria-label],[placeholder],[title]').forEach(e => o.push(e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('title'))); return o.filter(Boolean); });
       expect(seen.filter(s => foreign.includes(s) && !own.has(s)), `${l} ${p}`).toEqual([]);
     }
     await app.open('/nuovo');

@@ -120,7 +120,7 @@ pub fn delete(c: &Connection, id: i64) -> Res<Value> {
     let p = get(c, id)?;
     // in the bin too: an item put back would be with nobody
     if c.query_row("SELECT EXISTS (SELECT 1 FROM prestiti WHERE persona_id = ? AND data_restituzione IS NULL)", [id], |r| r.get(0))? { return Err(Error::new(409, "Ha ancora qualcosa in prestito: registra prima la restituzione.")); }
-    if c.query_row("SELECT EXISTS (SELECT 1 FROM presi WHERE persona_id = ? AND reso IS NULL)", [id], |r| r.get(0))? { return Err(Error::new(409, "Hai ancora qualcosa di suo: segna prima che l’hai restituito.")); }
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM presi WHERE persona_id = ? AND reso IS NULL)", [id], |r| r.get(0))? { return Err(Error::new(409, "Restano elementi da restituire a questa persona: registra prima la restituzione.")); }
     c.execute("UPDATE prestiti SET persona = ?, contatto = NULL WHERE persona_id = ?", params![p["nome"].as_str(), id])?;
     c.execute("UPDATE presi SET persona = ? WHERE persona_id = ?", params![p["nome"].as_str(), id])?;
     diary::drop_row(c, "persone", id)?;
