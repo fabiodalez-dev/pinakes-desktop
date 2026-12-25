@@ -9,7 +9,7 @@
       { "title": "Pinakes Desktop", "width": 1280, "height": 860, "minWidth": 380, "minHeight": 560, "dragDropEnabled": false, "backgroundThrottling": "disabled" }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: cover: http://cover.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+      "csp": "default-src 'self'; img-src 'self' data: blob: cover: http://cover.localhost libro: http://libro.localhost; media-src 'self' libro: http://libro.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     }
   },
   "bundle": {

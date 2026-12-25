@@ -10,11 +10,13 @@ export async function homeBox(el) {
       ${s.accesa ? h`<div class="azioni"><button type="button" class="b p" id="invita">${icon('telefono')}${t('Fai entrare un dispositivo')}</button><button type="button" class="b" id="parola">${s.password ? t('Cambia la password') : t('Scegli una password')}</button><button type="button" class="b" id="porta">${t('Porta {n}', { n: s.porta })}</button><button type="button" class="b" id="spegni">${t('Spegni')}</button></div><br>
         ${s.indirizzi.length ? h`<p>${t('Indirizzo da scrivere sul telefono:')} ${s.indirizzi.map((u, i) => h`${i ? ', ' : ''}<b class="indirizzo">${u}</b>`)}. ${s.password ? '' : t('Finché non scegli una password si entra solo con il codice QR.')}</p>` : h`<p class="avviso">${t('Questo computer non è collegato a una rete di casa.')}</p>`}
         ${s.dispositivi.length ? h`<div class="tabw"><table class="tab" id="dispositivi"><thead><tr><th>${t('Dispositivo')}</th><th>${t('Ultima visita')}</th><th>${t('Può modificare')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${s.dispositivi.map(d => h`<tr data-id="${d.id}"><td><button type="button" class="link" data-nome>${d.nome}</button></td><td>${moment(d.visto)}</td><td><label class="check"><input type="checkbox" ${d.gestisce ? h`checked` : ''}><span class="sr">${t('{n} può modificare', { n: d.nome })}</span></label></td><td><div class="azioni"><button type="button" class="b" data-via>${t('Togli')}</button></div></td></tr>`)}</tbody></table></div>` : ''}<br>
+        ${checkbox('file', t('Chi guarda può anche leggere e ascoltare i file digitali'), s.file)}
         <p>${t('Se il telefono non riesce ad aprirla, controlla che il computer accetti le connessioni in entrata per Pinakes Desktop: la prima volta il sistema lo chiede.')}</p><p>${t('Funziona finché il programma è aperto. Sulla rete i dati passano in chiaro: tienila accesa a casa, non su una rete pubblica.')}</p>`
     : h`<div class="azioni"><button type="button" class="b p" id="accendi">${icon('telefono')}${t('Accendi')}</button></div>`}`);
     const on = (id, f) => $(id, el)?.addEventListener('click', f);
     on('#accendi', () => send('PUT', '', { accesa: true }));
     on('#spegni', () => send('PUT', '', { accesa: false }));
+    $('[name=file]', el)?.addEventListener('change', e => send('PUT', '', { file: e.target.checked }));
     on('#invita', async () => { await invite(); draw(await get('/net')); });
     on('#parola', async () => {
       let r = null;

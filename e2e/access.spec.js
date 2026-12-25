@@ -1,6 +1,6 @@
 // Every page, with something in it, as somebody who cannot see it or cannot use a mouse would find it.
 const { AxeBuilder } = require('@axe-core/playwright');
-const { test, expect, contrast } = require('./lib.js');
+const { test, expect, contrast, sheet } = require('./lib.js');
 test.use({ actionTimeout: 5000 });
 const ids = {};
 test.describe.configure({ mode: 'serial' });
@@ -37,6 +37,7 @@ const fill = async lib => {
   await lib.api('PUT', `/books/${b.id}`, { tag: ['Estate'], campi: { [own.id]: 12 } });
   await lib.api('POST', '/tags', { nome: 'Regali', colore: 'giallo' });
   await fetch(`${lib.url}api/books/${b.id}/attachments?nome=scontrino.pdf`, { method: 'POST', body: '%PDF-1.4' });
+  for (const n of ['pinocchio.epub', 'dante.pdf']) ids[n] = (await lib.api('POST', '/digital', { libro_id: b.id, percorso: sheet(n) })).id;
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
   const { autori: [a], editori: [e] } = await lib.api('GET', `/books/${b.id}`);
   await lib.api('PUT', `/authors/${a.id}`, await lib.api('GET', `/authors/${a.id}/people/Q12807`));

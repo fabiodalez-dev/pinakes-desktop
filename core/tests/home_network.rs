@@ -86,6 +86,40 @@ fn it_is_shut_until_it_is_opened_and_shut_again() {
 }
 
 #[test]
+fn the_files_are_shut_to_guests_until_the_owner_opens_them() {
+    let (app, dir) = library(18561);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let from = dir.path().join("cartella-privata.pdf");
+    std::fs::copy("tests/fixtures/dante.pdf", &from).unwrap();
+    let bytes = std::fs::read(&from).unwrap();
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Commedia" }))["id"].clone();
+    let f = ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": from, "collega": true }))["id"].clone();
+    let (book, file) = (format!("/api/books/{b}"), format!("/api/digital/{f}/file"));
+    let p = invited(&app, 18561, false);
+    assert!(p.get(&book).1.get("digitali").is_none_or(Value::is_null) && p.get(&file).0 == 403);
+    ask(&app, "PUT", "/api/net", json!({ "file": true }));
+    let l = p.get(&book).1["digitali"].clone();
+    assert!(l[0]["id"] == f && !l.to_string().contains("percorso") && !l.to_string().contains("punto"), "where it is on the computer stays there: {l}");
+    // whole, a part of it, and a part that is not there
+    let raw = |range: &str| wire(18561, &format!("GET {file} HTTP/1.1\r\nHost: 127.0.0.1:18561\r\nCookie: {}\r\n{range}\r\n", p.cookie));
+    let (s, _, v) = raw("");
+    assert!(s == 200 && v == bytes);
+    let (s, h, v) = raw("Range: bytes=5-9\r\n");
+    assert!(s == 206 && v == bytes[5..10] && h.contains(&format!("bytes 5-9/{}", bytes.len())), "{h}");
+    assert_eq!(raw("Range: bytes=99999999-\r\n").0, 416);
+    // who only reads changes nothing, and nobody from outside points at a file of the computer
+    for (m, u, b) in [("DELETE", format!("/api/digital/{f}"), json!({})), ("PUT", format!("/api/digital/{f}"), json!({ "nome": "x" })), ("POST", "/api/digital/arrivals".into(), json!({})), ("GET", "/api/digital".into(), Value::Null)] {
+        assert_eq!(p.send(m, &u, b).0, 403, "{m} {u}");
+    }
+    let m = invited(&app, 18561, true);
+    assert_eq!(m.send("POST", "/api/digital", json!({ "libro_id": b, "percorso": "/etc/hosts" })).0, 403);
+    assert_eq!(m.send("POST", "/api/digital/arrivals", json!({})).0, 201);
+    ask(&app, "PUT", "/api/net", json!({ "file": false }));
+    assert_eq!(p.get(&file).0, 403);
+}
+
+#[test]
 fn a_stranger_gets_nothing() {
     let (app, _dir) = library(18474);
     ask(&app, "POST", "/api/books", json!({ "titolo": "Segreto" }));

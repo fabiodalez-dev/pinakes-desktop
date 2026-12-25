@@ -527,6 +527,7 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
     b["tag"] = json!(crate::tags::of(c, id)?);
     b["campi"] = crate::fields::of(c, id)?;
     b["documenti"] = json!(crate::attachments::of(c, id)?);
+    b["digitali"] = json!(crate::digital::of(c, id)?);
     b["esemplari"] = json!(crate::exemplars::list(c, id)?);
     b["collegamenti"] = json!(crate::services::links(&b["identificatori"], b["isbn13"].as_str().or(b["isbn10"].as_str())));
     b["valutazioni"] = json!(crate::services::votes(c, id)?);

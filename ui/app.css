@@ -477,3 +477,5 @@ fieldset details>summary{cursor:pointer;min-height:36px;color:var(--ink);font-we
 .vuoti{margin-top:14px}.vuoti>summary{cursor:pointer;min-height:36px;color:var(--text)}.vuoti>.chips{margin-top:8px}
 dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template-columns:minmax(0,1fr)}.confronto{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:8px 24px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}.confronto>.check{grid-column:1/-1}.confronto .testo{max-height:180px;overflow:auto}
 .filtrato .ritratto{width:132px;border-radius:6px;flex:none}.filtrato .origine{color:var(--muted)}
+/* files to read and listen to: the buttons go below the name when there is no room beside it */
+[data-file]{flex-wrap:wrap}[data-file]>div:first-child{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}

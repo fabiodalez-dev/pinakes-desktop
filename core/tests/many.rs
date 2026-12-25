@@ -15,7 +15,7 @@ fn photo(w: u32, h: u32, as_: image::ImageFormat) -> Vec<u8> {
     out.into_inner()
 }
 fn cover(l: &Lib, at: &str) -> (String, Vec<u8>) {
-    match l.0.handle(Req::new("GET", at, vec![])) { Reply::File { mime, bytes, .. } => (mime, bytes), Reply::Json(s, v) => panic!("{at}: {s} {v}") }
+    match l.0.handle(Req::new("GET", at, vec![])) { Reply::File { mime, bytes, .. } => (mime, bytes), Reply::Json(s, v) => panic!("{at}: {s} {v}"), Reply::Disk { .. } => panic!("{at}") }
 }
 
 #[test]

@@ -6,7 +6,7 @@ struct Lib { app: App, dir: tempfile::TempDir }
 impl Lib {
     fn new() -> Lib { let dir = tempfile::tempdir().unwrap(); Lib { app: App::open(dir.path()).unwrap(), dir } }
     fn raw(&self, m: &str, p: &str, b: Vec<u8>) -> (u16, Value) {
-        match self.app.handle(Req::new(m, &format!("/api{p}"), b)) { Reply::Json(s, v) => (s, v), Reply::File { name, mime, bytes } => (200, json!({ "name": name, "mime": mime, "n": bytes.len() })) }
+        match self.app.handle(Req::new(m, &format!("/api{p}"), b)) { Reply::Json(s, v) => (s, v), Reply::File { name, mime, bytes } => (200, json!({ "name": name, "mime": mime, "n": bytes.len() })), Reply::Disk { .. } => panic!("{p}") }
     }
     fn go(&self, m: &str, p: &str, b: Value) -> (u16, Value) { self.raw(m, p, b.to_string().into_bytes()) }
     fn get(&self, p: &str) -> Value { let (s, v) = self.raw("GET", p, vec![]); assert_eq!(s, 200, "{p}: {v}"); v }

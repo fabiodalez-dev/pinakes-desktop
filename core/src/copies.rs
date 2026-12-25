@@ -2,7 +2,7 @@
 //!
 //! A copy holds the database without the personal keys. The covers are not repeated: a picture that a copy still
 //! names stays in its folder until no copy needs it.
-use crate::{catalog, db, exchange, App, Error, Res};
+use crate::{catalog, db, digital, exchange, App, Error, Res};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::{Path, PathBuf}, time::{Duration, SystemTime}};
@@ -122,6 +122,12 @@ pub fn named(app: &App) -> Res<HashSet<String>> {
     Ok(v)
 }
 
+/// Shows each copy to `see`. It fails if one of them cannot be read.
+pub fn each(app: &App, mut see: impl FnMut(&Connection) -> Res<()>) -> Res<()> {
+    for x in all(&app.dir) { see(&open(&app.dir.join(DIR).join(&x.name))?)?; }
+    Ok(())
+}
+
 fn sweep(app: &App, c: &Connection) -> Res<()> {
     let mut used = named(app)?;
     covers(c, &mut used)?;
@@ -130,7 +136,7 @@ fn sweep(app: &App, c: &Connection) -> Res<()> {
         // a picture just written may belong to a book that is being saved
         if old && f.path().is_file() && !used.contains(&*f.file_name().to_string_lossy()) { crate::pictures::remove(app, &f.file_name().to_string_lossy()); }
     }
-    Ok(())
+    digital::sweep(app, c)
 }
 
 fn open(p: &Path) -> Res<Connection> {
@@ -232,7 +238,10 @@ pub fn external(app: &App, now: bool) -> Res<Value> {
         return Err(Error::new(422, "La cartella delle copie non è raggiungibile.").with(json!({ "detail": to.display().to_string() })));
     }
     let file = to.join(format!("{EXTERNAL}{today}.zip"));
-    exchange::backup_to(app, &file)?;
+    // the digital files never change under their name: beside the copies there is one of each, not one for every week
+    let whole = digital::in_copies(&app.db())?;
+    if whole { exchange::mirror(app, &to.join(digital::DIR))?; }
+    exchange::backup_with(app, &file, false)?;
     let c = app.db();
     for k in ["ultima_copia_esterna", "ultimo_backup"] { db::set_setting(&c, k, &catalog::today())?; }
     drop(c);

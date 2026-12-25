@@ -163,6 +163,18 @@ CREATE TABLE allegati (
   file TEXT NOT NULL UNIQUE, nome TEXT NOT NULL, dimensione INTEGER NOT NULL, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
 );
 CREATE INDEX allegati_libro ON allegati(libro_id);
+-- What is read or heard on a screen: more than one file for an item, which may be on the shelf as well. `posto` is a name in
+-- the folder of the library, or the whole path of a file that stays where it is. `punto` is where the reading got to.
+CREATE TABLE digitali (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  posto TEXT NOT NULL, collegato INTEGER NOT NULL DEFAULT 0 CHECK (collegato IN (0,1)),
+  nome TEXT NOT NULL, formato TEXT NOT NULL, dimensione INTEGER NOT NULL, impronta TEXT NOT NULL,
+  protetto INTEGER NOT NULL DEFAULT 0 CHECK (protetto IN (0,1)), durata INTEGER,
+  punto TEXT, fatto REAL CHECK (fatto IS NULL OR fatto BETWEEN 0 AND 1), letto_il TEXT, secondi INTEGER NOT NULL DEFAULT 0,
+  seduta_id INTEGER REFERENCES sedute(id) ON DELETE SET NULL, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX digitali_libro ON digitali(libro_id);
+CREATE INDEX digitali_impronta ON digitali(impronta);
 -- Who borrows. The key is the name without capitals and accents: the same name is the same person.
 CREATE TABLE persone (
   id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL CHECK (trim(nome) <> ''), chiave TEXT NOT NULL UNIQUE,

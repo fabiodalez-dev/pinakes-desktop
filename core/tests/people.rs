@@ -166,7 +166,7 @@ fn labels_and_cards_with_either_code() {
 }
 
 fn told(l: &Lib, q: &str) -> (String, Vec<u8>) {
-    match l.0.handle(Req::new("GET", &format!("/api/export/loans?{q}"), vec![])) { Reply::File { name, bytes, .. } => (name, bytes), Reply::Json(s, v) => panic!("{s} {v}") }
+    match l.0.handle(Req::new("GET", &format!("/api/export/loans?{q}"), vec![])) { Reply::File { name, bytes, .. } => (name, bytes), Reply::Json(s, v) => panic!("{s} {v}"), Reply::Disk { .. } => panic!() }
 }
 
 #[test]

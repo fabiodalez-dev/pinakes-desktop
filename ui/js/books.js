@@ -6,6 +6,7 @@ import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere, world
 import { dropPhotos, waiting } from './camera.js';
 import { copySection, wireCopies } from './exemplars.js';
 import { groupSection, putDialog, wireGroups } from './groups.js';
+import { digitalSection, wireDigital } from './digital.js';
 import { attachSection, ownBox, ownFilters, ownInputs, ownRows, ownValues, tagDialog, tagLine, wireAttachments } from './mine.js';
 import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
@@ -257,7 +258,7 @@ export async function show(el, m) {
         ${b.review ? h`<br><h3>${t('Recensione')}</h3><p class="testo">${b.review}</p>` : ''}${b.private_comment ? h`<br><h3>${t('Note')}</h3><p class="testo">${b.private_comment}</p>` : ''}</section>`}
       ${b.is_desiderata ? '' : h`<section class="blocco" id="posto"><h2>${t('Dove si trova')}</h2>${b.posizione ? h`<p><a class="link" href="#/scaffali/${b.posizione_id}">${place(b)}</a></p>` : h`<p>${shelves.length ? t('Scegli la mensola dove lo tieni.') : t('Crea il primo posto: stanza, scaffale e mensola.')}</p>`}
         <div class="barra">${shelves.length ? h`<label><span class="sr">${t('Posizione')}</span><select name="posizione_id"><option value="">${t('Nessuna')}</option>${shelves.map(s => h`<option value="${s.id}" ${s.id === b.posizione_id ? h`selected` : ''}>${shelf(s)}</option>`)}</select></label>` : ''}<button class="b" id="npos">${icon('piu')}${t('Nuova posizione')}</button>${b.posizione ? h`<button class="b" id="mpos">${icon('matita')}${t('Modifica posizione')}</button>` : ''}</div></section>`}
-      ${copySection(b)}${groupSection(b)}${attachSection(b)}
+      ${copySection(b)}${groupSection(b)}${digitalSection(b)}${attachSection(b)}
       ${sittings(b, diary)}${diarySections(b, diary)}
       ${tracks.length ? h`<section class="blocco"><h2>${t('Tracce')}</h2><ol class="tracce">${tracks.map(track)}</ol></section>` : ''}
       ${b.descrizione ? h`<section class="blocco"><h2>${t('Descrizione')}</h2><p class="testo">${b.descrizione}</p></section>` : ''}
@@ -305,7 +306,7 @@ export async function show(el, m) {
   $('#cop', el).onclick = () => coverDialog(b);
   $('#copiala', el).onclick = () => cardDialog(b);
   $('#immagine', el)?.addEventListener('click', () => pictureDialog(b, diary).catch(fail));
-  wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireDiary(el, b, diary); wireSittings(el, b, diary); wireElsewhere(el, b, render); wireAttachments(el, b, render);
+  wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireDiary(el, b, diary); wireSittings(el, b, diary); wireElsewhere(el, b, render); wireDigital(el, b, render); wireAttachments(el, b, render);
   $('#tag button', el).onclick = async () => { try { if (await tagDialog([id], b.tag)) { toast(t('Salvato.')); render(); } } catch (e) { fail(e); } };
 }
 function coverDialog(b) {

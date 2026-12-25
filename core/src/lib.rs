@@ -47,6 +47,11 @@ pub mod markdown;
 pub mod diary;
 pub mod reading;
 mod near;
+pub mod markup;
+pub mod ebook;
+pub mod pdf;
+pub mod audio;
+pub mod digital;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};
@@ -119,6 +124,8 @@ impl Req {
 pub enum Reply {
     Json(u16, Value),
     File { name: String, mime: String, bytes: Vec<u8> },
+    /// A file on the disk, which may be large: whoever carries it reads it a piece at a time.
+    Disk { name: String, mime: String, path: PathBuf },
 }
 
 pub struct App {
@@ -147,6 +154,7 @@ impl App {
     }
     pub fn with(dir: &Path, web: Box<dyn scrape::Fetch>) -> Res<App> {
         std::fs::create_dir_all(dir.join("copertine"))?;
+        std::fs::create_dir_all(dir.join(digital::DIR))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
         Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default() })
     }

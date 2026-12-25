@@ -14,7 +14,7 @@ type Lib<'a> = State<'a, Arc<App>>;
 fn answer(r: Reply) -> Value {
     match r {
         Reply::Json(status, body) => json!({ "status": status, "body": body }),
-        Reply::File { .. } => json!({ "status": 400, "body": { "error": "file" } }),
+        _ => json!({ "status": 400, "body": { "error": "file" } }),
     }
 }
 
@@ -43,6 +43,13 @@ fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<Stri
             let Some(dest) = app.dialog().file().set_file_name(&name).blocking_save_file() else { return Ok(None) };
             let dest = dest.into_path().map_err(|e| e.to_string())?;
             std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+            Ok(Some(dest.display().to_string()))
+        }
+        Reply::Disk { name, path, .. } => {
+            let Some(dest) = app.dialog().file().set_file_name(&name).blocking_save_file() else { return Ok(None) };
+            let dest = dest.into_path().map_err(|e| e.to_string())?;
+            // a file saved over itself would be emptied
+            if dest.canonicalize().ok() != path.canonicalize().ok() { std::fs::copy(&path, &dest).map_err(|e| e.to_string())?; }
             Ok(Some(dest.display().to_string()))
         }
         Reply::Json(_, v) => Err(v["error"].as_str().unwrap_or("export").to_string()),
@@ -88,8 +95,7 @@ fn backup(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<String>, Value> 
 fn restore(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<Value>, Value> {
     let Some(from) = app.dialog().file().add_filter("ZIP", &["zip"]).blocking_pick_file() else { return Ok(None) };
     let from = from.into_path().map_err(|e| refused(&lib, "restore", Error::new(500, &e.to_string())))?;
-    let run = || pinakes_core::exchange::restore(&lib, std::io::BufReader::new(std::fs::File::open(&from)?));
-    run().map(Some).map_err(|e| refused(&lib, "restore", e))
+    pinakes_core::exchange::restore_file(&lib, &from).map(Some).map_err(|e| refused(&lib, "restore", e))
 }
 
 fn refused(lib: &App, what: &str, e: Error) -> Value {
@@ -101,6 +107,13 @@ fn refused(lib: &App, what: &str, e: Error) -> Value {
 #[tauri::command(async)]
 fn choose_folder(app: tauri::AppHandle) -> Option<String> {
     app.dialog().file().blocking_pick_folder()?.into_path().ok().map(|p| p.display().to_string())
+}
+
+/// Files of this computer, by where they are: large ones are never carried through the page. None when cancelled.
+#[tauri::command(async)]
+fn choose_files(app: tauri::AppHandle, kinds: Vec<String>) -> Vec<String> {
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    app.dialog().file().add_filter(kinds.join(", "), &kinds).blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.display().to_string()).collect()
 }
 
 /// Shows the folder of the data in the file manager.
@@ -142,6 +155,18 @@ fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), S
     if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
     show(&app, &format!("pinakes-allegato-{id}"), &name, &bytes)
 }
+/// A digital file, with the program this computer has for it: a copy of the ones kept here, the very file when it is only linked.
+#[tauri::command(async)]
+fn open_digital(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+    let (name, path, linked) = pinakes_core::digital::file(&lib, id).map_err(|e| e.msg)?;
+    let to = if linked { path } else {
+        let dir = std::env::temp_dir().join(format!("pinakes-digitale-{id}"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::copy(&path, dir.join(&name)).map_err(|e| e.to_string())?;
+        dir.join(name)
+    };
+    app.opener().open_path(to.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
 fn show(app: &tauri::AppHandle, dir: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     let dir = std::env::temp_dir().join(dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -163,6 +188,29 @@ fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
     }.unwrap()
 }
 
+/// What the page asks through `libro:`: the digital files and what is inside them, and nothing else. A player asks for a part
+/// at a time; the answer is held in memory, so a part is never large.
+fn digital(lib: &App, uri: &http::Uri, range: &str) -> http::Response<Vec<u8>> {
+    const PART: u64 = 4 << 20;
+    let path = format!("/api{}", uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
+    let no = |s: u16| http::Response::builder().status(s).body(vec![]).unwrap();
+    if !path.starts_with("/api/digital/") { return no(404); }
+    let head = |mime: &str| http::Response::builder().header("Content-Type", mime).header("Access-Control-Allow-Origin", "*").header("X-Content-Type-Options", "nosniff");
+    match lib.handle(Req::new("GET", &path, vec![])) {
+        Reply::File { mime, bytes, .. } => head(&mime).body(bytes).unwrap(),
+        Reply::Disk { mime, path, .. } => {
+            let large = std::fs::metadata(&path).is_ok_and(|m| m.len() > 16 * PART);
+            let Ok(s) = pinakes_core::digital::sent(&path, if range.is_empty() && large { "bytes=0-" } else { range }, PART) else { return no(404) };
+            let mut out = vec![];
+            if s.len > 0 && pinakes_core::digital::pour(&path, &s, &mut out).is_err() { return no(404); }
+            let mut r = head(&mime).status(s.status);
+            for l in s.head.lines() { if let Some((k, v)) = l.split_once(": ") { r = r.header(k, v); } }
+            r.body(out).unwrap()
+        }
+        Reply::Json(s, _) => no(s),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -179,6 +227,10 @@ fn main() {
             let lib = ctx.app_handle().state::<Arc<App>>().inner().clone();
             std::thread::spawn(move || responder.respond(picture(&lib, req.uri())));
         })
+        .register_asynchronous_uri_scheme_protocol("libro", |ctx, req, responder| {
+            let lib = ctx.app_handle().state::<Arc<App>>().inner().clone();
+            std::thread::spawn(move || responder.respond(digital(&lib, req.uri(), req.headers().get("range").and_then(|r| r.to_str().ok()).unwrap_or(""))));
+        })
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("PINAKES_DATA_DIR") {
                 Some(d) => d.into(),
@@ -191,7 +243,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_digital, choose_files, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -310,6 +362,25 @@ mod tests {
         let got = picture(&lib, &format!("cover://localhost/{id}?v=1").parse().unwrap());
         assert!(got.status() == 200 && got.headers()["cache-control"].to_str().unwrap().contains("immutable") && !got.body().is_empty());
         assert_eq!(picture(&lib, &"cover://localhost/999".parse().unwrap()).status(), 404);
+    }
+
+    #[test]
+    fn a_recording_comes_a_part_at_a_time() {
+        let (app, w, dir) = window();
+        let id = call(&w, "POST", "/api/books", json!({ "titolo": "Da ascoltare" }))["body"]["id"].clone();
+        let from = dir.path().join("voce.mp3");
+        let bytes: Vec<u8> = b"ID3".iter().copied().chain((0..5 << 20).map(|n| n as u8)).collect();
+        std::fs::write(&from, &bytes).unwrap();
+        let f = call(&w, "POST", "/api/digital", json!({ "libro_id": id, "percorso": from }));
+        assert_eq!(f["status"], 201, "{f}");
+        let (lib, at) = (app.state::<Arc<App>>(), format!("libro://localhost/digital/{}/file", f["body"]["id"]).parse().unwrap());
+        let r = digital(&lib, &at, "bytes=2-5");
+        assert_eq!((r.status().as_u16(), &r.body()[..], r.headers()["content-range"].to_str().unwrap()), (206, &bytes[2..6], &*format!("bytes 2-5/{}", bytes.len())));
+        // it asks for all the rest, and is given a part of it
+        let r = digital(&lib, &at, "bytes=3-");
+        assert!(r.status() == 206 && r.body().len() == 4 << 20 && r.body()[..] == bytes[3..3 + (4 << 20)]);
+        assert_eq!(digital(&lib, &at, "bytes=999999999-").status(), 416);
+        assert_eq!(digital(&lib, &"libro://localhost/settings".parse().unwrap(), "").status(), 404, "nothing but the digital files");
     }
 
     #[test]

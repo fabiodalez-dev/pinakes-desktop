@@ -29,7 +29,7 @@ fn serve(s: TcpStream, app: &App, ui: &str) -> std::io::Result<()> {
     r.read_line(&mut line)?;
     let mut first = line.split_whitespace();
     let (Some(method), Some(url)) = (first.next(), first.next()) else { return Ok(()) };
-    let mut len = 0;
+    let (mut len, mut range) = (0, String::new());
     loop {
         let mut h = String::new();
         if r.read_line(&mut h)? == 0 || h.trim().is_empty() {
@@ -39,6 +39,9 @@ fn serve(s: TcpStream, app: &App, ui: &str) -> std::io::Result<()> {
             if k.eq_ignore_ascii_case("content-length") {
                 len = v.trim().parse().unwrap_or(0);
             }
+            if k.eq_ignore_ascii_case("range") {
+                range = v.trim().into();
+            }
         }
     }
     let mut body = vec![];
@@ -47,6 +50,13 @@ fn serve(s: TcpStream, app: &App, ui: &str) -> std::io::Result<()> {
         match app.handle(Req::new(method, url, body)) {
             Reply::Json(s, v) => (s, "application/json".into(), String::new(), v.to_string().into_bytes()),
             Reply::File { name, mime, bytes } => (200, mime, format!("Content-Disposition: attachment; filename=\"{name}\"\r\n"), bytes),
+            Reply::Disk { name, mime, path } => {
+                let part = pinakes_core::digital::sent(&path, &range, u64::MAX)?;
+                let mut w = &s;
+                write!(w, "HTTP/1.1 {} -\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n{}Connection: close\r\n\r\n", part.status, part.len, part.head)?;
+                pinakes_core::digital::pour(&path, &part, &mut w)?;
+                return w.flush();
+            }
         }
     } else {
         let p = url.split(['?', '#']).next().unwrap().trim_start_matches('/');

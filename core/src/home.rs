@@ -158,7 +158,7 @@ fn change<T>(app: &App, f: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
 fn status(app: &App) -> Value {
     let port = port(app);
     let seen: Vec<Value> = devices(app).into_iter().map(|mut d| { d.as_object_mut().map(|o| o.remove("chiave")); d }).collect();
-    json!({ "accesa": on(app), "aperta": lock(&app.home.open).is_some(), "porta": port, "password": !get(app, "rete_password").is_empty(),
+    json!({ "accesa": on(app), "aperta": lock(&app.home.open).is_some(), "porta": port, "password": !get(app, "rete_password").is_empty(), "file": get(app, "rete_file") == "1",
         "indirizzi": addresses().iter().map(|i| format!("http://{i}:{port}/")).collect::<Vec<_>>(), "dispositivi": seen })
 }
 /// A code to be read with a phone, as the outline of its black squares.
@@ -198,6 +198,7 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 let kept = if p.is_empty() { String::new() } else { seal(p)? };
                 db::set_setting(&app.db(), "rete_password", &kept)?;
             }
+            if let Some(yes) = b["file"].as_bool() { db::set_setting(&app.db(), "rete_file", if yes { "1" } else { "" })?; }
             if let Some(yes) = b["accesa"].as_bool() {
                 if yes { open(app)?; } else { close(app); }
                 db::set_setting(&app.db(), "rete_accesa", if yes { "1" } else { "" })?;
@@ -294,7 +295,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti"] { o.remove(k); }
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
         }
@@ -345,6 +346,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         _ => {}
     }
     if g.manages {
+        // a file of this computer is chosen only by who sits at it
+        if p[0] == "digital" && r.method == "POST" && r.json().is_ok_and(|b| !b["percorso"].is_null()) { return no(); }
         return match app.handle(r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
@@ -355,6 +358,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
         ["overview"] => true,
+        ["digital", id, what] => id.parse::<i64>().is_ok() && crate::digital::GUESTS.contains(what) && get(app, "rete_file") == "1",
         ["overview", what] => *what != "tag",
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
         ["archives", "files", id] => {
@@ -375,7 +379,10 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // nor is it said that a card is of somebody
         Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
         Reply::Json(s, mut v) => {
+            // the files of a book are for the others only when its owner says so, and never where the reading got to
+            let files = if p[0] == "books" && p.len() == 2 && get(app, "rete_file") == "1" { v["digitali"].take() } else { Value::Null };
             hush(&mut v);
+            if let Value::Array(l) = files { v["digitali"] = l.iter().map(|f| json!({ "id": f["id"], "nome": f["nome"], "formato": f["formato"], "dimensione": f["dimensione"], "protetto": f["protetto"], "ascolto": f["ascolto"], "si_legge": f["si_legge"], "quando": f["quando"], "durata": f["durata"] })).collect(); }
             match &p[..] {
                 ["loans"] => for x in v["items"].as_array_mut().into_iter().flatten() {
                     *x = json!({ "id": x["id"], "libro_id": x["libro_id"], "data_prestito": x["data_prestito"], "data_scadenza": x["data_scadenza"], "data_restituzione": x["data_restituzione"] });
@@ -400,8 +407,9 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
 
 // ---- the wire ------------------------------------------------------------------
 
-struct Out { status: u16, mime: String, more: String, bytes: Vec<u8> }
-fn say(status: u16, v: Value) -> Out { Out { status, mime: "application/json".into(), more: "Cache-Control: no-store\r\n".into(), bytes: v.to_string().into_bytes() } }
+/// `disk`: a file sent from where it is, a piece at a time, instead of `bytes`.
+struct Out { status: u16, mime: String, more: String, bytes: Vec<u8>, disk: Option<std::path::PathBuf> }
+fn say(status: u16, v: Value) -> Out { Out { status, mime: "application/json".into(), more: "Cache-Control: no-store\r\n".into(), bytes: v.to_string().into_bytes(), disk: None } }
 fn error(e: Error) -> Out { say(e.status, json!({ "error": e.msg })) }
 
 /// A connection that has to come to an end: a byte now and then does not keep it.
@@ -438,7 +446,7 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
         if let Some((k, v)) = l.split_once(':') { twice |= head.insert(k.to_ascii_lowercase(), v.trim().into()).is_some_and(|_| ["host", "content-length"].contains(&k.to_ascii_lowercase().as_str())); }
     }
     let h = |k: &str| head.get(k).map(String::as_str).unwrap_or("");
-    let out = if twice || !h("transfer-encoding").is_empty() { say(400, json!({ "error": "Dati non validi." })) }
+    let mut out = if twice || !h("transfer-encoding").is_empty() { say(400, json!({ "error": "Dati non validi." })) }
         else if shut.load(Ordering::SeqCst) { return Ok(()) }
         else if !meant(h("host"), port) || !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
         else if url.starts_with("/api/") {
@@ -461,8 +469,17 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
         } else if method != "GET" { say(405, json!({ "error": "Dati non validi." })) }
         else { page(app, url) };
     slow.more(300);
+    let part = match &out.disk { Some(p) => crate::digital::sent(p, h("range"), u64::MAX)?, None => crate::digital::Sent { status: out.status, head: String::new(), from: 0, len: out.bytes.len() as u64 } };
+    out.more += &part.head;
     let mut w = &slow;
-    write!(w, "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n", out.status, out.mime, out.bytes.len(), out.more)?;
+    write!(w, "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n", part.status, out.mime, part.len, out.more)?;
+    if let Some(p) = &out.disk {
+        // a long recording lasts longer than a page: who keeps taking it keeps the line
+        let mut f = std::fs::File::open(p)?;
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(part.from))?;
+        let mut left = part.len;
+        while left > 0 { slow.more(120); let n = std::io::copy(&mut Read::by_ref(&mut f).take(left.min(1 << 20)), &mut w)?; if n == 0 { break; } left -= n; }
+    }
     w.write_all(&out.bytes)?;
     w.flush()
 }
@@ -493,10 +510,11 @@ fn reply(app: &App, from: IpAddr, agent: &str, guest: Option<Guest>, r: Req) -> 
     let still = r.path.starts_with("/api/covers/") && !r.q("v").is_empty();
     match answer(app, &g, r) {
         Reply::Json(s, v) => say(s, v),
-        Reply::File { name, mime, bytes } => {
+        r => {
+            let (name, mime, bytes, disk) = match r { Reply::File { name, mime, bytes } => (name, mime, bytes, None), Reply::Disk { name, mime, path } => (name, mime, vec![], Some(path)), Reply::Json(..) => return error(gone()) };
             let plain: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
             let full: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>().replace('+', "%20");
-            Out { status: 200, mime, bytes, more: format!("Content-Disposition: attachment; filename=\"{plain}\"; filename*=UTF-8''{full}\r\nCache-Control: {}\r\n", if still { "private, max-age=31536000, immutable" } else { "no-store" }) }
+            Out { status: 200, mime, bytes, disk, more: format!("Content-Disposition: attachment; filename=\"{plain}\"; filename*=UTF-8''{full}\r\nCache-Control: {}\r\n", if still { "private, max-age=31536000, immutable" } else { "no-store" }) }
         }
     }
 }
@@ -509,7 +527,7 @@ fn page(app: &App, url: &str) -> Out {
         _ => return error(gone()),
     };
     match app.home.files.get().filter(|_| good).and_then(|f| f(p)) {
-        Some(bytes) => Out { status: 200, mime: mime.into(), bytes, more: format!("Cache-Control: {}\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n", if mime == "font/woff2" { "max-age=604800" } else { "no-cache" }) },
+        Some(bytes) => Out { status: 200, mime: mime.into(), bytes, disk: None, more: format!("Cache-Control: {}\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n", if mime == "font/woff2" { "max-age=604800" } else { "no-cache" }) },
         None => error(gone()),
     }
 }

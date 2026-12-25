@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, authors, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, authors, catalog, collections, comicvine, copies, db, desk, digital, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 26] = [crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 27] = ["copia_digitali", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 /// How the pages look: what each choice may be. Nothing chosen is the empty word.
@@ -451,6 +451,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 }
                 Ok(x)
             })?;
+            digital::sweep(app, &app.db())?;
             drop_covers(app, &gone.iter().flat_map(|b| std::iter::once(&b["copertina"]).chain(b["foto"].as_array().into_iter().flatten().map(|f| &f["file"]))).collect::<Vec<_>>());
             ok(json!({ "eliminati": gone.len() }))
         }
@@ -488,6 +489,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
+        // the files one reads or listens to
+        (m, ["digital", rest @ ..]) => digital::route(app, m, rest, r),
         // the library on the phones at home
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
         // a list of codes pasted from anywhere: which are good, wrong, written twice, already here
@@ -696,7 +699,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["backup"]) => {
             let tmp = copies::Temp(app.dir.join("copia-intera.tmp"));
-            exchange::backup_to(app, &tmp.0)?;
+            exchange::backup_with(app, &tmp.0, r.q("digitali") == "1")?;
             let bytes = std::fs::read(&tmp.0)?;
             Ok(Reply::File { name: format!("pinakes-backup-{}.zip", catalog::today()), mime: "application/zip".into(), bytes })
         }

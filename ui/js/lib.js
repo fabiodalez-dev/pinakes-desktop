@@ -59,15 +59,17 @@ export async function savePicture(blob, name) {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   return true;
 }
-const call = (what, a) => TAURI.core.invoke(what, a).catch(e => { throw e?.error ? new ApiError(500, e) : new Error(t(String(e))); });
+export const call = (what, a) => TAURI.core.invoke(what, a).catch(e => { throw e?.error ? new ApiError(500, e) : new Error(t(String(e))); });
 /** Whether this is the application, with its windows for files and folders, or the page the tests open. */
 export const native = !!TAURI;
 /** The whole library, written straight to the disk: null when the person cancels. */
-export const backup = () => TAURI ? call('backup') : save('/backup');
+export const backup = files => TAURI ? call('backup') : save('/backup' + (files ? '?digitali=1' : ''));
 export const restoreFrom = file => TAURI ? call('restore') : upload('/restore', file);
 export const chooseFolder = () => call('choose_folder');
 export const openFolder = () => call('open_folder');
 export const openLink = url => TAURI ? TAURI.core.invoke('open_link', { url }) : window.open(url, '_blank', 'noopener');
+/** The address of what the digital files hold, as the page shows it: `digital/5/file`. */
+export const inBook = path => (TAURI ? TAURI.core.convertFileSrc('', 'libro') : '/api/') + path;
 const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
 

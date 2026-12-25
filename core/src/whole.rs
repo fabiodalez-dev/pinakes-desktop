@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 
 /// The tables that do not go in the file, each with the reason. A new table is in the file unless it is written here.
-pub const LEFT_OUT: &[(&str, &str)] = &[];
+pub const LEFT_OUT: &[(&str, &str)] = &[("digitali", "books and recordings weigh too much for one JSON file, and a row without its file is of no use: they go in the backup")];
 /// What is worked out again from the rest: (table, column), `*` for any table.
 pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("autori", "chiave"), ("persone", "chiave"),
     ("posizioni", "percorso"), ("posizioni", "stanza"), ("posizioni", "scaffale"), ("posizioni", "mensola")];

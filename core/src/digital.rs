@@ -1,0 +1,284 @@
+//! The files one reads or listens to, beside the item they are of. They are kept in a folder of their own, or left where
+//! they are and only pointed to. They may be large: nothing here holds a whole one in memory.
+use crate::{archives::{safe_title, said}, catalog::{self, rows}, copies, db, ebook, App, Error, Reply, Req, Res};
+use rusqlite::{params, types::Value as Sql, Connection};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{collections::HashSet, fs::File, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, time::{Duration, SystemTime}};
+
+pub const DIR: &str = "digitali";
+/// One file: an audiobook in one piece is one or two of these.
+pub const LARGEST: u64 = 8 << 30;
+/// So many for one item: an audiobook may come as a file for each chapter.
+const MOST: i64 = 300;
+/// A file comes in pieces of this size at most.
+const PIECE: usize = 16 << 20;
+
+/// What of a file who only looks may ask for, when its owner says so: the files, and never where the reading got to.
+pub const GUESTS: [&str; 1] = ["file"];
+
+pub(crate) fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
+fn missing() -> Error { Error::new(404, "File non trovato: è stato spostato o il disco non è collegato.") }
+fn big() -> Error { Error::new(413, "Il file è troppo grande.") }
+
+/// Whether a name is one this program gives to the files it keeps.
+pub fn is_file(n: &str) -> bool { re!(r"\Ae\d{1,19}-\d{1,20}\.[a-z0-9]{2,4}\z").is_match(n) }
+pub fn folder(app: &App) -> PathBuf { app.dir.join(DIR) }
+/// Where the file of a row is.
+pub fn place(app: &App, f: &Value) -> Res<PathBuf> {
+    let p = f["posto"].as_str().ok_or_else(gone)?;
+    if f["collegato"] == 1 { return Ok(PathBuf::from(p)); }
+    if is_file(p) { Ok(folder(app).join(p)) } else { Err(gone()) }
+}
+/// The same, when it is there.
+pub fn there(app: &App, f: &Value) -> Res<PathBuf> { place(app, f).and_then(|p| if p.is_file() { Ok(p) } else { Err(missing()) }) }
+
+/// The files of an item as the page wants them.
+pub fn of(c: &Connection, book: i64) -> Res<Vec<Value>> {
+    Ok(rows(c, "SELECT id, libro_id, posto, collegato, nome, formato, dimensione, protetto, durata, punto, fatto, letto_il, quando FROM digitali WHERE libro_id = ? ORDER BY in_ordine(nome), id", &[Sql::Integer(book)])?.into_iter().map(told).collect())
+}
+fn told(mut v: Value) -> Value {
+    if v["collegato"] == 1 { let p = v["posto"].clone(); v["manca"] = json!(!Path::new(p.as_str().unwrap_or("")).is_file()); v["percorso"] = p; }
+    v["punto"] = v["punto"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+    let k = v["formato"].as_str().unwrap_or("").to_string();
+    v["ascolto"] = json!(ebook::heard(&k));
+    // of the others the page says how they can be read
+    v["si_legge"] = json!(v["protetto"] == 0 && ["epub", "pdf", "cbz"].contains(&k.as_str()));
+    v.as_object_mut().map(|o| o.remove("posto"));
+    v
+}
+/// The row as it is, with its place.
+pub fn one(c: &Connection, id: i64) -> Res<Value> {
+    rows(c, "SELECT d.* FROM digitali d JOIN libri l ON l.id = d.libro_id WHERE d.id = ? AND l.deleted_at IS NULL", &[Sql::Integer(id)])?.pop().ok_or_else(gone)
+}
+
+/// Enough of a file to know it again under another name: its size, its beginning, its middle and its end.
+pub fn print_of(path: &Path) -> Res<(String, u64)> {
+    const PART: u64 = 64 << 10;
+    let mut f = File::open(path)?;
+    let n = f.metadata()?.len();
+    let mut h = Sha256::new();
+    h.update(n.to_le_bytes());
+    for at in [0, n / 2, n.saturating_sub(PART)] {
+        f.seek(SeekFrom::Start(at))?;
+        let mut b = vec![];
+        Read::by_ref(&mut f).take(PART).read_to_end(&mut b)?;
+        h.update(&b);
+    }
+    Ok((h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect(), n))
+}
+
+/// Copies a file into the library a piece at a time. Its name is taken only when all of it has arrived.
+pub fn keep(app: &App, book: i64, kind: &str, from: &Path) -> Res<String> {
+    let n = std::fs::metadata(from)?.len();
+    if n > LARGEST { return Err(big()); }
+    let name = format!("e{book}-{}.{kind}", chrono::Utc::now().timestamp_micros());
+    let (to, part) = (folder(app).join(&name), folder(app).join(format!("{name}.parte")));
+    let done = (|| -> Res<()> {
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        std::io::copy(&mut File::open(from)?, &mut out)?;
+        out.sync_all()?;
+        if out.metadata()?.len() != n { return Err(Error::new(500, "Errore di lettura o scrittura su disco.")); }
+        Ok(std::fs::rename(&part, &to)?)
+    })();
+    if done.is_err() { let _ = std::fs::remove_file(&part); }
+    done.map(|_| name)
+}
+
+/// What is known of a file before it belongs to anything.
+pub struct Seen { pub kind: &'static str, pub info: ebook::Info, pub print: String, pub size: u64 }
+pub fn look(path: &Path, name: &str) -> Res<Seen> {
+    if !path.is_file() { return Err(missing()); }
+    let kind = ebook::kind(path, name)?;
+    let (print, size) = print_of(path)?;
+    if size > LARGEST { return Err(big()); }
+    // a file that cannot be understood is still a file somebody wants to keep
+    Ok(Seen { kind, info: ebook::read(path, kind, name).unwrap_or_default(), print, size })
+}
+
+pub enum From<'a> { /** Copied into the library. */ Copy(&'a Path), /** Moved into it: it was here only to come in. */ Take(&'a Path), /** Left where it is. */ Link(&'a Path) }
+/// Puts a file with an item.
+pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Value> {
+    catalog::get(&app.db(), book)?;
+    let (posto, link) = match from {
+        From::Copy(p) => (keep(app, book, seen.kind, p)?, false),
+        From::Take(p) => { let n = format!("e{book}-{}.{}", chrono::Utc::now().timestamp_micros(), seen.kind); std::fs::rename(p, folder(app).join(&n))?; (n, false) }
+        From::Link(p) => (std::path::absolute(p)?.to_str().ok_or_else(|| Error::new(422, "Il nome del file contiene caratteri non validi: cambialo e riprova."))?.to_string(), true),
+    };
+    let c = app.db();
+    let called = Some(said(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("file.{}", seen.kind));
+    let done = c.execute("INSERT INTO digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta, protetto, durata) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT count(*) FROM digitali WHERE libro_id = ?1) < ?10",
+        params![book, posto, link, called, seen.kind, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, MOST]);
+    match done {
+        Ok(1) => { let id = c.last_insert_rowid(); one(&c, id).map(told) }
+        r => { if !link { let _ = std::fs::remove_file(folder(app).join(&posto)); } Err(r.err().map_or_else(|| Error::new(409, "Numero massimo di file per elemento raggiunto."), Error::from)) }
+    }
+}
+
+/// The items that have this very file, and those that are the same book by code or by title and author.
+pub fn twins(c: &Connection, seen: &Seen) -> Res<Vec<Value>> {
+    let mut v = rows(c, "SELECT DISTINCT l.id, l.titolo, 'file' AS perche FROM digitali d JOIN libri l ON l.id = d.libro_id WHERE d.impronta = ? AND l.deleted_at IS NULL", &[Sql::Text(seen.print.clone())])?;
+    let authors = seen.info.item.get("autori").and_then(Value::as_array).into_iter().flatten().filter(|a| a["ruolo"] == "principale").filter_map(|a| a["nome"].as_str().map(String::from)).collect();
+    let row = crate::exchange::Row { book: seen.info.item.clone(), authors, ..Default::default() };
+    if let Ok(Some(i)) = crate::exchange::find(c, &row) {
+        if !v.iter().any(|x| x["id"] == i) { let b = catalog::get(c, i)?; v.push(json!({ "id": i, "titolo": b["titolo"], "perche": "libro" })); }
+    }
+    Ok(v)
+}
+
+// ---- files on their way in -----------------------------------------------------
+
+fn part(app: &App, token: &str) -> Res<PathBuf> {
+    if !re!(r"\A[0-9a-f]{32}\z").is_match(token) { return Err(gone()); }
+    let p = folder(app).join(format!("arrivo-{token}.parte"));
+    if p.is_file() { Ok(p) } else { Err(gone()) }
+}
+fn begin(app: &App) -> Res<Value> {
+    // what was left halfway a day ago nobody will finish
+    let mut n = 0;
+    for f in std::fs::read_dir(folder(app))?.flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".parte")) {
+        if aged(&f, 24 * 3600) { let _ = std::fs::remove_file(f.path()); } else { n += 1; }
+    }
+    if n >= 1000 { return Err(Error::new(409, "Troppi file in caricamento.")); }
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": e.to_string() })))?;
+    let token: String = b.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::OpenOptions::new().write(true).create_new(true).open(folder(app).join(format!("arrivo-{token}.parte")))?;
+    Ok(json!({ "id": token }))
+}
+fn aged(f: &std::fs::DirEntry, secs: u64) -> bool { f.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|d| d > Duration::from_secs(secs)) }
+fn piece(app: &App, token: &str, at: &str, bytes: &[u8]) -> Res<Value> {
+    if bytes.len() > PIECE { return Err(big()); }
+    let mut f = std::fs::OpenOptions::new().append(true).open(part(app, token)?)?;
+    let n = f.metadata()?.len();
+    // a piece sent twice, or out of its place, would spoil the file
+    if at.parse() != Ok(n) { return Err(Error::new(409, "Caricamento incompleto: riprova.")); }
+    if n + bytes.len() as u64 > LARGEST { return Err(big()); }
+    f.write_all(bytes)?;
+    Ok(json!({ "arrivati": n + bytes.len() as u64 }))
+}
+/// The file a request speaks of: one that has just come in pieces, or one on this computer.
+fn source(app: &App, b: &Value) -> Res<(PathBuf, String, bool)> {
+    if let Some(t) = b["arrivo"].as_str() { return Ok((part(app, t)?, b["nome"].as_str().unwrap_or("").into(), true)); }
+    let p = PathBuf::from(b["percorso"].as_str().filter(|s| !s.is_empty()).ok_or_else(gone)?);
+    if !p.is_absolute() { return Err(gone()); }
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((p, name, false))
+}
+/// Puts a file with an item, as the request says: `collega` leaves it where it is.
+fn put(app: &App, book: i64, b: &Value) -> Res<Value> {
+    let (p, name, came) = source(app, b)?;
+    let done = look(&p, &name).and_then(|seen| add(app, book, &name, if came { From::Take(&p) } else if b["collega"] == true { From::Link(&p) } else { From::Copy(&p) }, &seen));
+    // what was sent and is not wanted does not stay on the disk; a file of this computer is never touched
+    if came && done.is_err() { let _ = std::fs::remove_file(&p); }
+    done
+}
+
+// ---- files on their way out ----------------------------------------------------
+
+/// The part of a file a player asks for: from where, how long. None when it asks for what is not there.
+pub fn span(range: &str, size: u64, most: u64) -> Option<(u64, u64)> {
+    let (a, z) = range.trim().strip_prefix("bytes=")?.split(',').next()?.split_once('-')?;
+    let (from, to) = match (a.trim().parse::<u64>().ok(), z.trim().parse::<u64>().ok()) {
+        (Some(a), z) => (a, z.unwrap_or(u64::MAX).min(size.checked_sub(1)?)),
+        (None, Some(n)) if a.trim().is_empty() && n > 0 => (size.saturating_sub(n), size.checked_sub(1)?),
+        _ => return None,
+    };
+    (from <= to).then(|| (from, (to - from + 1).min(most)))
+}
+/// The head and the part of a file for a page that asked with `range`: what the window, the tests and the home network all send.
+pub struct Sent { pub status: u16, pub head: String, pub from: u64, pub len: u64 }
+pub fn sent(path: &Path, range: &str, most: u64) -> std::io::Result<Sent> {
+    let size = std::fs::metadata(path)?.len();
+    Ok(if range.is_empty() { Sent { status: 200, head: "Accept-Ranges: bytes\r\n".into(), from: 0, len: size } } else {
+        match span(range, size, most) {
+            Some((from, len)) => Sent { status: 206, head: format!("Accept-Ranges: bytes\r\nContent-Range: bytes {from}-{}/{size}\r\n", from + len - 1), from, len },
+            None => Sent { status: 416, head: format!("Content-Range: bytes */{size}\r\n"), from: 0, len: 0 },
+        }
+    })
+}
+pub fn pour(path: &Path, s: &Sent, to: &mut impl Write) -> std::io::Result<()> {
+    let mut f = File::open(path)?;
+    f.seek(SeekFrom::Start(s.from))?;
+    std::io::copy(&mut f.take(s.len), to).map(|_| ())
+}
+/// The name somebody finds the file with when it is saved.
+pub fn nice(f: &Value) -> String { safe_title(f["nome"].as_str().unwrap_or(""), "file") }
+/// The file and its name, for the window that opens it with the program of this computer.
+pub fn file(app: &App, id: i64) -> Res<(String, PathBuf, bool)> {
+    let f = one(&app.db(), id)?;
+    Ok((nice(&f), there(app, &f)?, f["collegato"] == 1))
+}
+
+// ---- keeping house ---------------------------------------------------------------
+
+/// The files of its own a library names. The copies of older versions have no such table.
+pub fn names(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
+    if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'digitali'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    for n in c.prepare("SELECT posto FROM digitali WHERE collegato = 0")?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+    Ok(())
+}
+/// Deletes the files neither the library nor any of its copies names. Never one that is only linked.
+pub fn sweep(app: &App, c: &Connection) -> Res<()> {
+    let mut used = HashSet::new();
+    names(c, &mut used)?;
+    copies::each(app, |c| names(c, &mut used))?;
+    for f in std::fs::read_dir(folder(app))?.flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        // one just written may belong to something that is being saved
+        if is_file(&n) && !used.contains(&n) && aged(&f, 3600) { let _ = std::fs::remove_file(f.path()); }
+    }
+    Ok(())
+}
+/// A library that comes from elsewhere names only files of its own folder, or whole paths of files of these kinds.
+pub fn tidy_up(c: &Connection) -> Res<()> {
+    for x in rows(c, "SELECT id, posto, collegato, formato FROM digitali", &[])? {
+        let (p, k) = (x["posto"].as_str().unwrap_or(""), x["formato"].as_str().unwrap_or(""));
+        let known = ebook::FORMATS.iter().any(|f| f.0 == k);
+        if known && if x["collegato"] == 1 { Path::new(p).is_absolute() } else { is_file(p) } { continue; }
+        c.execute("DELETE FROM digitali WHERE id = ?", [x["id"].as_i64()])?;
+    }
+    Ok(())
+}
+/// How many files there are and how much they weigh: those kept here, and those only pointed to.
+pub fn weight(c: &Connection) -> Res<Value> {
+    Ok(c.query_row("SELECT coalesce(sum(collegato = 0), 0), coalesce(sum(dimensione) FILTER (WHERE collegato = 0), 0), coalesce(sum(collegato), 0) FROM digitali", [], |r| Ok(json!({ "file": r.get::<_, i64>(0)?, "byte": r.get::<_, i64>(1)?, "collegati": r.get::<_, i64>(2)? })))?)
+}
+
+pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
+    let ok = |v: Value| Ok(Reply::Json(200, v));
+    let num = |s: &str| s.parse::<i64>().map_err(|_| gone());
+    match (m, p) {
+        ("GET", []) => ok(weight(&app.db())?),
+        ("POST", ["arrivals"]) => Ok(Reply::Json(201, begin(app)?)),
+        ("POST", ["arrivals", t]) => ok(piece(app, t, r.q("da"), &r.body)?),
+        ("DELETE", ["arrivals", t]) => { std::fs::remove_file(part(app, t)?)?; ok(json!({})) }
+        ("POST", []) => { let b = r.json()?; Ok(Reply::Json(201, put(app, b["libro_id"].as_i64().ok_or_else(gone)?, &b)?)) }
+        ("GET", [id]) => { let c = app.db(); let mut f = one(&c, num(id)?)?; f["titolo"] = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?["titolo"].clone(); ok(told(f)) }
+        ("PUT", [id]) => {
+            let (c, b) = (app.db(), r.json()?);
+            let f = one(&c, num(id)?)?;
+            let mut n = said(b["nome"].as_str().unwrap_or(""));
+            if n.is_empty() { return Err(Error::new(422, "Il nome è obbligatorio.").with(json!({ "field": "nome" }))); }
+            let end = format!(".{}", f["formato"].as_str().unwrap_or(""));
+            if !n.to_lowercase().ends_with(&end) { n += &end; }
+            c.execute("UPDATE digitali SET nome = ? WHERE id = ?", params![n, num(id)?])?;
+            ok(json!({}))
+        }
+        // a linked one is only let go of; one of ours stays until no copy of the library names it
+        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM digitali WHERE id = ?", [f["id"].as_i64()])?; sweep(app, &c)?; ok(json!({})) }
+        // a linked file comes to stay
+        ("POST", [id, "keep"]) => {
+            let f = one(&app.db(), num(id)?)?;
+            if f["collegato"] == 0 { return Err(Error::new(409, "Questo file è già nella biblioteca.")); }
+            let n = keep(app, f["libro_id"].as_i64().unwrap_or(0), f["formato"].as_str().unwrap_or(""), &there(app, &f)?)?;
+            app.db().execute("UPDATE digitali SET posto = ?, collegato = 0 WHERE id = ?", params![n, num(id)?])?;
+            ok(json!({}))
+        }
+        ("GET", [id, "file"]) => { let f = one(&app.db(), num(id)?)?; Ok(Reply::Disk { name: nice(&f), mime: ebook::mime(f["formato"].as_str().unwrap_or("")).into(), path: there(app, &f)? }) }
+        _ => Err(gone()),
+    }
+}
+
+/// Whether the whole copies carry these files too: yes, until somebody says no.
+pub fn in_copies(c: &Connection) -> Res<bool> { Ok(db::setting(c, "copia_digitali")?.as_deref() != Some("no")) }

@@ -1,5 +1,5 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
-use crate::{archives, attachments, catalog, fields, tags, types, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
+use crate::{digital, archives, attachments, catalog, fields, tags, types, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
 use rusqlite::{OptionalExtension, params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
@@ -848,7 +848,10 @@ fn unsaved(e: zip::result::ZipError) -> Error {
 }
 
 /// The whole library in one file, one picture at a time, read again before it takes its name.
-pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
+pub fn backup_to(app: &App, dest: &Path) -> Res<()> { let all = digital::in_copies(&app.db())?; backup_with(app, dest, all) }
+
+/// `files`: the digital files go in too, as they are.
+pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> {
     let _one = app.files();
     let mut part = dest.as_os_str().to_owned();
     part.push(".parte");
@@ -857,6 +860,7 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
     let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
+    let own = if files { own_files(&rusqlite::Connection::open(&db.0)?)? } else { vec![] };
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
@@ -868,9 +872,33 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
         z.start_file(format!("copertine/{n}"), plain).map_err(unsaved)?;
         std::io::copy(&mut f, &mut z)?;
     }
+    for n in &own {
+        let Ok(mut f) = std::fs::File::open(digital::folder(app).join(n)) else { continue };
+        z.start_file(format!("{}/{n}", digital::DIR), plain).map_err(unsaved)?;
+        std::io::copy(&mut f, &mut z)?;
+    }
     z.finish().map_err(unsaved)?.sync_all()?;
     verify(app, &part.0)?;
     std::fs::rename(&part.0, dest)?;
+    Ok(())
+}
+
+fn own_files(c: &rusqlite::Connection) -> Res<Vec<String>> {
+    let mut v = std::collections::HashSet::new();
+    digital::names(c, &mut v)?;
+    Ok(v.into_iter().filter(|n| digital::is_file(n)).collect())
+}
+/// Brings the digital files that are not there yet into a folder beside the copies. What is there is never touched.
+pub fn mirror(app: &App, to: &Path) -> Res<()> {
+    let own = own_files(&app.db())?;
+    if own.is_empty() { return Ok(()); }
+    std::fs::create_dir_all(to)?;
+    for n in own {
+        let (from, dest, part) = (digital::folder(app).join(&n), to.join(&n), to.join(format!("{n}.parte")));
+        let Ok(size) = std::fs::metadata(&from).map(|m| m.len()) else { continue };
+        if std::fs::metadata(&dest).is_ok_and(|m| m.len() == size) { continue; }
+        if let Err(e) = std::fs::copy(&from, &part).and_then(|_| std::fs::rename(&part, &dest)) { let _ = std::fs::remove_file(&part); return Err(e.into()); }
+    }
     Ok(())
 }
 
@@ -896,6 +924,20 @@ pub fn verify(app: &App, file: &Path) -> Res<()> {
 
 /// Replaces the whole library with a backup. A copy of what is here now is made first.
 pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> { restore_within(app, from, LIMIT) }
+/// The same from a file on the disk: the digital files that are not in it may be in the folder beside it.
+pub fn restore_file(app: &App, from: &Path) -> Res<Value> {
+    let mut v = restore(app, std::io::BufReader::new(std::fs::File::open(from)?))?;
+    let beside = from.parent().map(|p| p.join(digital::DIR));
+    let mut lost = 0;
+    for n in own_files(&app.db())? {
+        let to = digital::folder(app).join(&n);
+        if to.is_file() { continue; }
+        let part = digital::folder(app).join(format!("{n}.parte"));
+        if beside.as_ref().map(|b| b.join(&n)).filter(|f| f.is_file()).is_none_or(|f| std::fs::copy(f, &part).and_then(|_| std::fs::rename(&part, &to)).is_err()) { lost += 1; }
+    }
+    v["digitali_mancanti"] = json!(lost);
+    Ok(v)
+}
 
 /// `limit`: how much the whole file may become once unpacked, library and covers together.
 pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Value> {
@@ -928,6 +970,15 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
                 std::fs::write(to, img)?;
             }
         }
+        // these are as large in the file as outside it: nothing small becomes something that fills the disk
+        for n in own_files(&src)? {
+            let to = digital::folder(app).join(&n);
+            if to.exists() { continue; }
+            let Ok(mut f) = z.by_name(&format!("{}/{n}", digital::DIR)) else { continue };
+            if f.size() > digital::LARGEST || f.compression() != zip::CompressionMethod::Stored { return Err(big()); }
+            wrote.push(to.clone());
+            std::io::copy(&mut f.by_ref().take(digital::LARGEST), &mut std::fs::File::create(&to)?)?;
+        }
         replace(app, &src)
     })();
     if done.is_err() { wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
@@ -945,6 +996,7 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
             if c.execute(&format!("UPDATE {t} SET {col} = NULL WHERE id = ?"), id).is_err() { c.execute(&format!("DELETE FROM {t} WHERE id = ?"), id)?; }
         }
     }
+    digital::tidy_up(c)?;
     types::mend(c)?;
     // nor hold genres that stand under one another in a ring
     let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
@@ -966,7 +1018,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'rete_file', 'cronometro'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

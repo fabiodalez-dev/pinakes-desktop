@@ -30,7 +30,7 @@ impl Lib {
     pub fn call(&self, m: &str, p: &str, b: Value) -> (u16, Value) {
         match self.0.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) {
             Reply::Json(s, v) => (s, v),
-            Reply::File { .. } => panic!("{p} answered with a file"),
+            _ => panic!("{p} answered with a file"),
         }
     }
     fn good(&self, m: &str, p: &str, b: Value) -> Value {
@@ -57,6 +57,7 @@ impl Lib {
     pub fn file(&self, p: &str) -> Vec<u8> {
         match self.0.handle(Req::new("GET", p, vec![])) {
             Reply::File { bytes, .. } => bytes,
+            Reply::Disk { path, .. } => std::fs::read(path).unwrap(),
             Reply::Json(s, v) => panic!("{p}: {s} {v}"),
         }
     }
