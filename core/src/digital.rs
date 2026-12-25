@@ -303,7 +303,7 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
         // one just written may belong to something that is being saved
         if is_file(&n) && !used.contains(&n) && aged(&f, 3600) { let _ = std::fs::remove_file(f.path()); }
         // what another program was working on goes with the file it came from
-        if let Some(m) = re!(r"\A(converte|modifica)-(\d{1,18})\.[a-z0-9]+\z").captures(&n) {
+        if let Some(m) = re!(r"\A(converte|modifica)-(\d{1,18})(?:-in)?\.[a-z0-9]+\z").captures(&n) {
             let there = &m[1] == "modifica" && c.query_row("SELECT count(*) FROM digitali WHERE id = ?", [&m[2]], |r| r.get::<_, i64>(0))? > 0;
             if !there && aged(&f, 86_400) { let _ = std::fs::remove_file(f.path()); }
         }

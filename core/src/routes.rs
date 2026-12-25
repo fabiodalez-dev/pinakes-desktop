@@ -374,7 +374,7 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
 }
 
 pub fn route(app: &App, r: &Req) -> Res<Reply> {
-    let p: Vec<&str> = r.path.trim_matches('/').split('/').skip(1).collect();
+    let p = r.parts().ok_or_else(not_found)?;
     let m = r.method.as_str();
     match (m, p.as_slice()) {
         // ---- books

@@ -121,6 +121,12 @@ impl Req {
         let query = url::form_urlencoded::parse(q.as_bytes()).into_owned().collect();
         Req { method: method.to_uppercase(), path: path.into(), query, body }
     }
+    /// The pieces of the address after "/api/": the only reading of it there is, for who refuses and for who answers.
+    /// None when it is written in any other way than the plain one: an empty piece, a point in front, a character in code.
+    pub fn parts(&self) -> Option<Vec<&str>> {
+        let p: Vec<&str> = self.path.strip_prefix("/api/")?.split('/').collect();
+        p.iter().all(|x| !x.is_empty() && !x.starts_with('.') && !x.contains(['%', '\\', ';'])).then_some(p)
+    }
     pub fn q(&self, k: &str) -> &str {
         self.query.get(k).map(|s| s.trim()).unwrap_or("")
     }

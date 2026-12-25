@@ -339,8 +339,8 @@ const WIDE: u32 = 1600;
 
 /// The only door from the network to the library.
 fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
-    let path = r.path.clone();
-    let p: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    let asked = Req { method: String::new(), path: r.path.clone(), query: HashMap::new(), body: vec![] };
+    let Some(p) = asked.parts() else { return Reply::Json(404, json!({ "error": gone().msg })) };
     let no = || Reply::Json(403, json!({ "error": Error::new(403, "Questo si fa solo dal computer della biblioteca.").msg }));
     // a file only passes through; everything else of it has to be opened, and that is done for one at a time
     let _turn = (r.method == "GET" && matches!(&p[..], ["digital", _, what, ..] if *what != "file" && crate::digital::GUESTS.contains(what))).then(|| lock(&app.home.pages));
@@ -354,7 +354,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // the programs of this computer are started only from it
-        (_, ["digital", _, "convert" | "editor"]) => return no(),
+        (_, ["digital", _, "convert" | "editor", ..]) => return no(),
         _ => {}
     }
     if g.manages {

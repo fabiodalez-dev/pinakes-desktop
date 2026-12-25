@@ -86,19 +86,24 @@ fn run(c: &mut Command, most: Duration, w: &Arc<Work>) -> Res<(bool, String)> {
 /// Makes of a file another kind of file, which goes with the same item. The first stays as it is.
 pub fn convert(app: &App, id: i64, into: &str) -> Res<Value> {
     let f = digital::one(&app.db(), id)?;
-    let kind = f["formato"].as_str().unwrap_or("");
-    if !INTO.contains(&into) || into == kind || ebook::heard(kind) { return Err(Error::new(422, "Questo file non può essere convertito in questo formato.")); }
+    let kind = ebook::FORMATS.iter().map(|k| k.0).find(|k| f["formato"] == *k).unwrap_or("");
+    if !INTO.contains(&into) || into == kind || kind.is_empty() || ebook::heard(kind) { return Err(Error::new(422, "Questo file non può essere convertito in questo formato.")); }
     if f["protetto"] == 1 { return Err(crate::reader::locked()); }
     let (from, with) = (digital::there(app, &f)?, tool(app, "ebook-convert")?);
     let w = &app.work;
     let _one = match w.one.try_lock() { Ok(g) => g, Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(), Err(_) => return Err(Error::new(409, "Un’altra conversione è in corso.")) };
     *lock(&w.id) = Some((id, into.into()));
     w.percent.store(0, Ordering::Relaxed); w.stop.store(false, Ordering::Relaxed);
-    let to = digital::folder(app).join(format!("converte-{id}.{into}"));
-    let _ = std::fs::remove_file(&to);
+    // the program chooses what to do from the ending of a name: it is given a copy, under a name written here, because the name
+    // of a linked file is of whoever made it and `kind` only comes from a list
+    let (to, copy) = (digital::folder(app).join(format!("converte-{id}.{into}")), digital::folder(app).join(format!("converte-{id}-in.{kind}")));
+    let away = || for p in [&to, &copy] { let _ = std::fs::remove_file(p); };
+    away();
     let done = (|| {
-        digital::room(&digital::folder(app), std::fs::metadata(&from)?.len())?;
-        let (ok, said) = run(quiet(&with).arg(&from).arg(&to), LONG, w)?;
+        digital::room(&digital::folder(app), std::fs::metadata(&from)?.len().saturating_mul(2))?;
+        std::fs::copy(&from, &copy)?;
+        if ebook::kind(&copy, &format!("x.{kind}"))? != kind { return Err(Error::new(422, "Il contenuto del file non corrisponde più al suo formato.")); }
+        let (ok, said) = run(quiet(&with).arg(&copy).arg(&to), LONG, w)?;
         if w.stop.load(Ordering::Relaxed) { return Err(Error::new(409, "Conversione interrotta.")); }
         if !ok || !to.is_file() { app.log(&format!("ebook-convert: {}", said.chars().rev().take(1500).collect::<String>().chars().rev().collect::<String>())); return Err(Error::new(422, "Calibre non è riuscito a convertire questo file.")); }
         let name = f["nome"].as_str().unwrap_or("");
@@ -106,7 +111,7 @@ pub fn convert(app: &App, id: i64, into: &str) -> Res<Value> {
         let seen = digital::look(&to, &name)?;
         digital::add(app, f["libro_id"].as_i64().unwrap_or(0), &name, From::Take(&to), &seen)
     })();
-    if to.exists() { let _ = std::fs::remove_file(&to); }
+    away();
     *lock(&w.id) = None;
     done
 }
@@ -128,6 +133,8 @@ fn editor(app: &App, m: &str, id: i64) -> Res<Value> {
                 digital::room(&digital::folder(app), std::fs::metadata(&from)?.len())?;
                 std::fs::copy(&from, &at)?;
             }
+            // left open since another day, or put there by somebody: it is still a book, or it is not opened
+            if ebook::kind(&at, "x.epub").ok() != Some("epub") { return Err(Error::new(422, "Il file è illeggibile o danneggiato.")); }
             let mut child = quiet(&with).arg(&at).spawn().map_err(|_| Error::new(422, "Calibre non si avvia."))?;
             std::thread::spawn(move || child.wait());
         }

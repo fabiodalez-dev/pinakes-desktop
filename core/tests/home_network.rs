@@ -116,6 +116,12 @@ fn the_files_are_shut_to_guests_until_the_owner_opens_them() {
     assert_eq!(m.send("POST", "/api/digital", json!({ "libro_id": b, "percorso": "/etc/hosts" })).0, 403);
     // nor do the folders of the computer show themselves, or a library be read from one of them
     for (m_, u) in [("GET", "/api/folders"), ("PUT", "/api/folders"), ("POST", "/api/folders/scan"), ("GET", "/api/folders/new"), ("POST", "/api/import/calibre/look"), ("GET", "/api/program"), ("PUT", "/api/program"), ("POST", "/api/digital/1/convert"), ("POST", "/api/digital/1/editor")] { assert_eq!((m.send(m_, u, json!({})).0, p.send(m_, u, json!({})).0), (403, 403), "{u}"); }
+    // and an address written in another way is not another address: not for who manages, not for who looks
+    for u in ["/api/digital/1/convert/", "/api/digital/1/editor/", "/api//digital/1/convert", "/api/digital/1/editor/qualcosa", "/api/digital/1//editor", "/api/digital/1/convert/x", "/api/program/", "//api/program", "/api/folders/", "/api//net", "/api/./net", "/api/%6eet", "/api/settings/", "/api/backup/"] {
+        for x in ["GET", "POST", "PUT", "DELETE"] { for who in [&m, &p] { let s = who.send(x, u, json!({ "formato": "pdf" })).0; assert!([403, 404, 405].contains(&s), "{x} {u}: {s}"); } }
+    }
+    // the same for a file sent by who manages: no path of this computer, however the address is written
+    for u in ["/api/digital/", "/api//digital", "/api/digital/new/"] { assert!([403, 404].contains(&m.send("POST", u, json!({ "libro_id": b, "percorso": "/etc/hosts" })).0), "{u}"); }
     assert_eq!(m.send("POST", "/api/digital/arrivals", json!({})).0, 201);
     ask(&app, "PUT", "/api/net", json!({ "file": false }));
     assert_eq!(p.get(&file).0, 403);

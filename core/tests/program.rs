@@ -56,6 +56,28 @@ fn a_file_becomes_another_and_the_first_stays() {
 }
 
 #[test]
+fn a_program_never_hears_the_name_of_a_file() {
+    let l = bare();
+    let own = tempfile::tempdir().unwrap();
+    let (seen, at) = (own.path().join("visti"), own.path().join("cattivo.recipe"));
+    // the program chooses what to do from the ending: a recipe would be run
+    std::fs::copy(fixtures().join("pinocchio.epub"), &at).unwrap();
+    let f = l.post("/api/digital/new", json!({ "percorso": at, "collega": true }))["digitali"][0].clone();
+    assert_eq!((&f["formato"], &f["collegato"]), (&json!("epub"), &json!(1)));
+    let id = f["id"].as_i64().unwrap();
+    let _d = with(&l, &format!("echo \"$1\" >> '{0}'; echo \"$2\" >> '{0}'; cmp -s \"$1\" '{1}' || exit 1; cp '{2}' \"$2\"", seen.display(), at.display(), fixtures().join("dante.pdf").display()));
+    assert_eq!(l.post(&format!("/api/digital/{id}/convert"), json!({ "formato": "pdf" }))["formato"], "pdf");
+    let said = std::fs::read_to_string(&seen).unwrap();
+    let names: Vec<_> = said.lines().map(|x| Path::new(x).file_name().unwrap().to_str().unwrap().to_string()).collect();
+    assert_eq!(names, [format!("converte-{id}-in.epub"), format!("converte-{id}.pdf")]);
+    assert!(at.exists() && left(&l).is_empty(), "{:?}", left(&l));
+    // the same when it goes wrong
+    let _d = with(&l, "exit 1");
+    assert_eq!(l.no("POST", &format!("/api/digital/{id}/convert"), json!({ "formato": "pdf" })).0, 422);
+    assert!(left(&l).is_empty(), "{:?}", left(&l));
+}
+
+#[test]
 fn what_goes_wrong_leaves_nothing_behind() {
     let l = bare();
     let (b, f) = item(&l, "dante.pdf");
