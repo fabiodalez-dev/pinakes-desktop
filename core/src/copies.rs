@@ -37,16 +37,18 @@ fn all(dir: &Path) -> Vec<Copy> {
 
 /// Writes the library without its keys. `to` must not exist.
 pub fn clean(c: &Connection, to: &Path) -> Res<()> {
-    c.execute("VACUUM INTO ?", [to.to_string_lossy()])?;
+    // it makes the tables again by their names, which the views of whoever is asking would take
+    let seen = crate::readers::views(c)?;
+    if let Some(w) = seen { crate::readers::see(c, crate::readers::ALL)?; let done = c.execute("VACUUM INTO ?", [to.to_string_lossy()]); crate::readers::see(c, w)?; done?; } else { c.execute("VACUUM INTO ?", [to.to_string_lossy()])?; }
     // a copy ends up on sticks and in clouds: the personal keys stay in this computer
     let copy = Connection::open(to)?;
-    copy.execute_batch(&format!("DELETE FROM impostazioni WHERE chiave IN ({}); VACUUM;", exchange::KEYS))?;
+    copy.execute_batch(&format!("DELETE FROM impostazioni WHERE {}; VACUUM;", exchange::of_here()))?;
     Ok(())
 }
 
 /// Makes a copy, unless there is nothing to lose or one was just made for the same reason. Gives its name.
 pub fn make(app: &App, c: &Connection, why: &str) -> Res<Option<String>> {
-    if c.query_row("SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)", [], |r| r.get::<_, i64>(0))? == 0 {
+    if c.query_row("SELECT (SELECT count(*) FROM main.libri) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)", [], |r| r.get::<_, i64>(0))? == 0 {
         return Ok(None);
     }
     let now = chrono::Local::now().naive_local();
@@ -104,7 +106,7 @@ fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     for (t, col) in PICTURES {
         // the copies of the first versions have neither photographs nor archives, nor people, nor portraits
         if c.query_row("SELECT count(*) FROM pragma_table_info(?) WHERE name = ?", [t, col], |r| r.get::<_, i64>(0))? == 0 { continue; }
-        for n in c.prepare(&format!("SELECT {col} FROM {t} WHERE {col} IS NOT NULL"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+        for n in c.prepare(&format!("SELECT {col} FROM main.{t} WHERE {col} IS NOT NULL"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     }
     Ok(())
 }
@@ -188,6 +190,7 @@ pub fn rescue(dir: &Path) -> Res<()> {
         let Ok(c) = good else { continue };
         // the keys are not in the copies: they are taken from the damaged file if it still gives them
         for (k, v) in keys(&live) { db::set_setting(&c, &k, &v)?; }
+        crate::readers::orphans(&c)?;
         c.close().map_err(|(_, e)| e)?;
         let aside = format!("biblioteca-danneggiata-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
         for end in ["", "-wal", "-shm"] {
@@ -204,7 +207,7 @@ pub fn rescue(dir: &Path) -> Res<()> {
 fn keys(damaged: &Path) -> Vec<(String, String)> {
     let read = || -> Res<Vec<(String, String)>> {
         let c = open(damaged)?;
-        let mut st = c.prepare(&format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({})", exchange::KEYS))?;
+        let mut st = c.prepare(&format!("SELECT chiave, valore FROM impostazioni WHERE {}", exchange::of_here()))?;
         let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         Ok(v)
     };

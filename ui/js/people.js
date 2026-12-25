@@ -1,4 +1,5 @@
 // The people who borrow: the directory, the page of each one, and the desk where things go out and come back.
+import { linkDialog } from './requests.js';
 import { $, $$, api, ask, count, day, fail, faceUrl, field, get, h, icon, inside, put, suggest, sure, t, toast, upload } from './lib.js';
 import { go, render } from './app.js';
 import { labelDialog } from './books.js';
@@ -18,9 +19,9 @@ function personDialog(p) {
 export async function people(el, _m, q) {
   const find = q.get('q') || '', group = q.get('gruppo') || '', r = await get('/people', { q: find, gruppo: group });
   const to = (gruppo, q) => '/persone' + (gruppo || q ? '?' + new URLSearchParams({ ...(gruppo ? { gruppo } : {}), ...(q ? { q } : {}) }) : '');
-  put(el, h`<div class="testa"><div><h1>${t('Persone')}</h1><p>${t('Contatti, tessere e prestiti in corso di ogni persona.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a>${r.items.length ? h`<button class="b" id="tessere">${icon('tag')}${t('Tessere')}</button>` : ''}<button class="b p" id="n">${icon('piu')}${t('Nuova persona')}</button></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Persone')}</h1><p>${t('Contatti, tessere e prestiti in corso di ogni persona.')}</p></div><div class="azioni"><a class="b" href="#/prestiti">${t('Prestiti')}</a>${r.items.length ? h`<button class="b" data-solo id="tessere">${icon('tag')}${t('Tessere')}</button>` : ''}<button class="b p" id="n">${icon('piu')}${t('Nuova persona')}</button></div></div>
     ${r.gruppi.length ? h`<div class="chips">${[{ nome: '' }, ...r.gruppi].map(g => h`<a class="b ${g.nome === group ? 'p' : ''}" href="#${to(g.nome, find)}" ${g.nome === group ? h`aria-current="true"` : ''}>${g.nome || t('Tutti')}</a>`)}</div>` : ''}
-    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra le persone')}</span><input type="search" name="q" value="${find}" placeholder="${t('Nome o contatto')}"></label><button class="b" type="button" id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
+    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra le persone')}</span><input type="search" name="q" value="${find}" placeholder="${t('Nome o contatto')}"></label><button class="b" type="button" data-solo id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
     ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th>${t('Gruppi')}</th><th class="num">${t('Ha adesso')}</th><th class="num">${t('In tutto')}</th></tr></thead><tbody>${r.items.map(p => h`<tr><td><input type="checkbox" value="${p.id}" aria-label="${t('Seleziona')} ${p.nome}"></td><td><a href="#/persone/${p.id}">${p.nome}</a>${p.contatti ? h`<br><small>${p.contatti.split('\n')[0]}</small>` : ''}</td><td>${p.gruppi.join(', ')}</td><td class="num">${count(p.fuori)}</td><td class="num">${count(p.prestiti)}</td></tr>`)}</tbody></table></div>`
     : h`<div class="vuoto"><h2>${find || group ? t('Nessuna persona corrisponde') : t('Ancora nessuno')}</h2><p>${t('Chi riceve un prestito compare qui da sé.')}</p></div>`}`);
   $('#n', el).onclick = async () => { const p = await personDialog(); if (p) { toast(t('Salvato.')); go('/persone/' + p.id); } };
@@ -37,7 +38,7 @@ export async function people(el, _m, q) {
 export async function person(el, m) {
   const id = +m[1], [p, { items }] = await Promise.all([get(`/people/${id}`), get('/loans', { persona: id })]);
   const now = items.filter(l => !l.data_restituzione), past = items.filter(l => l.data_restituzione);
-  put(el, h`<div class="testa"><div class="barra">${face(p)}<div><h1>${p.nome}</h1><p>${p.codice}</p></div></div><div class="azioni"><a class="b p" href="#/banco?persona=${id}">${icon('mano')}${t('Presta')}</a><button class="b" id="mod">${icon('matita')}${t('Modifica')}</button><label class="b">${icon('foto')}<span>${p.foto ? t('Cambia foto') : t('Aggiungi una foto')}</span><input type="file" class="sr" id="viso" accept="image/jpeg,image/png,image/webp,image/gif"></label>${p.foto ? h`<button class="b" id="senza">${t('Togli la foto')}</button>` : ''}<button class="b" id="tes">${icon('tag')}${t('Tessera')}</button>${items.length && !inside.is ? h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>` : ''}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div></div>
+  put(el, h`<div class="testa"><div class="barra">${face(p)}<div><h1>${p.nome}</h1><p>${p.codice}</p></div></div><div class="azioni"><a class="b p" href="#/banco?persona=${id}">${icon('mano')}${t('Presta')}</a><button class="b" id="mod">${icon('matita')}${t('Modifica')}</button><label class="b" data-solo>${icon('foto')}<span>${p.foto ? t('Cambia foto') : t('Aggiungi una foto')}</span><input type="file" class="sr" id="viso" accept="image/jpeg,image/png,image/webp,image/gif"></label>${p.foto ? h`<button class="b" data-solo id="senza">${t('Togli la foto')}</button>` : ''}${inside.is ? '' : h`<button class="b" id="pagina">${icon('telefono')}${t('La sua pagina')}</button>`}<button class="b" data-solo id="tes">${icon('tag')}${t('Tessera')}</button>${items.length && !inside.is ? h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>` : ''}<button class="b d" data-solo id="canc">${icon('cestino')}${t('Elimina')}</button></div></div>
     ${p.gruppi.length ? h`<div class="chips">${p.gruppi.map(g => h`<a class="chip" href="#/persone?gruppo=${encodeURIComponent(g)}">${g}</a>`)}</div>` : ''}
     ${p.contatti ? h`<section class="blocco"><h2>${t('Contatti')}</h2><p class="testo">${p.contatti}</p></section>` : ''}${p.nota ? h`<section class="blocco"><h2>${t('Nota')}</h2><p class="testo">${p.nota}</p></section>` : ''}
     <section class="blocco" id="adesso"><h2>${t('Ha adesso')}</h2>${now.length ? loanTable(now, true) : h`<p>${t('Niente.')}</p>`}</section>
@@ -47,6 +48,7 @@ export async function person(el, m) {
   $('#mod', el).onclick = async () => { if (await personDialog(p)) { toast(t('Salvato.')); render(); } };
   $('#viso', el).onchange = async e => { try { await upload(`/people/${id}/photo`, e.target.files[0]); render(); } catch (x) { fail(x); } };
   $('#senza', el)?.addEventListener('click', () => api('DELETE', `/people/${id}/photo`).then(render, fail));
+  $('#pagina', el)?.addEventListener('click', () => linkDialog(p));
   $('#tes', el).onclick = () => labelDialog({ tessere: true, ids: [id] });
   $('#storico', el)?.addEventListener('click', () => historyDialog({ persona: id }));
   $('#canc', el).onclick = async () => {

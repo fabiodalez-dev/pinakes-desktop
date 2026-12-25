@@ -20,20 +20,29 @@ export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 
 let words = {};
 export let locale = 'it';
+export const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['es', 'Español'], ['ca', 'Català'], ['da', 'Dansk']];
+/** The languages written from right to left: the page turns with them. */
+const RTL = ['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'sd', 'ug', 'dv', 'ckb'];
+export const rtl = () => document.documentElement.dir === 'rtl';
+/** -1 for the arrow that goes back, 1 for the one that goes on: they change place in a page that turns. */
+export const arrow = e => ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 0) * (rtl() ? -1 : 1);
 export async function setLocale(l) {
+  // one that comes from an extension is with the library: who is still at the door reads English
+  const own = LANGS.some(x => x[0] === l) ? null : await get('/words').catch(() => { l = 'en'; });
+  words = own || (l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json());
   locale = l;
-  words = l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json();
   document.documentElement.lang = l;
+  document.documentElement.dir = RTL.includes(l.split('-')[0]) ? 'rtl' : 'ltr';
 }
-export const t = (s, p) => (words[s] ?? s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
+export const t = (s, p) => (words[s] || s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
 export const day = s => s ? new Date(s.slice(0, 10) + 'T12:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 export const moment = s => new Date(s).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 export const count = n => new Intl.NumberFormat(locale).format(n ?? 0);
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
-/** `is`: the page is open in another device of the house, and has been let in. `looks`: only to look. */
-export const inside = { is: false, looks: false };
+/** `is`: the page is open in another device of the house, and has been let in. `looks`: only to look, or with `lends` also to lend. `name`: of whom it is, when invited by name. `house`: at the computer, the other people at home. */
+export const inside = { is: false, looks: false, lends: false, name: '', house: [] };
 export class ApiError extends Error {
   constructor(status, b) { super(t(b?.error || 'Operazione non riuscita.')); this.status = status; this.data = b?.data; }
 }
@@ -76,6 +85,7 @@ export const backup = () => TAURI ? call('backup') : save('/backup');
 export const restoreFrom = file => TAURI ? call('restore') : upload('/restore', file);
 export const chooseFolder = () => call('choose_folder');
 export const openFolder = () => call('open_folder');
+export const openSite = () => call('open_site');
 export const openLink = url => TAURI ? TAURI.core.invoke('open_link', { url }) : window.open(url, '_blank', 'noopener');
 const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
@@ -102,13 +112,15 @@ export function waitFocus(where) {
   const old = $(where), at = old?.selectionStart; let n = 0;
   const i = setInterval(() => { const x = $(where); if (x && x !== old) { clearInterval(i); x.focus({ preventScroll: true }); if (at != null) x.setSelectionRange(at, at); } else if (++n > 60) clearInterval(i); }, 20);
 }
-export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
+// the drawings that point to a side
+const SIDE = ['giu', 'su', 'esci'];
+export const icon = n => new Html(`<svg class="i${SIDE.includes(n) ? ' lato' : ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
 const STAR = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.500 2.900 6.200 6.700.8-5 4.600 1.300 6.700L12 17.500l-5.900 3.300 1.300-6.700-5-4.600 6.700-.8z"/></svg>');
 /** The stars to press: the left half of one gives half of it, and so does the last button, for who has no mouse. */
 export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : i - 0.5 === n ? 'mezza' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}${i - 0.5 === n ? STAR : ''}</button>`)}<button type="button" data-mezza aria-pressed="${String(n % 1 > 0)}" aria-label="${t('Mezza stella in meno')}" title="${t('Mezza stella in meno')}">½</button></div>`;
 /** Hands `give` the vote pressed; the one already given is taken away. */
 export const wireStars = (el, now, give) => {
-  $$('[data-voto]', el).forEach(b => b.onclick = e => { const r = b.getBoundingClientRect(), n = +b.dataset.voto - (e.detail && e.clientX - r.left < r.width * 0.45 ? 0.5 : 0); give(n === now ? null : n); });
+  $$('[data-voto]', el).forEach(b => b.onclick = e => { const r = b.getBoundingClientRect(), n = +b.dataset.voto - (e.detail && (rtl() ? r.right - e.clientX : e.clientX - r.left) < r.width * 0.45 ? 0.5 : 0); give(n === now ? null : n); });
   $$('[data-mezza]', el).forEach(b => b.onclick = () => give(!now ? 0.5 : now % 1 ? now + 0.5 : now - 0.5));
 };
 export const HALVES = [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5];
@@ -174,6 +186,8 @@ export function toast(msg, bad, action) {
   $('#toasts').append(el);
 }
 // a field filled in wrong is no fault of the program
+/** Text to be pasted elsewhere: from the element that shows it, where the window gives no clipboard. */
+export async function copy(el, said) { try { await navigator.clipboard.writeText(el.textContent); } catch { getSelection().selectAllChildren(el); document.execCommand('copy'); } toast(said); }
 export const fail = e => { if (!e.data?.field) console.error(e); toast(e.message || String(e), true); };
 
 /** Opens a dialog with a form. `submit` receives the values; an error it throws stays in the dialog. */

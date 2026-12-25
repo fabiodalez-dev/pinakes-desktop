@@ -261,7 +261,7 @@ test('settings stay after a reload', async ({ app }) => {
 });
 // loan-picker-locale-de-281.spec.js, install-french.spec.js, danish-locale-279.unit.php
 test('dates and page language follow the interface', async ({ app, lib }) => {
-  for (const l of ['de', 'fr', 'da', 'en', 'it']) {
+  for (const l of ['de', 'fr', 'da', 'es', 'ca', 'en', 'it']) {
     await lib.api('PUT', '/settings', { lingua: l });
     await app.open('/prestiti');
     await expect(app.locator('html')).toHaveAttribute('lang', l);

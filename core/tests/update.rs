@@ -255,3 +255,20 @@ fn a_library_of_0_4_1_keeps_how_to_reach_its_publishers() {
     assert_eq!(was["posizioni"].is_empty(), is["posizioni"].is_empty());
     assert!(!was["prestiti"].is_empty() && !is["persone"].is_empty());
 }
+
+#[test]
+fn an_old_library_is_of_its_owner_alone() {
+    let l = opened_from(&fixtures().join("library-0.4.1.db"));
+    assert_eq!(l.get("/api/readers"), json!({ "items": [], "ora": null }));
+    // every wish that was there is still a wish, and the diary has nobody else's name
+    assert_eq!(l.get("/api/books?desiderata=1")["total"], l.get("/api/books?desiderata=casa")["total"]);
+    let of_others: i64 = l.0.db().query_row("SELECT (SELECT count(*) FROM letture WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM sedute WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM appunti WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM libri WHERE desidera != 1)", [], |r| r.get(0)).unwrap();
+    assert_eq!(of_others, 0);
+    // nor is a loan of then taken for one written today
+    let dated: i64 = l.0.db().query_row("SELECT count(*) FROM prestiti WHERE created_at IS NOT NULL OR chiuso_il IS NOT NULL OR lettore_id IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert!(dated == 0 && !l.get("/api/loans")["items"].as_array().unwrap().is_empty());
+    // somebody else comes: what was read stays where it was
+    let before = l.get("/api/stats");
+    l.post("/api/readers", json!({ "nome": "Anna" }));
+    assert_eq!(l.get("/api/stats"), before);
+}

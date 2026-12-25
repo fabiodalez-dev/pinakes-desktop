@@ -32,7 +32,7 @@ pub fn list(c: &Connection, book: i64) -> Res<Vec<Value>> {
 /// nothing is written; one that is out with somebody never leaves.
 pub fn fit(c: &Connection, book: i64, copies: i64) -> Res<()> {
     let (n, top): (i64, i64) = c.query_row("SELECT count(*), coalesce(max(numero), 0) FROM copie WHERE libro_id = ?", [book], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    for i in 1..=(copies - n) { c.execute("INSERT INTO copie (libro_id, numero) VALUES (?, ?)", [book, top + i])?; }
+    for i in 1..=(copies - n) { c.execute("INSERT INTO main.copie (libro_id, numero) VALUES (?, ?)", [book, top + i])?; }
     if copies < n {
         let ids: Vec<i64> = c.prepare("SELECT id FROM copie k WHERE libro_id = ?1 AND NOT EXISTS (SELECT 1 FROM prestiti x WHERE x.copia_id = k.id AND x.data_restituzione IS NULL) \
             ORDER BY k.numero = (SELECT min(numero) FROM copie WHERE libro_id = ?1), k.etichetta IS NOT NULL OR k.stato <> '' OR k.nota IS NOT NULL OR k.posizione_id IS NOT NULL OR k.condizione IS NOT NULL OR k.proprietario IS NOT NULL OR k.prezzo IS NOT NULL OR k.data_acquisizione IS NOT NULL, numero DESC LIMIT ?2")?
@@ -45,14 +45,14 @@ pub fn fit(c: &Connection, book: i64, copies: i64) -> Res<()> {
 /// When the first one goes, the next takes its place in the item, with what was written of it.
 fn remove(c: &Connection, book: i64, id: i64) -> Res<()> {
     let first = c.query_row("SELECT min(numero) = (SELECT numero FROM copie WHERE id = ?1) FROM copie WHERE libro_id = ?2", [id, book], |r| r.get::<_, bool>(0))?;
-    c.execute("DELETE FROM copie WHERE id = ?", [id])?;
+    c.execute("DELETE FROM main.copie WHERE id = ?", [id])?;
     let next: Option<i64> = if first { c.query_row("SELECT id FROM copie WHERE libro_id = ? ORDER BY numero LIMIT 1", [book], |r| r.get(0)).optional()? } else { None };
     if let Some(n) = next {
-        c.execute("UPDATE libri SET (condition_lt, proprietario, prezzo, data_acquisizione) = (SELECT condizione, proprietario, prezzo, data_acquisizione FROM copie WHERE id = ?1) WHERE id = ?2", [n, book])?;
+        c.execute("UPDATE main.libri SET (condition_lt, proprietario, prezzo, data_acquisizione) = (SELECT condizione, proprietario, prezzo, data_acquisizione FROM copie WHERE id = ?1) WHERE id = ?2", [n, book])?;
         if let Some(p) = c.query_row("SELECT posizione_id FROM copie WHERE id = ?", [n], |r| r.get::<_, Option<i64>>(0))? {
-            c.execute("UPDATE libri SET posizione_id = ?, posizione_progressiva = ? WHERE id = ?", params![p, catalog::end_of(c, p)?, book])?;
+            c.execute("UPDATE main.libri SET posizione_id = ?, posizione_progressiva = ? WHERE id = ?", params![p, catalog::end_of(c, p)?, book])?;
         }
-        c.execute("UPDATE copie SET posizione_id = NULL, condizione = NULL, proprietario = NULL, prezzo = NULL, data_acquisizione = NULL WHERE id = ?", [n])?;
+        c.execute("UPDATE main.copie SET posizione_id = NULL, condizione = NULL, proprietario = NULL, prezzo = NULL, data_acquisizione = NULL WHERE id = ?", [n])?;
     }
     Ok(())
 }
@@ -108,7 +108,7 @@ pub fn edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
         if has("prezzo") { set.push(("prezzo", cost.map_or(Sql::Null, Sql::Real))); }
         if has("posizione_id") { set.push(("posizione_id", shelf.map_or(Sql::Null, Sql::Integer))); }
     }
-    for (k, v) in set { c.execute(&format!("UPDATE copie SET {k} = ? WHERE id = ?"), params![v, id])?; }
+    for (k, v) in set { c.execute(&format!("UPDATE main.copie SET {k} = ? WHERE id = ?"), params![v, id])?; }
     catalog::reindex(c, book)
 }
 
@@ -139,12 +139,12 @@ pub fn free(c: &Connection, book: i64, asked: Option<i64>) -> Res<i64> {
 
 /// The copies of `from` become copies of `to`, each with what its own record said of it.
 pub fn moved(c: &Connection, from: i64, to: i64) -> Res<()> {
-    c.execute("UPDATE copie SET (posizione_id, condizione, proprietario, prezzo, data_acquisizione) = (SELECT posizione_id, condition_lt, proprietario, prezzo, data_acquisizione FROM libri WHERE id = ?1) WHERE libro_id = ?1 AND numero = (SELECT min(numero) FROM copie WHERE libro_id = ?1)", [from])?;
-    c.execute("UPDATE copie SET posizione_id = coalesce(posizione_id, (SELECT posizione_id FROM libri WHERE id = ?1)) WHERE libro_id = ?1", [from])?;
+    c.execute("UPDATE main.copie SET (posizione_id, condizione, proprietario, prezzo, data_acquisizione) = (SELECT posizione_id, condition_lt, proprietario, prezzo, data_acquisizione FROM libri WHERE id = ?1) WHERE libro_id = ?1 AND numero = (SELECT min(numero) FROM copie WHERE libro_id = ?1)", [from])?;
+    c.execute("UPDATE main.copie SET posizione_id = coalesce(posizione_id, (SELECT posizione_id FROM libri WHERE id = ?1)) WHERE libro_id = ?1", [from])?;
     let ids: Vec<i64> = c.prepare("SELECT id FROM copie WHERE libro_id = ? ORDER BY numero")?.query_map([from], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let top: i64 = c.query_row("SELECT coalesce(max(numero), 0) FROM copie WHERE libro_id = ?", [to], |r| r.get(0))?;
-    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE copie SET libro_id = ?, numero = ? WHERE id = ?", [to, top + 1 + n as i64, *i])?; }
+    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE main.copie SET libro_id = ?, numero = ? WHERE id = ?", [to, top + 1 + n as i64, *i])?; }
     // the first copy of something only wished for: its record already takes what the other said
-    if top == 0 { c.execute("UPDATE copie SET posizione_id = NULL, condizione = NULL, proprietario = NULL, prezzo = NULL, data_acquisizione = NULL WHERE libro_id = ? AND numero = 1", [to])?; }
+    if top == 0 { c.execute("UPDATE main.copie SET posizione_id = NULL, condizione = NULL, proprietario = NULL, prezzo = NULL, data_acquisizione = NULL WHERE libro_id = ? AND numero = 1", [to])?; }
     Ok(())
 }

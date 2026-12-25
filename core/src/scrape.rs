@@ -80,46 +80,32 @@ impl Web {
     }
 
     fn fetch(&self, target: &str, key: Key, secs: Option<u64>) -> Result<Page, String> {
-        let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
-        let origin = u.host_str().map(String::from);
-        for turn in 0..5 {
-            allowed(&u)?;
+        walk(target, key, &mut |u, turn| {
             self.wait_turn(u.host_str().unwrap_or(""));
             let mut to = u.clone();
-            if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) {
-                if u.host_str().map(String::from) == origin && u.scheme() == "https" { to.query_pairs_mut().append_pair(n, k); }
-            }
+            if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) { to.query_pairs_mut().append_pair(n, k); }
             let mut rq = self.0.get(to.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
             if let Some(n) = secs {
                 rq = rq.config().timeout_global(Some(Duration::from_secs(n))).build();
             }
-            // The key goes in a header, and never follows a redirect to another host.
-            if let Some((n, k)) = key {
-                if u.host_str().map(String::from) != origin || u.scheme() != "https" {
-                    return Err("redirect not allowed".into());
-                }
-                if !n.starts_with('?') { rq = rq.header(n, k); }
-            }
+            if let Some((n, k)) = key.filter(|k| !k.0.starts_with('?')) { rq = rq.header(n, k); }
             let mut r = rq.call().map_err(|e| match key { Some((_, k)) => e.to_string().replace(k, "…"), None => e.to_string() })?;
             let status = r.status().as_u16();
             // MusicBrainz says "busy" now and then, and is not a moment later
             if status == 503 && turn < 2 && u.host_str() == Some("musicbrainz.org") {
                 std::thread::sleep(Duration::from_secs(1));
-                continue;
+                return Ok(Step::On(u.to_string()));
             }
             if (300..400).contains(&status) {
-                let l = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?;
-                u = u.join(l).map_err(|e| e.to_string())?;
-                continue;
+                return Ok(Step::On(r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?.into()));
             }
             let mut bytes = vec![];
             r.body_mut().as_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             if bytes.len() as u64 > MAX {
                 return Err("too large".into());
             }
-            return Ok(Page { status, bytes });
-        }
-        Err("too many redirects".into())
+            Ok(Step::Page(Page { status, bytes }))
+        })
     }
 
     /// The services that ask for a pause between two requests get it, however many books are waiting.
@@ -239,7 +225,7 @@ impl Fetch for Recording {
     }
 }
 
-type Book = Map<String, Value>;
+pub(crate) type Book = Map<String, Value>;
 
 pub(crate) fn put(b: &mut Book, k: &str, v: impl Into<Value>) {
     let v = match v.into() {
@@ -714,6 +700,8 @@ pub struct Keys {
     pub omdb: Option<String>,
     pub comicvine: Option<String>,
     pub europeana: Option<String>,
+    /// The catalogues added by the extensions.
+    pub added: Vec<crate::extensions::Source>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
     /// Seconds the server is waited for.
@@ -773,7 +761,7 @@ pub(crate) fn own_cover_first(web: &dyn Fetch, covers: &mut Vec<Value>, own: Opt
     None
 }
 
-fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
+pub(crate) fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
     if !d["error"].is_null() || d["success"] == false {
         return None;
     }
@@ -859,6 +847,7 @@ const EUROPEANA: &str = "Europeana";
 pub fn catalogues() -> Vec<&'static str> { ["SBN", "Open Library"].into_iter().chain(SRU.iter().map(|c| c.name)).collect() }
 
 pub fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Book>, String> {
+    if let Some(s) = k.added.iter().find(|s| s.name == name) { return s.ask(web, i13); }
     match name {
         "SBN" => sbn(web, i13),
         "Open Library" => open_library(web, i13),
@@ -878,15 +867,16 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     let i = isbn::typed(input).ok_or_else(|| Error::new(422, "Formato ISBN non valido."))?;
     let (ten, thirteen) = isbn::variants(&i);
     let i13 = thirteen.clone().unwrap_or(i);
-    let mut names = sources(&i13);
+    let mut names: Vec<&str> = sources(&i13);
     // without a key Google answers "too many requests" to everybody
     names.retain(|n| *n != "Google Books" || keys.google.is_some());
     if keys.custom_url.is_some() {
         names.insert(0, CUSTOM);
     }
-    let round = |names: &[&'static str]| -> Vec<(&'static str, Result<Option<Book>, String>)> {
+    names.extend(keys.added.iter().map(|s| s.name.as_str()));
+    fn round<'a>(web: &dyn Fetch, names: &[&'a str], i13: &str, keys: &Keys) -> Vec<(&'a str, Result<Option<Book>, String>)> {
         std::thread::scope(|s| {
-            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ let i13 = &i13; move || {
+            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ move || {
                 let r = ask(web, n, i13, keys);
                 if matches!(&r, Ok(Some(b)) if ["titolo", "autori", "editori", "anno_pubblicazione"].iter().all(|k| b.contains_key(*k))) { web.enough(); }
                 r
@@ -895,17 +885,17 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
             web.afresh();
             r
         })
-    };
-    let mut found = round(&names);
+    }
+    let mut found = round(web, &names, &i13, keys);
     // nobody knows it, or only one's own server without a title: the other great libraries are asked too, at the price of some more seconds
     let titled = |found: &[(&str, Result<Option<Book>, String>)]| found.iter().any(|(_, r)| matches!(r, Ok(Some(b)) if b.contains_key("titolo")));
     if !titled(&found) {
-        let rest: Vec<&'static str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
-        found.extend(round(&rest));
+        let rest: Vec<&str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
+        found.extend(round(web, &rest, &i13, keys));
         names.extend(rest);
     }
     if keys.europeana.is_some() && !titled(&found) {
-        found.extend(round(&[EUROPEANA]));
+        found.extend(round(web, &[EUROPEANA], &i13, keys));
         names.push(EUROPEANA);
     }
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();
@@ -1053,6 +1043,31 @@ pub fn pick<'a>(items: &'a [Value], title: &str, who: Option<&str>, publisher: O
     let score = |x: &Value| usize::from(publisher.is_some_and(|p| near(&x["editore"], p))) + usize::from(year.is_some() && x["anno"].as_i64() == year);
     let best = same.iter().copied().rev().max_by_key(|x| score(x))?;
     Some((best, score(best) > 0 || same.len() == 1))
+}
+
+/// What a machine answers: a page, or another address to go to.
+pub enum Step { Page(Page), On(String) }
+
+/// The mark of an address that may be asked only of some machines: `#solo=a.org,b.org` at its end. It is never sent, and goes with
+/// the address wherever it is kept until the moment it is asked.
+pub const ALONE: &str = "solo=";
+/// Goes from the address to its page, and looks at each address on the way before anything is asked of it.
+pub fn walk(target: &str, key: Key, step: &mut dyn FnMut(&url::Url, usize) -> Result<Step, String>) -> Result<Page, String> {
+    let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
+    let origin = u.host_str().map(String::from);
+    let only: Option<Vec<String>> = u.fragment().and_then(|f| f.strip_prefix(ALONE)).map(|l| l.split(',').map(String::from).collect());
+    for turn in 0..5 {
+        u.set_fragment(None);
+        allowed(&u)?;
+        if only.as_ref().is_some_and(|l| u.scheme() != "https" || !l.iter().any(|h| u.host_str() == Some(h))) { return Err("redirect not allowed".into()); }
+        // a key never follows a redirect to another host
+        if key.is_some() && (u.host_str().map(String::from) != origin || u.scheme() != "https") { return Err("redirect not allowed".into()); }
+        match step(&u, turn)? {
+            Step::Page(p) => return Ok(p),
+            Step::On(l) => u = u.join(&l).map_err(|e| e.to_string())?,
+        }
+    }
+    Err("too many redirects".into())
 }
 
 /// The extension when the bytes really are a picture this app can show.

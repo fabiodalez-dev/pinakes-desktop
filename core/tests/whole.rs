@@ -12,7 +12,7 @@ fn tables(l: &Lib) -> Vec<String> {
 }
 /// Every row of every table, as it is in the file of the library.
 fn all(l: &Lib) -> BTreeMap<String, Vec<String>> {
-    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM \"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
+    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM main.\"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
 }
 /// Says which row is not the same, not all of them.
 fn same(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>) {
@@ -47,6 +47,8 @@ fn rich() -> Lib {
     l.post("/api/loans/renew", json!({ "ids": [out], "scadenza": "2025-03-01" }));
     l.post("/api/bookings", json!({ "libro_id": a, "persona": "Olga" }));
     l.post("/api/borrowed", json!({ "titolo": "Suo", "persona": "Olga", "dal": "2025-01-02" }));
+    l.0.db().execute("INSERT INTO amici (nome, indirizzo, tipo) VALUES ('Lia', 'https://example.org/libri/', 'pagina')", []).unwrap();
+    l.0.db().execute("INSERT INTO richieste (persona_id, tipo, libro_id, testo) SELECT id, 'prestito', ?, 'Quando torna?' FROM persone LIMIT 1", [b]).unwrap();
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
     l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Stat rosa pristina nomine", "citazione": 1, "pagina": "503" }));
     assert!(l.send(&format!("/api/books/{a}/photos"), PNG).0 < 300);
@@ -74,6 +76,14 @@ fn rich() -> Lib {
     l.0.db().execute("INSERT INTO valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, 'imdb', 7.7, 10, 5, '2025-01-01')", [b]).unwrap();
     l.0.db().execute("INSERT INTO libri_collane (libro_id, collana_id, numero_serie) SELECT ?, id, '9' FROM collane", [b]).unwrap();
     catalog::reindex(&l.0.db(), b).unwrap();
+    // somebody else at home, with a diary of their own and something they do not see
+    let tag = l.get("/api/tags")["items"][0]["id"].clone();
+    let anna = l.post("/api/readers", json!({ "nome": "Anna", "livello": "presta", "eta": 14, "tag": [tag] }))["id"].clone();
+    l.put(&format!("/api/books/{b}/hidden"), json!({ "lettori": [anna] }));
+    l.put("/api/readers/now", json!({ "id": anna }));
+    l.put(&format!("/api/books/{a}"), json!({ "rating": 2, "private_comment": "Di Anna" }));
+    l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2021-01-01", "fine": "2021-02-01", "voto": 1.5 }));
+    l.put("/api/readers/now", json!({ "id": null }));
     // two magazines, one after the other, with an issue, a subscription and an article
     let was = l.post("/api/periodicals", json!({ "titolo": "Il Faro vecchio" }))["id"].clone();
     let paper = l.post("/api/periodicals", json!({ "titolo": "Il Faro", "issn": "1234-5679", "periodicita": "mensile", "editori": [{ "nome": "Edizioni del Molo" }], "precedente_id": was }))["id"].clone();
@@ -228,4 +238,53 @@ fn what_comes_from_outside_is_checked() {
     let s = l.get("/api/settings");
     assert!(s["custom_url"].is_null() && s["nome"] == "Mia", "{s}");
     assert!(!l.1.join("fuori.png").exists());
+}
+
+#[test]
+fn what_a_file_keeps_out_is_not_put_in_the_open_by_joining() {
+    let (from, to) = (lib(), lib());
+    for l in [&from, &to] { l.post("/api/tags", json!({ "nome": "privato" })); l.book(json!({ "titolo": "Dune", "isbn13": "9788806219352" })); }
+    let new = from.book(json!({ "titolo": "Diario" }));
+    from.put(&format!("/api/books/{new}/tags"), json!({ "tag": ["privato"] }));
+    let tag = from.get("/api/tags")["items"][0]["id"].clone();
+    from.put("/api/site", json!({ "tag": [tag] }));
+    from.put(&format!("/api/books/{}", new - 1), json!({ "non_pubblicare": 1 }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    let s = to.get("/api/site");
+    assert_eq!((s["totale"].as_i64(), s["titoli"].as_i64()), (Some(2), Some(0)));
+    // and a file that says nothing does not open what is shut here
+    let mut v = v;
+    v["tabelle"]["tag"][0]["fuori_pagina"] = json!(0);
+    take(&to, &v, true);
+    assert_eq!(to.get("/api/site")["titoli"], 0);
+}
+
+#[test]
+fn an_item_already_here_stays_kept_from_whom_the_file_keeps_it() {
+    let (from, to) = (lib(), lib());
+    let ids = |l: &Lib| -> Vec<i64> { ["Dune", "Solaris", "Emma"].iter().zip(["9788806219352", "9788838936562", "9788804668237"]).map(|(t, i)| l.book(json!({ "titolo": t, "isbn13": i }))).collect() };
+    let (a, b) = (ids(&from), ids(&to));
+    // the tag, and the person, are only in the file; Emma has an age only there
+    from.put(&format!("/api/books/{}/tags", a[0]), json!({ "tag": ["adulti"] }));
+    from.put(&format!("/api/books/{}", a[2]), json!({ "classificazione_eta": "VM 18" }));
+    let tag = from.get("/api/tags")["items"][0]["id"].clone();
+    for (n, tag) in [("Lia", json!([tag])), ("Ugo", json!([]))] { from.post("/api/readers", json!({ "nome": n, "livello": "guarda", "eta": 10, "tag": tag })); }
+    to.post("/api/readers", json!({ "nome": "Ugo", "livello": "guarda" }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    let from_whom = |i: i64| -> Vec<String> { let mut v: Vec<String> = to.get(&format!("/api/books/{i}/hidden"))["items"].as_array().unwrap().iter().filter(|r| r["nascosto"] == 1 || !r["per_tag"].is_null() || r["per_eta"] == 1).map(|r| r["nome"].as_str().unwrap().into()).collect(); v.sort(); v };
+    assert_eq!((from_whom(b[0]), from_whom(b[1]), from_whom(b[2])), (vec!["Lia".to_string()], vec![], vec!["Lia".into(), "Ugo".into()]));
+}
+
+#[test]
+fn an_item_already_here_stays_off_the_page_when_a_tag_of_the_file_keeps_it_off() {
+    let (from, to) = (lib(), lib());
+    let new = |l: &Lib| ["Dune", "Solaris"].iter().zip(["9788806219352", "9788838936562"]).map(|(t, i)| l.book(json!({ "titolo": t, "isbn13": i }))).collect::<Vec<_>>();
+    let (a, b) = (new(&from), new(&to));
+    from.put(&format!("/api/books/{}/tags", a[0]), json!({ "tag": ["privato"] }));
+    from.put("/api/site", json!({ "tag": [from.get("/api/tags")["items"][0]["id"]] }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    assert_eq!((to.get("/api/site")["titoli"].as_i64(), to.get(&format!("/api/books/{}", b[1]))["non_pubblicare"].as_i64()), (Some(1), Some(0)));
 }

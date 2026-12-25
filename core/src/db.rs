@@ -95,7 +95,11 @@ fn update(c: &Connection, from: i64) -> Res<()> {
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
     crate::types::seed(&tx)?;
-    if from < 7 { crate::people::convert(&tx)?; }
+    if from < 7 {
+        // nobody wrote down when: today would be a lie
+        tx.execute_batch("UPDATE prestiti SET created_at = NULL")?;
+        crate::people::convert(&tx)?;
+    }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;
@@ -115,6 +119,7 @@ fn init(c: Connection) -> Res<Connection> {
     c.create_scalar_function("parola", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::search::begins_word(x.get_raw(0).as_str().unwrap_or(""), x.get_raw(1).as_str().unwrap_or(""))))?;
     c.create_scalar_function("piega", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::text::fold(x.get_raw(0).as_str().unwrap_or(""))))?;
     c.create_scalar_function("minuscole", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get_raw(0).as_str().unwrap_or("").to_lowercase()))?;
+    c.create_scalar_function("eta", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::readers::age(x.get_raw(0).as_str().unwrap_or(""))))?;
     let v = version(&c)?;
     if v > VERSION {
         return Err(Error::new(409, "Questa biblioteca è stata creata con una versione più recente di Pinakes Desktop. Aggiorna il programma."));
@@ -132,6 +137,7 @@ fn init(c: Connection) -> Res<Connection> {
     } else if v < VERSION {
         update(&c, v)?;
     }
+    crate::readers::by_code(&c)?;
     c.pragma_update(None, "foreign_keys", true)?;
     Ok(c)
 }

@@ -37,30 +37,30 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
         }
     }
     let id = match id {
-        Some(i) => { get(c, i)?; if let Some(n) = n { c.execute("UPDATE raccolte SET nome = ? WHERE id = ?", params![n, i])?; } i }
-        None => { c.execute("INSERT INTO raccolte (nome, ordine) VALUES (?, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte))", [n])?; c.last_insert_rowid() }
+        Some(i) => { get(c, i)?; if let Some(n) = n { c.execute("UPDATE main.raccolte SET nome = ? WHERE id = ?", params![n, i])?; } i }
+        None => { c.execute("INSERT INTO main.raccolte (nome, ordine) VALUES (?, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte))", [n])?; c.last_insert_rowid() }
     };
-    if let Some(t) = b.get("nota") { c.execute("UPDATE raccolte SET nota = ? WHERE id = ?", params![t.as_str().map(text::trim).filter(|t| !t.is_empty()), id])?; }
+    if let Some(t) = b.get("nota") { c.execute("UPDATE main.raccolte SET nota = ? WHERE id = ?", params![t.as_str().map(text::trim).filter(|t| !t.is_empty()), id])?; }
     Ok(id)
 }
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
-    if c.execute("DELETE FROM raccolte WHERE id = ?", [id])? == 0 { return Err(missing()); }
+    if c.execute("DELETE FROM main.raccolte WHERE id = ?", [id])? == 0 { return Err(missing()); }
     Ok(())
 }
 pub fn order(c: &Connection, ids: &[i64]) -> Res<()> {
-    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE raccolte SET ordine = ? WHERE id = ?", params![n as i64 + 1, i])?; }
+    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE main.raccolte SET ordine = ? WHERE id = ?", params![n as i64 + 1, i])?; }
     Ok(())
 }
 /// Puts items at the end; the ones already there stay where they are. Says how many are new.
 pub fn put(c: &Connection, id: i64, books: &[i64]) -> Res<usize> {
     get(c, id)?;
     let mut n = 0;
-    for b in books { n += c.execute("INSERT OR IGNORE INTO raccolte_libri (raccolta_id, libro_id, ordine) SELECT ?1, id, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte_libri WHERE raccolta_id = ?1) FROM libri WHERE id = ?2 AND deleted_at IS NULL", [id, *b])?; }
+    for b in books { n += c.execute("INSERT OR IGNORE INTO main.raccolte_libri (raccolta_id, libro_id, ordine) SELECT ?1, id, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte_libri WHERE raccolta_id = ?1) FROM libri WHERE id = ?2 AND deleted_at IS NULL", [id, *b])?; }
     Ok(n)
 }
 pub fn take(c: &Connection, id: i64, books: &[i64]) -> Res<()> {
     get(c, id)?;
-    for b in books { c.execute("DELETE FROM raccolte_libri WHERE raccolta_id = ? AND libro_id = ?", [id, *b])?; }
+    for b in books { c.execute("DELETE FROM main.raccolte_libri WHERE raccolta_id = ? AND libro_id = ?", [id, *b])?; }
     Ok(())
 }
 /// The order of the items: the ones not named follow as they were.
@@ -68,12 +68,12 @@ pub fn arrange(c: &Connection, id: i64, ids: &[i64]) -> Res<()> {
     let here: Vec<i64> = c.prepare("SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ? ORDER BY ordine, libro_id")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut all: Vec<i64> = vec![];
     for i in ids.iter().filter(|i| here.contains(i)).chain(&here) { if !all.contains(i) { all.push(*i) } }
-    for (n, i) in all.iter().enumerate() { c.execute("UPDATE raccolte_libri SET ordine = ? WHERE raccolta_id = ? AND libro_id = ?", [n as i64 + 1, id, *i])?; }
+    for (n, i) in all.iter().enumerate() { c.execute("UPDATE main.raccolte_libri SET ordine = ? WHERE raccolta_id = ? AND libro_id = ?", [n as i64 + 1, id, *i])?; }
     Ok(())
 }
 pub fn note(c: &Connection, id: i64, book: i64, b: &Value) -> Res<()> {
     let t = b["nota"].as_str().map(text::trim).filter(|t| !t.is_empty());
-    if c.execute("UPDATE raccolte_libri SET nota = ? WHERE raccolta_id = ? AND libro_id = ?", params![t, id, book])? == 0 { return Err(missing()); }
+    if c.execute("UPDATE main.raccolte_libri SET nota = ? WHERE raccolta_id = ? AND libro_id = ?", params![t, id, book])? == 0 { return Err(missing()); }
     Ok(())
 }
 /// The collections an item is in, all at once.
@@ -177,15 +177,15 @@ pub fn number(c: &Connection, id: i64, book: i64, n: Option<&str>) -> Res<()> {
     let v = n.map(text::trim).filter(|s| !s.is_empty());
     match (n, first) {
         (None, Some(f)) if f == id => { catalog::save(c, Some(book), &json!({ "collana_id": null, "numero_serie": null }))?; }
-        (None, _) => { c.execute("DELETE FROM libri_collane WHERE libro_id = ? AND collana_id = ?", [book, id])?; catalog::reindex(c, book)?; }
+        (None, _) => { c.execute("DELETE FROM main.libri_collane WHERE libro_id = ? AND collana_id = ?", [book, id])?; catalog::reindex(c, book)?; }
         (Some(_), f) if f.is_none_or(|f| f == id) => { catalog::save(c, Some(book), &json!({ "collana_id": id, "numero_serie": v }))?; }
-        _ => { c.execute("INSERT INTO libri_collane VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET numero_serie = ?3", params![book, id, v])?; catalog::reindex(c, book)?; }
+        _ => { c.execute("INSERT INTO main.libri_collane VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET numero_serie = ?3", params![book, id, v])?; catalog::reindex(c, book)?; }
     }
     Ok(())
 }
 /// The order of the series that stand in the same place.
 pub fn order_series(c: &Connection, ids: &[i64]) -> Res<()> {
-    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE collane SET ordine = ? WHERE id = ?", params![n as i64 + 1, i])?; }
+    for (n, i) in ids.iter().enumerate() { c.execute("UPDATE main.collane SET ordine = ? WHERE id = ?", params![n as i64 + 1, i])?; }
     Ok(())
 }
 /// Puts items in a series. With a number to begin from, each has the next one; without, who is in already stays as it is.

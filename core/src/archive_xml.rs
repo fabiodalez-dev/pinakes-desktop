@@ -1150,7 +1150,7 @@ fn relate(c: &Connection, unit: i64, kind: &str, table: &str, col: &str, predica
     let id = match c.query_row(&format!("SELECT id FROM {table} WHERE {col} = ? ORDER BY id LIMIT 1"), [name], |r| r.get(0)).optional()? {
         Some(i) => i,
         None => {
-            c.execute(&format!("INSERT INTO {table} ({col}) VALUES (?)"), [name])?;
+            c.execute(&format!("INSERT INTO main.{table} ({col}) VALUES (?)"), [name])?;
             let id = c.last_insert_rowid();
             archives::index(c, archives::by_short(table.trim_start_matches("archivio_"))?, id)?;
             id

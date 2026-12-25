@@ -71,7 +71,7 @@ impl Fetch for Chosen {
 struct Site { id: &'static str, name: &'static str, page: &'static str, tail: &'static str, before: &'static str, form: &'static str }
 const UUID: &str = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /// `page` + number + `tail` is the page of the item; `before` recognises the number in an address somebody pasted.
-const SITES: [Site; 17] = [
+const SITES: [Site; 18] = [
     Site { id: "imdb", name: "IMDb", page: "https://www.imdb.com/title/", tail: "/", before: r"imdb\.com/(?:[a-z]{2}/)?title/", form: r"tt\d{7,10}" },
     Site { id: "rotten", name: "Rotten Tomatoes", page: "https://www.rottentomatoes.com/", tail: "", before: r"rottentomatoes\.com/", form: r"(?:m|tv)/[\w-]+(?:/s\d{1,3})?" },
     Site { id: "metacritic", name: "Metacritic", page: "https://www.metacritic.com/", tail: "/", before: r"metacritic\.com/", form: r"(?:movie|tv)/[\w!+.-]+" },
@@ -89,6 +89,8 @@ const SITES: [Site; 17] = [
     Site { id: "librarything", name: "LibraryThing", page: "https://www.librarything.com/work/", tail: "", before: r"librarything\.[a-z.]{2,6}/work/", form: r"\d{1,12}" },
     Site { id: "google_books", name: "Google Books", page: "https://books.google.com/books?id=", tail: "", before: r"google\.[a-z.]{2,6}/books(?:/edition/[^/?#]*/|[^?#]*\?(?:[^#]*&)?id=)", form: r"[\w-]{12}" },
     Site { id: "wikidata", name: "Wikidata", page: "https://www.wikidata.org/wiki/", tail: "", before: r"wikidata\.org/wiki/", form: r"Q\d{1,12}" },
+    // on a server of the owner: where, only jellyfin.rs knows
+    Site { id: "jellyfin", name: "Jellyfin", page: "", tail: "", before: r"/web/[^#]*#!?/details[^?]*\?(?:[^#]*&)?id=", form: "[0-9a-f]{32}" },
 ];
 
 /// The number, from the number itself or from the address of its page.
@@ -111,11 +113,11 @@ pub fn save_numbers(c: &Connection, id: i64, all: &Value) -> Res<()> {
         let new = match v.as_str().map(str::trim).unwrap_or("") { "" => None, t => Some(number(k, t).ok_or_else(wrong)?) };
         if was == new { continue; }
         match &new {
-            Some(n) => c.execute("INSERT INTO identificatori (libro_id, schema, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![id, k, n])?,
-            None => c.execute("DELETE FROM identificatori WHERE libro_id = ? AND schema = ?", params![id, k])?,
+            Some(n) => c.execute("INSERT INTO main.identificatori (libro_id, schema, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![id, k, n])?,
+            None => c.execute("DELETE FROM main.identificatori WHERE libro_id = ? AND schema = ?", params![id, k])?,
         };
         // the votes were those of another film
-        if k == "imdb" && was.is_some() { c.execute("DELETE FROM valutazioni WHERE libro_id = ?", [id])?; }
+        if k == "imdb" && was.is_some() { c.execute("DELETE FROM main.valutazioni WHERE libro_id = ?", [id])?; }
     }
     Ok(())
 }
@@ -138,7 +140,7 @@ fn by_isbn(site: &str) -> Option<&'static str> {
 }
 /// The pages of the item on the other sites: from its number there, else from its ISBN.
 pub fn links(numbers: &Value, isbn: Option<&str>) -> Vec<Value> {
-    SITES.iter().filter_map(|s| {
+    SITES.iter().filter(|s| s.id != "jellyfin").filter_map(|s| {
         let url = match numbers[s.id].as_str() { Some(n) => format!("{}{n}{}", s.page, s.tail), None => format!("{}{}", by_isbn(s.id)?, isbn?) };
         Some(json!({ "schema": s.id, "nome": s.name, "url": url }))
     }).collect()
@@ -153,9 +155,9 @@ pub fn votes(c: &Connection, id: i64) -> Res<Vec<Value>> {
 }
 /// The votes read today take the place of those of before.
 pub fn save_votes(c: &Connection, id: i64, all: &[Vote]) -> Res<()> {
-    c.execute("DELETE FROM valutazioni WHERE libro_id = ?", [id])?;
+    c.execute("DELETE FROM main.valutazioni WHERE libro_id = ?", [id])?;
     for v in all {
-        c.execute("INSERT INTO valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, ?, ?, ?, ?, ?)", params![id, v.from, v.value, v.scale, v.count, crate::catalog::today()])?;
+        c.execute("INSERT INTO main.valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, ?, ?, ?, ?, ?)", params![id, v.from, v.value, v.scale, v.count, crate::catalog::today()])?;
     }
     Ok(())
 }

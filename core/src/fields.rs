@@ -96,8 +96,8 @@ pub fn write(c: &Connection, book: i64, all: &Map<String, Value>) -> Res<()> {
         // a choice that is no longer in the list stays where it was made
         if !had[k].is_null() && had[k] == *v { continue; }
         match value(f, v)? {
-            Some(x) => c.execute("INSERT INTO campi_valori (campo_id, libro_id, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![f["id"].as_i64(), book, x])?,
-            None => c.execute("DELETE FROM campi_valori WHERE campo_id = ? AND libro_id = ?", params![f["id"].as_i64(), book])?,
+            Some(x) => c.execute("INSERT INTO main.campi_valori (campo_id, libro_id, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![f["id"].as_i64(), book, x])?,
+            None => c.execute("DELETE FROM main.campi_valori WHERE campo_id = ? AND libro_id = ?", params![f["id"].as_i64(), book])?,
         };
     }
     Ok(())
