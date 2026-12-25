@@ -48,6 +48,7 @@ pub mod fields;
 pub mod friends;
 pub mod outside;
 mod jellyfin;
+pub mod extensions;
 mod mastodon;
 pub mod site;
 pub mod tags;

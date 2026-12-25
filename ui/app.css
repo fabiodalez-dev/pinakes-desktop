@@ -439,6 +439,7 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .sopra{outline:2px dashed var(--ink);outline-offset:8px;border-radius:12px}.leggo{cursor:progress}
 /* the library on the phones at home */
 .qr{background:#fff;border-radius:12px;padding:8px;width:min(300px,100%);margin:0 auto 12px}.qr svg{display:block;width:100%}.qr path{fill:#000}
+.permesso{align-items:flex-start;padding:8px 0}.permesso input{flex:none;margin-top:3px}.permesso span{min-width:0;overflow-wrap:anywhere;color:var(--text)}.permesso b{color:var(--ink);font-weight:500}
 .indirizzo{overflow-wrap:anywhere}.invito p.indirizzo{text-align:center;font-size:calc(14px*var(--t));margin-bottom:14px}.invito .azioni{justify-content:space-between;margin-top:18px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */

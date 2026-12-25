@@ -21,6 +21,7 @@ import { chooser, wishes } from './readers.js';
 import { pocket } from './pocket.js';
 import { site } from './site.js';
 import { friends } from './friends.js';
+import { extensions } from './extensions.js';
 import { jellyfin, linked, propose } from './linked.js';
 
 const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], ['/persone', 'gente', t('Persone'), t('A chi presti')], ['/banco', 'camera', t('Presta e riprendi'), t('Leggi i codici')]] : [
@@ -222,7 +223,7 @@ const ROUTES = [
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],
   [/^\/emeroteca\/mancano$/, papers.gaps], [/^\/emeroteca\/abbonamenti$/, papers.subscriptions], [/^\/emeroteca\/(?:nuova|(\d+)\/modifica)$/, papers.editMasthead], [/^\/emeroteca\/fascicolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editIssue], [/^\/emeroteca\/articolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editArticle],
-  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
 
@@ -245,7 +246,7 @@ const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[
 function above(target) {
   const [path, qs] = target.split('?'), look = path.startsWith('/catalogo') || path.startsWith('/scheda'), whose = ['autore', 'editore', 'genere'].find(k => new URLSearchParams(qs).get(k));
   if (whose && ['/catalogo', '/libri'].includes(path)) return (look ? '/catalogo/' : '/archivio/') + { autore: 'autori', editore: 'editori', genere: 'generi' }[whose];
-  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche', pagina: '/scambio', amici: '/prestiti', collegati: path === '/collegati' ? '/impostazioni' : '/collegati' }[p.split('/')[1]];
+  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', estensioni: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche', pagina: '/scambio', amici: '/prestiti', collegati: path === '/collegati' ? '/impostazioni' : '/collegati' }[p.split('/')[1]];
   return up ? (look && up !== '/catalogo' ? '/catalogo' : '') + up : look ? '/catalogo' : '/';
 }
 function back() {

@@ -525,7 +525,11 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     Ok(id)
 }
 
-type Line = (u64, Option<Vec<String>>);
+pub(crate) type Line = (u64, Option<Vec<String>>);
+/// The names of the columns, and the rows with their number in the file.
+pub(crate) type Table = (Vec<String>, Vec<Line>);
+/// Whether a word is the name this program gives to a column it reads.
+pub fn field(k: &str) -> bool { known(k) && header(k) == k }
 
 fn named(r: &[String]) -> bool {
     is_librarything(r) || r.iter().any(|h| ["titolo", "isbn13", "isbn10", "ean"].contains(&header(h).as_str()))
@@ -539,7 +543,7 @@ fn codes_only(rows: &[Line]) -> Option<Vec<String>> {
 }
 
 /// Excel and OpenDocument: the first sheet that looks like a list, wherever its header is.
-fn workbook(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
+fn workbook(bytes: &[u8], named: &dyn Fn(&[String]) -> bool) -> Res<Table> {
     use calamine::{Data, Reader};
     let bad = |_| Error::new(422, "Il foglio di calcolo non si apre: salvalo di nuovo come .xlsx o CSV.");
     let mut w = calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(bad)?;
@@ -564,8 +568,10 @@ fn workbook(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
     plain.ok_or_else(|| Error::new(422, "Nel file manca la colonna del titolo o dell'ISBN."))
 }
 
-fn table(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
-    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return workbook(bytes); }
+fn table(bytes: &[u8]) -> Res<Table> { table_with(bytes, &named) }
+/// `named` says whether a row is the one with the names of the columns.
+fn table_with(bytes: &[u8], named: &dyn Fn(&[String]) -> bool) -> Res<Table> {
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return workbook(bytes, named); }
     let src = decode(bytes);
     // one column has no separator to recognise: it must at least be a list of codes or titles
     let d = delimiter(&src);
@@ -585,8 +591,13 @@ fn table(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
 
 /// Reads a spreadsheet, a CSV or a TSV. With `run` false nothing is kept: the same code runs and is
 /// rolled back, so the preview says exactly what the import will do.
-pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Value> {
-    let (raw, lines) = table(bytes)?;
+pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Value> { import_as(c, bytes, fam, run, "") }
+/// The same, for the columns of another program: `way` is the extension that says what they are.
+pub fn import_as(c: &Connection, bytes: &[u8], fam: &Families, run: bool, way: &str) -> Res<Value> {
+    let (raw, lines) = if way.is_empty() { table(bytes)? } else {
+        let w = crate::extensions::way(c, way)?;
+        crate::extensions::turn(&w, table_with(bytes, &|h| crate::extensions::reads(&w, h))?)?
+    };
     let raw: Vec<String> = raw.iter().map(|s| unescape_formula(s.trim()).to_string()).collect();
     let lt = is_librarything(&raw);
     let has_series = raw.iter().any(|h| h.eq_ignore_ascii_case("series"));
@@ -969,7 +980,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi', 'jellyfin', 'mastodon'";
+pub const KEYS: &str = "'estensioni', 'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi', 'jellyfin', 'mastodon'";
 /// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
 pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%' OR chiave LIKE 'mastodon@%')") }
 

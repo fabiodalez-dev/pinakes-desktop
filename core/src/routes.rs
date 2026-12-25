@@ -155,7 +155,7 @@ fn keys(app: &App) -> Res<scrape::Keys> {
     let off = db::setting(&c, services::OFF)?.unwrap_or_default();
     // the key of a service turned off stays written, and is not used
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty() && !services::ALL.iter().any(|s| s.key == Some(n) && services::is_off(&off, s.id)))) };
-    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
+    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), added: crate::extensions::sources(&c)?, google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -755,11 +755,12 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // ---- the whole library as JSON
         ("GET", ["export", "json"]) => whole::export(app, r.q("immagini") == "1"),
         ("POST", ["import", "json"]) => ok(whole::import(app, &r.body, r.q("esegui") == "1")?),
+        ("GET", ["export", "extension"]) => crate::extensions::write(&app.db(), r),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
         ("POST", ["import"]) => {
             let (c, really) = (app.db(), r.q("esegui") == "1");
             if really { copies::make(app, &c, "importazione")?; }
-            ok(exchange::import(&c, &r.body, &exchange::Families::from(r), really)?)
+            ok(exchange::import_as(&c, &r.body, &exchange::Families::from(r), really, r.q("estensione"))?)
         }
         ("GET", ["backup"]) => {
             let tmp = copies::Temp(app.dir.join("copia-intera.tmp"));
@@ -769,6 +770,16 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("POST", ["restore"]) => ok(exchange::restore(app, std::io::Cursor::new(&r.body))?),
         // ---- the copies the program makes by itself
+        // ---- extensions
+        ("GET", ["extensions"]) => ok(crate::extensions::list(&app.db())?),
+        ("GET", ["extensions", "ways"]) => ok(crate::extensions::ways(&app.db())?),
+        ("POST", ["extensions", "look"]) => ok(crate::extensions::look(&app.db(), &r.body)?),
+        ("POST", ["extensions"]) => ok(tx(app, |c| crate::extensions::install(c, &r.json()?))?),
+        ("PUT", ["extensions", id]) => ok(tx(app, |c| crate::extensions::change(c, id, &r.json()?))?),
+        ("DELETE", ["extensions", id]) => { tx(app, |c| crate::extensions::delete(c, id))?; ok(json!({})) }
+        ("POST", ["extensions", id, "test"]) => ok(crate::extensions::attempt(app, &*web(app)?, id, &r.json()?)?),
+        // the sentences of a language added: the pages have the others with them
+        ("GET", ["words"]) => { let c = app.db(); let l = db::setting(&c, "lingua")?.unwrap_or_default(); if crate::words::LANGS.contains(&l.as_str()) || !crate::extensions::language(&c, &l)? { return Err(Error::new(404, "Elemento non trovato.")); } ok(json!(crate::extensions::sentences(&c, &l)?)) }
         ("GET", ["copies"]) => ok(copies::list(app)),
         ("POST", ["copies", "restore"]) => ok(copies::restore(app, r.json()?["nome"].as_str().unwrap_or(""))?),
         ("POST", ["copies", "external"]) => ok(copies::external(app, r.json()?["ora"] == true)?),
@@ -777,6 +788,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             v["versione"] = json!(env!("CARGO_PKG_VERSION"));
             v["ultima_copia_esterna"] = json!(db::setting(&app.db(), "ultima_copia_esterna")?);
             v["cartella"] = json!(app.dir.display().to_string());
+            v["colori"] = crate::extensions::colours(&app.db())?;
+            v["lingue"] = json!(crate::extensions::languages(&app.db())?);
             ok(v)
         }
         ("PUT", ["settings"]) => {
@@ -784,7 +797,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| {
                 for (k, v) in b.as_object().into_iter().flatten().filter(|(k, _)| SETTINGS.contains(&k.as_str())) {
                     let v = v.as_str().map(crate::text::trim).unwrap_or("");
-                    if k == "lingua" && !crate::words::LANGS.contains(&v) || !look_ok(k, v) {
+                    if k == "lingua" && !crate::extensions::language(c, v)? || !look_ok(k, v) {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {

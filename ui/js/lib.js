@@ -27,8 +27,10 @@ export const rtl = () => document.documentElement.dir === 'rtl';
 /** -1 for the arrow that goes back, 1 for the one that goes on: they change place in a page that turns. */
 export const arrow = e => ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 0) * (rtl() ? -1 : 1);
 export async function setLocale(l) {
+  // one that comes from an extension is with the library: who is still at the door reads English
+  const own = LANGS.some(x => x[0] === l) ? null : await get('/words').catch(() => { l = 'en'; });
+  words = own || (l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json());
   locale = l;
-  words = l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json();
   document.documentElement.lang = l;
   document.documentElement.dir = RTL.includes(l.split('-')[0]) ? 'rtl' : 'ltr';
 }

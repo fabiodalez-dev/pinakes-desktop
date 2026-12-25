@@ -1,0 +1,35 @@
+{
+  "formato": "pinakes-estensione",
+  "versione": 1,
+  "id": "bibtex",
+  "nome": "BibTeX",
+  "autore": "Pinakes Desktop",
+  "descrizione": "The library as a BibTeX bibliography, for LaTeX and the programs of references.",
+  "rilascio": "1",
+  "parti": [
+    {
+      "tipo": "esportazione",
+      "nome": "BibTeX",
+      "estensione": "bib",
+      "protezione": "bibtex",
+      "unione": " and ",
+      "righe": [
+        "@book{pinakes%numero%,\n",
+        "  title = {%titolo%},\n",
+        "  subtitle = {%sottotitolo%},\n",
+        "  author = {%autori%},\n",
+        "  editor = {%curatori%},\n",
+        "  translator = {%traduttori%},\n",
+        "  publisher = {%editore%},\n",
+        "  address = {%luogo%},\n",
+        "  year = {%anno%},\n",
+        "  series = {%collana%},\n",
+        "  number = {%numero_serie%},\n",
+        "  isbn = {%isbn%},\n",
+        "  pagetotal = {%pagine%},\n",
+        "}\n"
+      ],
+      "tra": "\n"
+    }
+  ]
+}

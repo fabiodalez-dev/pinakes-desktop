@@ -166,10 +166,10 @@ const FAM = { titolo: 'Titolo', sottotitolo: 'Sottotitolo', autori: 'Autori', co
 const ROWS = { libri: 'Libri', copie: 'Copie', autori: 'Autori', editori: 'Editori', collane: 'Collane', generi: 'Generi', posizioni: 'Scaffali', raccolte: 'Raccolte', letture: 'Letture', appunti: 'Note e citazioni', prestiti: 'Prestiti', foto: 'Foto', archivio_unita: 'Carte d’archivio' };
 const WHY = { giornaliera: 'Prima modifica del giorno', importazione: 'Importazione', modifica: 'Modifica di più libri', unione: 'Unione', eliminazione: 'Eliminazione', cestino: 'Cestino svuotato', ripristino: 'Ripristino', aggiornamento: 'Aggiornamento del programma' };
 export async function files(el) {
-  const [s, todo, { items: copies }] = await Promise.all([get('/settings'), get('/books/incomplete'), get('/copies')]);
+  const [s, todo, { items: copies }, ways] = await Promise.all([get('/settings'), get('/books/incomplete'), get('/copies'), get('/extensions/ways')]);
   put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
     <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing, Goodreads o StoryGraph.')} ${t('Oppure una biblioteca intera, da un file JSON di questo programma.')}</p><br>
-      <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.json"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
+      ${ways.importazioni.length ? h`${field('estensione', t('Come leggere il file'), '', { options: [['', t('Riconoscimento automatico')], ...ways.importazioni.map(w => [w.id, w.nome])] })}<br>` : ''}<label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.json"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
     ${discogsBox(s)}
     <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. La ricerca nei cataloghi avviene per codice o per titolo e non modifica i dati già inseriti.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
     <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')} ${t('Oppure stampa il catalogo, o tieni i libri tra le tue note.')}</p><div class="azioni"><button class="b p" id="esp">${t('Esporta')}</button><button class="b" id="stampa">${t('Stampa il catalogo')}</button></div></div>
@@ -214,14 +214,15 @@ export async function files(el) {
     put(box, h`<p class="attesa">${t('Lettura del file…')}</p>`);
     try {
       if (/\.json$/i.test(file.name)) return void await whole(file);
-      const r = await upload('/import', file);
+      const way = $('[name=estensione]', el)?.value, as = way ? { estensione: way } : {};
+      const r = await upload('/import?' + new URLSearchParams(as), file);
       put(box, h`<br><h2>${file.name}</h2><p>${r.formato === 'librarything' ? t('Esportazione di LibraryThing') : /\.(xls\w?|ods)$/i.test(file.name) ? t('Foglio di calcolo') : t('Elenco CSV')}. ${t('Nuovi: {n}', { n: r.nuovi })}, ${t('già presenti: {n}', { n: r.aggiornati })}.</p>${errors(r)}${codes(r)}
         ${r.anteprima.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Autore')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th><span class="sr">${t('Esito')}</span></th></tr></thead><tbody>${r.anteprima.slice(0, 8).map(x => h`<tr><td>${x.titolo}</td><td>${x.autore}</td><td>${x.editore}</td><td>${x.anno}</td><td>${x.nuovo ? t('Nuovo') : t('Già presente')}</td></tr>`)}</tbody></table></div>` : ''}
         <form><br>${r.aggiornati ? h`${checkbox('aggiorna', t('Aggiorna i libri già presenti'), true)}<details><summary>${t('Scegli che cosa aggiornare')}</summary><div class="griglia">${Object.entries(FAM).map(([k, l]) => h`<div class="fam">${checkbox('f_' + k, t(l), true)}${r.cambi[k] ? h` <small title="${t('Schede che cambiano')}">${count(r.cambi[k])}</small>` : ''}</div>`)}</div></details><p>${t('Le celle vuote non cancellano mai quello che c’è già.')}</p>` : ''}${checkbox('completa', t('Poi cerca copertine e dati mancanti nei cataloghi'), r.formato !== 'librarything')}<br><button class="b p" ${r.nuovi + r.aggiornati ? '' : h`disabled`}>${t('Importa')}</button></form>`);
       $('form', box).onsubmit = async e => {
         e.preventDefault();
         const v = values(e.target);
-        const q = { esegui: 1, ...(r.aggiornati && !v.aggiorna ? { aggiorna: 0 } : {}), ...(r.aggiornati ? { campi: Object.keys(FAM).filter(k => v['f_' + k]).join(',') } : {}) };
+        const q = { esegui: 1, ...as, ...(r.aggiornati && !v.aggiorna ? { aggiorna: 0 } : {}), ...(r.aggiornati ? { campi: Object.keys(FAM).filter(k => v['f_' + k]).join(',') } : {}) };
         const b = $('button', e.target);
         b.disabled = true;
         b.after(put(document.createElement('p'), h`<br>${t('Importazione delle schede…')}<progress aria-label="${t('Importazione delle schede…')}"></progress>`));
@@ -282,7 +283,7 @@ function lookBox(el, s) {
 export async function settings(el) {
   const s = await get('/settings');
   put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><section id="aspetto"></section><form class="blocco" novalidate>
-    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: LANGS })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
+    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [...LANGS, ...s.lingue] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
         ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token è il primo servizio interrogato.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
@@ -299,6 +300,7 @@ export async function settings(el) {
     <section class="blocco" id="programmi"></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
+    <section class="blocco"><h2>${t('Estensioni')}</h2><p>${t('Altri cataloghi, formati di importazione e di esportazione, temi e lingue, da un file.')}</p><br><a class="b" href="#/estensioni">${icon('piu')}${t('Apri le estensioni')}</a></section>
     <section class="blocco"><h2>${t('Servizi collegati')}</h2><p>${t('Un server Jellyfin per aprire i film e la musica da qui, un account Mastodon per pubblicare le proprie letture.')}</p><br><a class="b" href="#/collegati">${icon('rete')}${t('Apri i servizi collegati')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);

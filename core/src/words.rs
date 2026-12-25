@@ -18,7 +18,10 @@ pub struct Words { pub lang: String, all: HashMap<String, String> }
 impl Words {
     pub fn of(c: &Connection) -> Res<Self> {
         let lang = db::setting(c, "lingua")?.unwrap_or_else(|| "it".into());
-        Ok(Words { all: serde_json::from_str(sheet(&lang))?, lang })
+        // a library that comes from a computer with one more language: here it is read in English
+        let lang = if crate::extensions::language(c, &lang)? { lang } else { "en".into() };
+        let all = if LANGS.contains(&lang.as_str()) { serde_json::from_str(sheet(&lang))? } else { crate::extensions::sentences(c, &lang)? };
+        Ok(Words { all, lang })
     }
     /// The Italian word in the language of the interface. `e2e/i18n.test.mjs` looks for `say(…)`.
     pub fn say(&self, it: &str) -> String { self.all.get(it).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| it.into()) }

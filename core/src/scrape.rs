@@ -239,7 +239,7 @@ impl Fetch for Recording {
     }
 }
 
-type Book = Map<String, Value>;
+pub(crate) type Book = Map<String, Value>;
 
 pub(crate) fn put(b: &mut Book, k: &str, v: impl Into<Value>) {
     let v = match v.into() {
@@ -714,6 +714,8 @@ pub struct Keys {
     pub omdb: Option<String>,
     pub comicvine: Option<String>,
     pub europeana: Option<String>,
+    /// The catalogues added by the extensions.
+    pub added: Vec<crate::extensions::Source>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
     /// Seconds the server is waited for.
@@ -773,7 +775,7 @@ pub(crate) fn own_cover_first(web: &dyn Fetch, covers: &mut Vec<Value>, own: Opt
     None
 }
 
-fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
+pub(crate) fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
     if !d["error"].is_null() || d["success"] == false {
         return None;
     }
@@ -859,6 +861,7 @@ const EUROPEANA: &str = "Europeana";
 pub fn catalogues() -> Vec<&'static str> { ["SBN", "Open Library"].into_iter().chain(SRU.iter().map(|c| c.name)).collect() }
 
 pub fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Book>, String> {
+    if let Some(s) = k.added.iter().find(|s| s.name == name) { return s.ask(web, i13); }
     match name {
         "SBN" => sbn(web, i13),
         "Open Library" => open_library(web, i13),
@@ -878,15 +881,16 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     let i = isbn::typed(input).ok_or_else(|| Error::new(422, "Formato ISBN non valido."))?;
     let (ten, thirteen) = isbn::variants(&i);
     let i13 = thirteen.clone().unwrap_or(i);
-    let mut names = sources(&i13);
+    let mut names: Vec<&str> = sources(&i13);
     // without a key Google answers "too many requests" to everybody
     names.retain(|n| *n != "Google Books" || keys.google.is_some());
     if keys.custom_url.is_some() {
         names.insert(0, CUSTOM);
     }
-    let round = |names: &[&'static str]| -> Vec<(&'static str, Result<Option<Book>, String>)> {
+    names.extend(keys.added.iter().map(|s| s.name.as_str()));
+    fn round<'a>(web: &dyn Fetch, names: &[&'a str], i13: &str, keys: &Keys) -> Vec<(&'a str, Result<Option<Book>, String>)> {
         std::thread::scope(|s| {
-            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ let i13 = &i13; move || {
+            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ move || {
                 let r = ask(web, n, i13, keys);
                 if matches!(&r, Ok(Some(b)) if ["titolo", "autori", "editori", "anno_pubblicazione"].iter().all(|k| b.contains_key(*k))) { web.enough(); }
                 r
@@ -895,17 +899,17 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
             web.afresh();
             r
         })
-    };
-    let mut found = round(&names);
+    }
+    let mut found = round(web, &names, &i13, keys);
     // nobody knows it, or only one's own server without a title: the other great libraries are asked too, at the price of some more seconds
     let titled = |found: &[(&str, Result<Option<Book>, String>)]| found.iter().any(|(_, r)| matches!(r, Ok(Some(b)) if b.contains_key("titolo")));
     if !titled(&found) {
-        let rest: Vec<&'static str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
-        found.extend(round(&rest));
+        let rest: Vec<&str> = std::iter::once("SBN").chain(SRU.iter().map(|c| c.name)).filter(|n| !names.contains(n)).collect();
+        found.extend(round(web, &rest, &i13, keys));
         names.extend(rest);
     }
     if keys.europeana.is_some() && !titled(&found) {
-        found.extend(round(&[EUROPEANA]));
+        found.extend(round(web, &[EUROPEANA], &i13, keys));
         names.push(EUROPEANA);
     }
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();

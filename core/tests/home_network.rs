@@ -193,7 +193,7 @@ fn who_is_allowed_manages_the_items_and_nothing_else() {
         assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
     }
     // whom the computer calls is chosen at the computer: from far nobody makes it knock at an address of theirs
-    for (m, u) in [("GET", "/api/friends"), ("POST", "/api/friends"), ("GET", "/api/friends/search?q=eco"), ("GET", "/api/friends/1"), ("DELETE", "/api/friends/1"), ("POST", "/api/friends/1/ask"), ("PUT", "/api/friends/1"), ("GET", "/api/jellyfin"), ("PUT", "/api/jellyfin"), ("GET", "/api/jellyfin/matches"), ("POST", "/api/jellyfin/links"), ("GET", "/api/mastodon"), ("PUT", "/api/mastodon"), ("PUT", "/api/mastodon/options"), ("POST", "/api/mastodon/posts")] {
+    for (m, u) in [("GET", "/api/friends"), ("POST", "/api/friends"), ("GET", "/api/friends/search?q=eco"), ("GET", "/api/friends/1"), ("DELETE", "/api/friends/1"), ("POST", "/api/friends/1/ask"), ("PUT", "/api/friends/1"), ("GET", "/api/jellyfin"), ("PUT", "/api/jellyfin"), ("GET", "/api/jellyfin/matches"), ("POST", "/api/jellyfin/links"), ("GET", "/api/mastodon"), ("PUT", "/api/mastodon"), ("PUT", "/api/mastodon/options"), ("POST", "/api/mastodon/posts"), ("GET", "/api/extensions"), ("POST", "/api/extensions"), ("POST", "/api/extensions/look"), ("PUT", "/api/extensions/x"), ("DELETE", "/api/extensions/x"), ("POST", "/api/extensions/x/test"), ("GET", "/api/extensions/ways"), ("GET", "/api/export/extension?estensione=x.0")] {
         assert_eq!(p.send(m, u, json!({ "indirizzo": "http://127.0.0.1:9/", "nome": "x" })).0, 403, "{m} {u}");
     }
     // written in another way it is not an address at all

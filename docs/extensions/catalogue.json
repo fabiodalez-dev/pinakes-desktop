@@ -1,0 +1,56 @@
+{
+  "formato": "pinakes-estensione",
+  "versione": 1,
+  "id": "my-catalogue",
+  "nome": "My catalogue",
+  "autore": "",
+  "descrizione": "A model to start from: a catalogue that answers in JSON, and the list another program writes.",
+  "rilascio": "1",
+  "parti": [
+    {
+      "tipo": "catalogo",
+      "nome": "My catalogue",
+      "indirizzo": "https://catalogue.example.org/books/{isbn}.json",
+      "chiave": {
+        "intestazione": "Authorization",
+        "prefisso": "Bearer "
+      },
+      "radice": "/result/0",
+      "campi": {
+        "titolo": "/title",
+        "sottotitolo": "/subtitle",
+        "autori": "/authors/*/name",
+        "editore": "/publisher",
+        "anno": "/published",
+        "numero_pagine": "/pages",
+        "lingua": "/language",
+        "descrizione": "/abstract",
+        "argomenti": "/subjects",
+        "copertina_url": "/cover"
+      },
+      "copertine": [
+        "images.example.org"
+      ]
+    },
+    {
+      "tipo": "importazione",
+      "nome": "List of my old program",
+      "colonne": {
+        "Book": "titolo",
+        "Written by": "autori",
+        "Code": "isbn13",
+        "Finished": "stato_lettura",
+        "Stars": "rating"
+      },
+      "valori": {
+        "stato_lettura": {
+          "Y": "letto",
+          "N": "da_leggere"
+        }
+      },
+      "fissi": {
+        "from_where": "Old program"
+      }
+    }
+  ]
+}
