@@ -4,6 +4,8 @@ import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
 import { archives, around, editUnit, unit } from './archives.js';
 import { group, groups, serie } from './groups.js';
+import { namesList, oneName } from './names.js';
+import { genreList, oneGenre } from './genres.js';
 import { view } from './view.js';
 import { covers, paint, turn } from './motion.js';
 import { batch, tidy } from './tidy.js';
@@ -12,7 +14,7 @@ import { entrance } from './home.js';
 const MENU = () => [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/raccolte', 'pila', t('Raccolte'), t('I tuoi elenchi e le collane')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
-  ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/archivio', 'gente', t('Autori e generi'), t('Anche editori e collane')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
+  ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/archivio/autori', 'gente', t('Autori'), t('Chi ha scritto i tuoi libri')], ['/archivio/editori', 'casa_editrice', t('Editori'), t('Case editrici ed etichette')], ['/archivio/generi', 'albero', t('Generi e collane'), t('Come si divide la collezione')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
   // files, keys and copies stay with the computer of the library
   ...(inside.is ? [] : [['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, servizi, cestino')]]),
 ];
@@ -160,8 +162,8 @@ function area() {
 let parts = {};
 /** The other things there are to look at besides the catalogue: only the ones that have something in them. */
 function sections(path) {
-  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/archivi', t('Archivi'), parts.archivi]];
-  const at = /^\/catalogo\/(raccolt|serie)/.test(path) ? '/catalogo/raccolte' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
+  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/archivi', t('Archivi'), parts.archivi]];
+  const at = /^\/catalogo\/(raccolt|serie)/.test(path) ? '/catalogo/raccolte' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
   put($('#parti'), on.length > 1 ? on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`) : '');
 }
 /** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
@@ -169,12 +171,13 @@ function follow(path, target, qs) {
   const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
   document.body.classList.toggle('pieno', front);
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
-  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|(?:autore|editore|genere)\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  const names = path.match(/^\/(catalogo|archivio)\/(autori|editori|generi)$/);
   sections(path);
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
     on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
-    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
+    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
   if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
@@ -182,9 +185,9 @@ function follow(path, target, qs) {
 }
 
 const ROUTES = [
-  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
-  [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
+  [/^\/prestiti$/, rest.loans], [/^\/archivio\/collane$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
 ];
 let here = null, shown = 0;
 export async function render() {
@@ -198,7 +201,7 @@ export async function render() {
   const el = document.createElement('div'), me = ++shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
+    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path)) || (p === '/archivio/autori' && (path === '/archivio' || path.startsWith('/autore/'))) || (p === '/archivio/editori' && path.startsWith('/editore/')) || (p === '/archivio/generi' && (path === '/archivio/collane' || path.startsWith('/genere/')));
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   $('#side').classList.remove('aperto');

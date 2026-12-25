@@ -81,6 +81,11 @@ pub fn name(code: &str, locale: &str) -> Option<String> {
     entries(locale).iter().find(|e| e.code == code).map(|e| e.name.clone())
 }
 
+/// What stands right under a code; the ten classes under none.
+pub fn inside(code: &str, locale: &str) -> Vec<Entry> {
+    entries(locale).iter().filter(|e| parent(&e.code).unwrap_or_default() == code && is_valid(&e.code)).cloned().collect()
+}
+
 pub fn search(q: &str, locale: &str) -> Vec<Entry> {
     let f = crate::text::fold(crate::text::trim(q));
     let t = crate::search::terms(q);

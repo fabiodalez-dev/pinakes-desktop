@@ -28,13 +28,13 @@ test('2.2 the overview counts the books', async ({ app, lib }) => {
 test('2.3 the side menu opens every page', async ({ app, lib }) => {
   await lib.api('POST', '/books', { titolo: 'Per il menu', autori: people(['Autore Menu']) });
   await app.open('/');
-  for (const [voice, h1] of [['Collezione', 'Collezione'], ['Aggiungi', 'Aggiungi un libro'], ['Desideri', 'Desideri'], ['Prestiti', 'Prestiti'], ['Autori e generi', 'Autori'], ['Scaffali', 'Scaffali'], ['Statistiche', 'Statistiche'], ['Importa ed esporta', 'Importa ed esporta'], ['Impostazioni', 'Impostazioni'], ['Panoramica', 'La tua biblioteca']]) {
+  for (const [voice, h1] of [['Collezione', 'Collezione'], ['Aggiungi', 'Aggiungi un libro'], ['Desideri', 'Desideri'], ['Prestiti', 'Prestiti'], ['Autori', 'Autori'], ['Editori', 'Editori'], ['Generi e collane', 'Generi'], ['Scaffali', 'Scaffali'], ['Statistiche', 'Statistiche'], ['Importa ed esporta', 'Importa ed esporta'], ['Impostazioni', 'Impostazioni'], ['Panoramica', 'La tua biblioteca']]) {
     await app.locator('#side a.voce', { hasText: voice }).first().click();
     await expect(app.locator('main h1')).toHaveText(h1);
   }
-  await app.locator('#side a.voce', { hasText: 'Autori e generi' }).click();
+  await app.locator('#side a.voce', { hasText: /^Autori/ }).click();
   await expect(app.locator('tbody')).toContainText('Autore Menu');
-  await app.locator('main .chips').getByRole('link', { name: 'Generi' }).click();
+  await app.locator('#side a.voce', { hasText: 'Generi e collane' }).click();
   await expect(app.locator('.albero li').first()).toBeVisible();
 });
 
@@ -486,7 +486,9 @@ test('19.2 hostile names are only text, everywhere', async ({ app, lib }) => {
   for (const p of ['/', '/libri', '/libri?sort=titolo&genere=' + g.id, '/prestiti', '/archivio/autori', '/archivio/editori', '/archivio/generi', '/archivio/collane', '/scaffali', '/scaffali/' + s.id, '/statistiche', `/libro/${b.id}/modifica`]) {
     await app.open(p); await app.waitForTimeout(60); await clean(app);
   }
-  for (const [p, name] of [['/archivio/autori', who], ['/archivio/editori', '<b class=xss>Jerry</b>'], ['/archivio/collane', '<b class=xss>Jerry</b>'], ['/scaffali', '<b class=xss>Jerry</b>']]) {
+  // a name with books is not even asked about: these two have none
+  await lib.api('POST', '/authors', { nome: 'C < D "Libera" & Figli' }); await lib.api('POST', '/publishers', { nome: '<b class=xss>Libero</b>' });
+  for (const [p, name] of [['/archivio/autori', 'C < D "Libera" & Figli'], ['/archivio/editori', '<b class=xss>Libero</b>'], ['/archivio/collane', '<b class=xss>Jerry</b>'], ['/scaffali', '<b class=xss>Jerry</b>']]) {
     await app.open(p);
     await app.locator('tr', { hasText: name }).getByRole('button', { name: /^Elimina/ }).click();
     await expect(dlg(app)).toContainText(name);
@@ -523,7 +525,7 @@ test('nothing in the archive goes without a yes', async ({ app, lib }) => {
     const nome = 'Da togliere ' + page, { id } = await lib.api('POST', '/' + k, { nome });
     await app.open('/archivio/' + page);
     const del = btn(app, 'Elimina ' + nome), sent = [];
-    app.on('request', r => r.method() === 'DELETE' && r.url().endsWith(`/${k}/${id}`) && sent.push(1));
+    app.on('request', r => (r.method() === 'DELETE' && r.url().endsWith(`/${k}/${id}`) || r.url().endsWith(`/${k}/delete`) && r.postData() === JSON.stringify({ ids: [id] })) && sent.push(1));
     await del.click(); await app.keyboard.press('Escape');
     await expect(dlg(app)).toHaveCount(0);
     await expect(del).toBeVisible();

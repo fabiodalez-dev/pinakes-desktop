@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 29] = [
+const HOME: [(&str, &[&str]); 48] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -53,6 +53,9 @@ const HOME: [(&str, &[&str]); 29] = [
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
     ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
     ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
+    // the names this program gives them: other words are too common to be sure
+    ("tipo_acquisizione", &["tipo_acquisizione"]), ("original_languages", &["original_languages"]), ("issn", &["issn"]), ("peso", &["peso"]), ("dimensioni", &["dimensioni"]), ("data_pubblicazione", &["data_pubblicazione"]), ("physical_description", &["physical_description"]), ("lc_classification", &["lc_classification"]), ("other_call_number", &["other_call_number"]), ("lccn", &["lccn"]), ("oclc", &["oclc"]),
+    ("barcode", &["barcode_etichetta"]), ("bcid", &["bcid"]), ("work_id", &["work_id"]), ("source", &["source"]), ("file_url", &["file_url"]), ("audio_url", &["audio_url"]), ("comment", &["comment"]), ("note_varie", &["note_varie"]),
 ];
 /// Role in the catalogue, CSV column, label LibraryThing readers understand.
 const ROLES: [(&str, &str, &str); 5] = [
@@ -180,9 +183,13 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
         return Err(Error::new(422, "La riga descrive un articolo, non un libro."));
     }
     let mut r = Row { id: get("id").and_then(|s| s.parse().ok()), external: get("external_id").and_then(|s| s.parse().ok()), ..Default::default() };
-    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "condition_lt", "proprietario", "dedica", "numero_catalogo", "interpreti", "tracce", "paese"] {
+    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "condition_lt", "proprietario", "dedica", "numero_catalogo", "interpreti", "tracce", "paese", "tipo_acquisizione", "original_languages", "dimensioni"] {
         if let Some(v) = get(k) { r.book.insert(k.into(), json!(v)); }
     }
+    if let Some(v) = get("issn").filter(|v| re!(r"(?i)^\s*[0-9]{4}[-\s]?[0-9]{3}[0-9X]\s*$").is_match(v)) { r.book.insert("issn".into(), json!(v)); }
+    if let Some(v) = get("peso").and_then(|v| catalog::price(v).ok().flatten()).filter(|v| *v >= 0.0) { r.book.insert("peso".into(), json!(v)); }
+    let extra: Map<String, Value> = catalog::DETAILS.iter().filter_map(|k| get(k).filter(|v| !k.ends_with("_url") || v.starts_with("https://") || v.starts_with("http://")).map(|v| (k.to_string(), json!(v)))).collect();
+    if !extra.is_empty() { r.book.insert("extra".into(), Value::Object(extra)); }
     // an ISBN in the wrong column still names the same edition
     let id = |k| get(k).map(isbn::clean)
         // a spreadsheet takes an ISBN for a number and eats its leading zero
@@ -662,7 +669,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto").chain(["tipo_acquisizione", "original_languages", "issn", "peso", "dimensioni"]).chain(catalog::DETAILS)); }
     let mut of: std::collections::HashMap<i64, String> = Default::default();
     if full {
         for x in catalog::rows(c, "SELECT j.libro_id, r.nome FROM raccolte_libri j JOIN raccolte r ON r.id = j.raccolta_id ORDER BY r.ordine, r.id", &[])? {
@@ -680,10 +687,12 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         "altre_copie" if b["copie_totali"].as_i64() > Some(1) => others(c, b["id"].as_i64().unwrap_or(0)),
         // the web shows the tracks where a book has its summary
         "descrizione" if !full && b["descrizione"].is_null() => cell(&b["tracce"]),
+        k if catalog::DETAILS.contains(&k) => cell(&b["extra"][k]),
         "autori" => by_role(b, "principale").join(";"),
         "editore" => b["editori"].as_array().unwrap().iter().filter_map(|e| e["nome"].as_str()).collect::<Vec<_>>().join(";"),
         k => match ROLES.iter().find(|(_, col, _)| *col == k) { Some((role, _, _)) => by_role(b, role).join(";"), None => cell(&b[k]) },
     }).collect()).collect();
+    for h in head.iter_mut().filter(|h| **h == "barcode") { *h = "barcode_etichetta"; }
     Ok(Reply::File { name: format!("pinakes_{day}.csv"), mime: "text/csv; charset=utf-8".into(), bytes: write(b';', &head, rows)? })
 }
 

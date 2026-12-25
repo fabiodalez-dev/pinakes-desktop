@@ -333,7 +333,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
-        ["books"] | ["loans"] | ["parts"] | ["options"] | ["collections"] | ["series", "tree"] => true,
+        ["books"] | ["loans"] | ["parts"] | ["options"] | ["collections"] | ["authors"] | ["publishers"] | ["genres"] | ["series", "tree"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] => true,
@@ -358,6 +358,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 ["loans"] => for x in v["items"].as_array_mut().into_iter().flatten() {
                     *x = json!({ "id": x["id"], "libro_id": x["libro_id"], "data_prestito": x["data_prestito"], "data_scadenza": x["data_scadenza"], "data_restituzione": x["data_restituzione"] });
                 },
+                ["publishers"] => for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { x.remove("note"); },
                 ["publishers" | "collections", _] => { v.as_object_mut().map(|o| o.remove("note")); }
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);

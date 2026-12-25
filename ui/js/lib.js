@@ -72,6 +72,7 @@ const P = {
   cuffie: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H4zM16.500 14H20v6h-3.500z', scatola: 'M4 8l8-4 8 4v8.500l-8 4-8-4zM4 8l8 4 8-4M12 12v8.500',
   esci: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9',
   foglio: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  casa_editrice: 'M4 21V6l8-3 8 3v15M2 21h20M9 21v-5h6v5M8 9h2M14 9h2M8 12.500h2M14 12.500h2', albero: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
   pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
   barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
 };
@@ -215,13 +216,16 @@ export function genreTree(list) {
 /** A genre written and chosen from suggestions: `label` is the text of an id, `id` the id of what is written. */
 export function genreSearch(list) {
   const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-  const all = genreTree(list).flat.map(g => ({ id: g.id, label: g.path.join(' › '), name: plain(g.nome), text: plain(g.path.join(' › ')) }));
+  const read = l => genreTree(l).flat.map(g => ({ id: g.id, label: g.path.join(' › '), name: plain(g.nome), text: plain(g.path.join(' › ')) }));
+  let all = read(list);
   // every word somewhere in the path; the genres whose own name begins so come first
   const find = q => { const p = plain(q), w = p.split(/[\s›]+/).filter(Boolean), late = x => +!x.name.startsWith(p); return all.filter(x => w.every(k => x.text.includes(k))).sort((a, b) => late(a) - late(b)); };
   // two genres may be called the same: the one that was there, or was picked, stays
   let now = null;
   return {
     source: async q => find(q),
+    /** The list has changed: a genre was made meanwhile. */
+    renew(l) { all = read(l); },
     label: id => (now = all.find(x => x.id === id))?.label ?? '',
     /** Suggestions under the field, which is selected as one enters it: writing replaces what was there. */
     wire(input) { suggest(input, q => this.source(q), x => { now = x; }); input.addEventListener('focus', () => input.select()); if (document.activeElement === input) input.select(); },

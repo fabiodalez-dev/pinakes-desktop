@@ -220,7 +220,7 @@ main{padding:20px 16px 48px}h1{font-size:32px}
 
 #main:focus{outline:none}
 .albero li{position:relative}
-.albero li>div:not(.rami){padding-left:40px}
+.albero li>div:not(.rami){padding-left:48px}.albero li>.rami{display:block;min-height:0;border:0}.albero li>.rami[hidden]{display:none}
 .apre{position:absolute;left:0;top:0;min-width:36px}
 .apre svg{transform:rotate(0);transition:transform .15s}
 .apre[aria-expanded=true] svg{transform:rotate(90deg)}
@@ -431,3 +431,13 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */
 .fuori #esp,.fuori #imp{display:none}
+/* names: a letter, and who is filed under it */
+.lettera{display:grid;grid-template-columns:64px minmax(0,1fr);gap:0 20px;padding:18px 0;border-top:1px solid var(--line)}.lettera h2{font-size:30px;line-height:1.2}
+.nomi{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 24px}
+.nomi a{display:flex;justify-content:space-between;gap:12px;align-items:baseline;min-height:40px;padding:8px 10px;border-radius:10px;color:var(--ink);text-decoration:none}.nomi a:hover{background:var(--soft)}
+.nomi span{min-width:0;overflow-wrap:anywhere}.nomi small{display:block;color:var(--muted);font-size:13px}.nomi b{font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(max-width:600px){.lettera{grid-template-columns:minmax(0,1fr)}}
+.livelli,.f.livelli{display:grid;gap:12px 18px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.livelli label{display:grid;gap:6px;font-size:13px;color:var(--text)}
+fieldset details>summary{cursor:pointer;min-height:36px;color:var(--ink);font-weight:500}fieldset details>summary+*{margin-top:14px}#dettagli>summary{font-size:20px}
+.albero li>div>span{flex:1;min-width:0;overflow-wrap:anywhere}.albero li>div>a{min-width:0;overflow-wrap:anywhere}.gruppo-g{margin:0 0 14px}.gruppo-g small{display:block;padding-left:30px;color:var(--muted)}
+.vuoti{margin-top:14px}.vuoti>summary{cursor:pointer;min-height:36px;color:var(--text)}.vuoti>.chips{margin-top:8px}

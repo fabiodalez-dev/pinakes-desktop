@@ -1,7 +1,9 @@
-import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { homeBox } from './home.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
+import { join } from './names.js';
+import { genreTabs } from './genres.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
 import { copyChoice } from './exemplars.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
@@ -78,50 +80,28 @@ export async function loans(el, _m, q) {
   wireLoans(el);
 }
 
-// ---- people, publishers, genres, series ------------------------------------
-const KIND = { autori: ['authors', 'Autori', 'autore'], editori: ['publishers', 'Editori', 'editore'], generi: ['genres', 'Generi', 'genere'], collane: ['series', 'Collane', 'collana'] };
+// ---- series (authors and publishers are in names.js, genres in genres.js) ------------------------------------
 export async function archive(el, m, q) {
-  const k = KIND[m[1]] ? m[1] : 'autori', [api_, , filter] = KIND[k];
+  const k = 'collane', api_ = 'series';
   const r = await get('/' + api_, { q: q.get('q') || '' });
-  const head = h`<div class="testa"><h1>${t(KIND[k][1])}</h1><button class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button></div><div class="chips">${Object.entries(KIND).map(([x, v]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/archivio/${x}" ${x === k ? h`aria-current="true"` : ''}>${t(v[1])}</a>`)}</div>`;
-  if (k === 'generi') return genres(el, head, r.items);
+  const head = h`<div class="testa"><h1>${t('Collane')}</h1><button class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button></div>${genreTabs(k)}`;
   const MAX = 300;
   put(el, h`${head}<form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${q.get('q')}" placeholder="${t('Cerca')}"></label><button class="b" type="button" id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
-    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.slice(0, MAX).map(x => h`<tr><td><input type="checkbox" value="${x.id}" aria-label="${t('Seleziona')} ${x.nome}"></td><td><a href="${k === 'collane' ? `#/serie/${x.id}` : `#/libri?${filter}=${x.id}`}">${k === 'autori' ? shown(x) : x.nome}</a>${x.descrizione || x.note ? h`<br>${x.descrizione || x.note}` : ''}</td><td class="num">${count(x.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>${r.items.length > MAX ? h`<p class="avviso">${t('Mostro i primi {n}: cerca un nome per trovare gli altri.', { n: MAX })}</p>` : ''}` : h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p></p></div>`}`);
+    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.slice(0, MAX).map(x => h`<tr><td><input type="checkbox" value="${x.id}" aria-label="${t('Seleziona')} ${x.nome}"></td><td><a href="#/serie/${x.id}">${x.nome}</a>${x.descrizione ? h`<br>${x.descrizione}` : ''}</td><td class="num">${count(x.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>${r.items.length > MAX ? h`<p class="avviso">${t('Mostro i primi {n}: cerca un nome per trovare gli altri.', { n: MAX })}</p>` : ''}` : h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p></p></div>`}`);
   const f = $('form', el);
   f.onsubmit = e => { e.preventDefault(); go(`/archivio/${k}?q=${encodeURIComponent(f.q.value)}`); };
-  const FORM = x => k === 'autori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('pseudonimo', t('Pseudonimo'), x?.pseudonimo)}<div class="griglia">${field('data_nascita', t('Nascita'), x?.data_nascita)}${field('data_morte', t('Morte'), x?.data_morte)}</div>${field('nazionalita', t('Nazionalità'), x?.nazionalita)}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('biografia', t('Biografia'), x?.biografia, { area: 1 })}`
-    : k === 'editori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('note', t('Note'), x?.note, { area: 1 })}` : h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('descrizione', t('Descrizione'), x?.descrizione, { area: 1 })}`;
+  const FORM = x => h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('descrizione', t('Descrizione'), x?.descrizione, { area: 1 })}`;
   const open = x => ask({ title: x ? t('Modifica') : t('Aggiungi'), body: FORM(x), submit: v => api(x ? 'PUT' : 'POST', `/${api_}${x ? '/' + x.id : ''}`, v) }).then(o => { if (o) { toast(t('Salvato.')); render(); } });
   $('#n', el).onclick = () => open();
   $$('[data-mod]', el).forEach(b => b.onclick = () => open(r.items.find(x => x.id == b.dataset.mod)));
-  $$('[data-del]', el).forEach(b => b.onclick = () => remove(api_, r.items.find(x => x.id == b.dataset.del), k === 'collane' ? t('I libri restano, senza collana.') : t('L’operazione non si può annullare.')));
+  $$('[data-del]', el).forEach(b => b.onclick = () => remove(api_, r.items.find(x => x.id == b.dataset.del), t('I libri restano, senza collana.')));
   const sel = () => $$('tbody input:checked', el).map(c => r.items.find(x => x.id == c.value));
   el.addEventListener('change', e => { if (e.target.type === 'checkbox') $('#unisci', el).disabled = sel().length < 2; });
-  $('#unisci', el).onclick = () => merge(api_, sel(), x => k === 'autori' ? shown(x) : x.nome);
+  $('#unisci', el).onclick = () => join(api_, sel(), x => x.nome);
 }
 async function remove(kind, x, text) {
   if (!await sure(t('Eliminare «{t}»?', { t: x.nome || shelf(x) }), text, t('Elimina'))) return;
   try { await api('DELETE', `/${kind}/${x.id}`); toast(t('Eliminato.')); render(); } catch (e) { fail(e); }
-}
-function merge(kind, items, label) {
-  return ask({
-    title: t('Unisci'), ok: t('Unisci'), body: h`<p>${t('I libri passano tutti alla voce che scegli; le altre spariscono.')}</p>${field('tieni', t('Voce da tenere'), items[0].id, { options: items.map(x => [x.id, `${label(x)} (${x.libri})`]) })}`,
-    submit: v => api('POST', `/${kind}/merge`, { tieni: +v.tieni, altri: items.map(x => x.id).filter(i => i !== +v.tieni) }),
-  }).then(o => { if (o) { toast(t('Voci unite.')); render(); } });
-}
-const opened = new Set();
-function genres(el, head, items) {
-  const { kids, flat } = genreTree(items);
-  const branch = p => kids[p]?.length ? h`<ul class="albero">${kids[p].map(g => h`<li>${kids[g.id]?.length ? h`<button class="b ico q apre" data-apri="${g.id}" aria-expanded="${String(opened.has(g.id))}" aria-label="${t('Sottogeneri di {t}', { t: g.nome })}">${icon('giu')}</button>` : ''}<div><a href="#/libri?genere=${g.id}">${g.nome}</a><small>${count(g.libri)}</small><button class="b ico q" data-sub="${g.id}" aria-label="${t('Aggiungi sottogenere a {t}', { t: g.nome })}" ${flat.find(x => x.id === g.id).path.length > 2 ? h`hidden` : ''}>${icon('piu')}</button><button class="b ico q" data-mod="${g.id}" aria-label="${t('Modifica')} ${g.nome}">${icon('matita')}</button><button class="b ico q" data-uni="${g.id}" aria-label="${t('Unisci')} ${g.nome}">${icon('unisci')}</button><button class="b ico q" data-del="${g.id}" aria-label="${t('Elimina')} ${g.nome}">${icon('cestino')}</button></div>${kids[g.id]?.length ? h`<div class="rami" ${opened.has(g.id) ? '' : h`hidden`}>${branch(g.id)}</div>` : ''}</li>`)}</ul>` : '';
-  put(el, h`${head}${items.length ? branch(0) : h`<div class="vuoto"><h2>${t('Nessun genere')}</h2><p></p></div>`}`);
-  $$('[data-apri]', el).forEach(b => b.onclick = () => { const id = +b.dataset.apri, on = !opened.has(id); on ? opened.add(id) : opened.delete(id); b.setAttribute('aria-expanded', String(on)); $(':scope > .rami', b.parentElement).hidden = !on; });
-  const tree = (none, skip) => [['', none], ...flat.filter(g => g.path.length < 3 && g.id !== skip).map(g => [g.id, g.path.join(' › ')])];
-  const open = (x, parent) => ask({ title: x ? t('Modifica') : t('Nuovo genere'), body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('parent_id', t('Dentro'), x ? x.parent_id : parent, { options: tree(t('Primo livello'), x?.id) })}`, submit: v => api(x ? 'PUT' : 'POST', '/genres' + (x ? '/' + x.id : ''), { nome: v.nome, parent_id: v.parent_id ? +v.parent_id : null }) }).then(o => { if (o) { toast(t('Salvato.')); render(); } });
-  $('#n', el).onclick = () => open();
-  const of = (k, f) => $$(`[data-${k}]`, el).forEach(b => b.onclick = () => f(items.find(x => x.id == b.dataset[k])));
-  of('sub', x => open(null, x.id)); of('mod', x => open(x)); of('del', x => remove('genres', x, t('L’operazione non si può annullare.')));
-  of('uni', x => ask({ title: t('Unisci «{t}»', { t: x.nome }), ok: t('Unisci'), body: h`<p>${t('I libri e i sottogeneri passano al genere che scegli.')}</p>${field('tieni', t('Voce da tenere'), '', { options: flat.filter(g => g.id !== x.id).map(g => [g.id, g.path.join(' › ')]) })}`, submit: v => api('POST', '/genres/merge', { tieni: +v.tieni, altri: [x.id] }) }).then(o => { if (o) { toast(t('Voci unite.')); render(); } }));
 }
 /** Moves a row with the pointer; the arrow buttons do the same from the keyboard. */
 export function sortable(body, done) {
@@ -170,7 +150,7 @@ export async function oneShelf(el, m) {
 // ---- figures ---------------------------------------------------------------
 export async function stats(el, _m, q) {
   const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
-  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
+  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/autore/${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
   const goal = s.obiettivo, now = today(), left = goal - read;
   // how many a month are still needed, while the year lasts

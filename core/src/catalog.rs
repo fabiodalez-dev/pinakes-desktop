@@ -22,6 +22,8 @@ const FIELDS: [(&str, Kind); 57] = [
     ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
     ("created_at", Text), ("updated_at", Text),
 ];
+/// What a catalogue notes and a shelf at home seldom needs; they live together in `extra`.
+pub const DETAILS: [&str; 14] = ["data_pubblicazione", "physical_description", "lc_classification", "other_call_number", "lccn", "oclc", "barcode", "bcid", "work_id", "source", "file_url", "audio_url", "comment", "note_varie"];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
 
 pub fn is_date(s: &str) -> bool {
@@ -368,6 +370,19 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
                 c.execute("INSERT OR IGNORE INTO libri_editori VALUES (?, ?, ?)", params![id, eid, n as i64])?;
             }
         }
+    }
+    if let Some(x) = b.get("extra").and_then(|x| x.as_object()) {
+        // what the form does not show stays as it was
+        let had: String = c.query_row("SELECT extra FROM libri WHERE id = ?", [id], |r| r.get(0))?;
+        let mut all: serde_json::Map<String, Value> = serde_json::from_str(&had).unwrap_or_default();
+        for k in DETAILS {
+            let Some(v) = x.get(k) else { continue };
+            let v = text::trim(v.as_str().unwrap_or(""));
+            if v.chars().count() > if ["comment", "note_varie"].contains(&k) { 20_000 } else { 500 } { return Err(bad("Valore non valido.", &format!("extra_{k}"))); }
+            if k.ends_with("_url") && !v.is_empty() && !(v.starts_with("https://") || v.starts_with("http://")) { return Err(bad("L'indirizzo deve iniziare con http:// o https://", &format!("extra_{k}"))); }
+            if v.is_empty() { all.remove(k); } else { all.insert(k.into(), json!(v)); }
+        }
+        c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
     if let Some(n) = b.get("identificatori").filter(|n| n.is_object()) { crate::services::save_numbers(c, id, n)?; }
     if let Some(a) = b.get("altre_collane").and_then(|v| v.as_array()) {
@@ -733,7 +748,17 @@ pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value
     let sort = |x: &Value| { let k = x[if kind == "shelves" { "_k" } else { "nome" }].as_str().unwrap_or("").to_string(); text::sort_key(&if kind == "authors" { names::invert(&k) } else { k }, danish) };
     v.sort_by_cached_key(sort);
     if kind == "shelves" { v.sort_by_key(|x| x["ordine"].as_i64()); }
-    for x in &mut v { x.as_object_mut().unwrap().remove("_k"); }
+    for x in &mut v {
+        // the letter a name is filed under, which for a person is the one of the surname
+        if ["authors", "publishers"].contains(&kind) && !by_name {
+            let n = x["nome"].as_str().unwrap_or("").to_string();
+            let n = if kind == "authors" { names::invert(&n) } else { n };
+            let own = n.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            let plain = if danish && ["Æ", "Ø", "Å"].contains(&own.as_str()) { own } else { text::fold(&own).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() };
+            x["iniziale"] = json!(if plain.chars().all(char::is_alphabetic) && !plain.is_empty() { plain } else { "#".into() });
+        }
+        x.as_object_mut().unwrap().remove("_k");
+    }
     Ok(json!({ "items": v }))
 }
 
@@ -871,6 +896,52 @@ pub fn entity_delete(c: &Connection, kind: &str, id: i64) -> Res<()> {
     ids.into_iter().try_for_each(|i| reindex(c, i))
 }
 
+/// A genre with everything under it; what was in it stays, without a genre.
+pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
+    entity_get(c, "genres", id)?;
+    let below = "WITH RECURSIVE t(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id)";
+    let ids: Vec<i64> = c.prepare(&format!("{below} SELECT id FROM libri WHERE genere_id IN (SELECT id FROM t)"))?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    c.execute(&format!("{below} UPDATE libri SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} UPDATE posizioni SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} DELETE FROM generi WHERE id IN (SELECT id FROM t)"), [id])?;
+    ids.into_iter().try_for_each(|i| reindex(c, i))
+}
+
+/// The genres Pinakes installs are the ones of literature. These are the others, group by group: names in the
+/// languages of the program, the first one being the name of the group.
+fn genre_more() -> Res<serde_json::Map<String, Value>> { Ok(serde_json::from_str(include_str!("../data/genres_more.json"))?) }
+fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da"].iter().position(|x| *x == l).unwrap_or(1) }
+fn genre_named(c: &Connection, name: &str, parent: Option<i64>) -> Res<Option<i64>> {
+    let l = rows(c, "SELECT id, nome FROM generi WHERE parent_id IS ?", &[parent.map(Sql::Integer).unwrap_or(Sql::Null)])?;
+    Ok(l.iter().find(|x| x["nome"].as_str().unwrap_or("").to_lowercase() == name.to_lowercase()).and_then(|x| x["id"].as_i64()))
+}
+pub fn genre_groups(c: &Connection, locale: &str) -> Res<Value> {
+    let n = tongue(locale);
+    let mut v = vec![];
+    for (k, l) in genre_more()? {
+        let names: Vec<&str> = l.as_array().into_iter().flatten().filter_map(|x| x[n].as_str()).collect();
+        let top = genre_named(c, names[0], None)?;
+        let mut missing = 0;
+        for x in &names[1..] { if top.is_none() || genre_named(c, x, top)?.is_none() { missing += 1; } }
+        v.push(json!({ "id": k, "nome": names[0], "voci": names[1..], "mancano": missing }));
+    }
+    Ok(json!({ "items": v }))
+}
+/// Adds what is missing of the chosen groups and touches nothing of what is there.
+pub fn genre_groups_add(c: &Connection, locale: &str, wanted: &[&str]) -> Res<i64> {
+    let (n, all) = (tongue(locale), genre_more()?);
+    let mut added = 0;
+    for k in wanted {
+        let l = all.get(*k).and_then(|l| l.as_array()).ok_or_else(|| bad("Valore non valido.", "gruppi"))?;
+        let mut top = None;
+        for x in l.iter().filter_map(|x| x[n].as_str()) {
+            let id = match genre_named(c, x, top)? { Some(i) => i, None => { added += 1; entity_save(c, "genres", None, &json!({ "nome": x, "parent_id": top }))? } };
+            if top.is_none() { top = Some(id); }
+        }
+    }
+    Ok(added)
+}
+
 pub const SERIES: [&str; 9] = ["collana", "serie", "universo", "ciclo", "stagione", "spin_off", "arco", "opera", "altro"];
 /// Whether the series `x` is `top` or stands somewhere inside it.
 fn under(c: &Connection, top: i64, x: i64) -> Res<bool> {
@@ -1001,7 +1072,8 @@ pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
     };
     let mut q = r.query.clone();
     q.remove(kind);
-    q.insert("desiderata".into(), "0".into());
+    // the wishes have the same filters, on their own page
+    q.entry("desiderata".into()).or_insert("0".into());
     let (w, p) = filter(&Req { method: String::new(), path: String::new(), query: q, body: vec![] })?;
     let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 ORDER BY n DESC, in_ordine(nome)"), &p)?;
     let terms = search::terms(r.q("nome"));

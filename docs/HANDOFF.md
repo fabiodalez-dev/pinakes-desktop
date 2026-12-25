@@ -128,6 +128,13 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **The answers of TMDB, OMDb and Discogs in the tests are made up** from their documentation, since they answer only to a key. They were never tried with a real one.
 - The owner asked to remove no source for now. To be weighed one day: Deezer's terms on copies, Goodreads read from its pages, the pictures of Amazon.
 
+## Authors, publishers, genres and the fields of the form (0.4.1)
+
+- `ui/js/names.js`: the lists of authors and publishers and the page of each, in both areas (`/archivio/autori`, `/autore/ID`, `/catalogo/autori`, `/catalogo/autore/ID`). `ui/js/genres.js` does the same for genres. `ui/js/pick.js` is the drop-down with a search that filters the collection and the wishes.
+- The tree Pinakes installs has 181 genres and is only about literature. `core/data/genres_more.json` holds five more groups (non-fiction, comics, children, music, films), added only when asked, never to a library on its own. `DELETE /genres/ID` refuses a genre with others below; `?tutto=1` takes the whole branch, and the books stay without a genre.
+- `ui/js/classify.js`: the part of the form with genre by levels, Dewey by levels, series and keywords, and the details of a catalogue. These details live in the JSON column `extra`, only the keys in `catalog::DETAILS`; addresses must be http or https. In the full CSV the label's own barcode is called `barcode_etichetta`, because `barcode` means EAN in what other programs export.
+- Who only looks can read authors, publishers and genres; a publisher's note is not sent.
+
 ## Copies, collections, archives, camera, home network (0.4.0)
 
 - **Copies** (`exemplars.rs`). An item with one copy has no row of its own for it: its place and state are those of the item, as before. The rows begin with the second. The spreadsheet of everything has the other copies in a column to be read; an import does not read it back.
