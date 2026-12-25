@@ -195,3 +195,20 @@ fn the_history_on_a_sheet() {
     assert_eq!(rows(&format!("libro={a}")), ["'=1+1"]);
     assert_eq!(l.no("GET", "/api/export/loans?dal=ieri", Value::Null).0, 422);
 }
+
+#[test]
+fn who_is_deleted_leaves_only_a_name_in_the_history() {
+    let l = lib();
+    let (gone, stays) = (l.book(json!({ "titolo": "Uno" })), l.book(json!({ "titolo": "Due" })));
+    let x = lend(&l, gone, "Ada", "333 987654");
+    lend(&l, stays, "Bruno", "bruno@example.org");
+    l.post(&format!("/api/loans/{x}/return"), json!({}));
+    let ada = l.get("/api/people?q=ada")["items"][0]["id"].clone();
+    l.del(&format!("/api/people/{ada}"));
+    let loan = |b: i64| l.get(&format!("/api/loans?libro={b}"))["items"][0].clone();
+    assert!(loan(gone)["persona"] == "Ada" && loan(gone)["contatto"].is_null(), "{}", loan(gone));
+    let csv = String::from_utf8(told(&l, "formato=csv").1).unwrap();
+    assert!(csv.contains("Ada") && !csv.contains("333 987654"), "{csv}");
+    // the others keep theirs
+    assert!(loan(stays)["contatto"] == "bruno@example.org" && csv.contains("bruno@example.org"), "{csv}");
+}
