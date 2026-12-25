@@ -246,7 +246,7 @@ function voice(view, B, say) {
 
 // ---- the page ----------------------------------------------------------------------------
 export async function reader(el, m, q) {
-  const id = +m[1], only = inside.looks, mine = `${KEEP}-${id}`;
+  const id = +m[1], paper = id < 0, only = inside.looks, bare = only || paper, mine = `${KEEP}-${id}`;
   let B, S;
   try { [B, S] = await Promise.all([get(`/digital/${id}/book`), only ? { ...stored(mine), segni: [] } : get(`/digital/${id}/marks`)]); } catch (e) {
     put(el, h`<div class="vuoto"><h1>${t('Lettura')}</h1><p>${e.message}</p><button type="button" class="b" data-via>${t('Indietro')}</button></div>`);
@@ -257,9 +257,9 @@ export async function reader(el, m, q) {
   const look = { tema: document.documentElement.dataset.tema === 'scuro' ? 'scuro' : 'chiaro', corpo: 100, lettera: 'grazie', riga: 'media', zoom: 'pagina', passo: 1, voce: '', ...stored(KEEP) };
   if (!THEMES[look.tema]) look.tema = 'chiaro';
   const tool = (k, i, name, on = true) => on ? h`<button type="button" class="b q ico" data-l="${k}" aria-label="${name}" title="${name}">${icon(i)}</button>` : '';
-  el.className = 'leggio'; el.dataset.tema = look.tema; el.dataset.sopra = `${only ? '/scheda' : '/libro'}/${B.libro_id}`;
+  el.className = 'leggio'; el.dataset.tema = look.tema; el.dataset.sopra = paper ? '/notizie' : `${only ? '/scheda' : '/libro'}/${B.libro_id}`;
   put(el, h`<header><button type="button" class="b q" data-l="via" aria-label="${t('Indietro')}">${icon('su')}<span>${t('Indietro')}</span></button><h1>${B.titolo}</h1>
-      <div class="azioni" role="toolbar" aria-label="${t('Strumenti di lettura')}">${tool('indice', 'lista', t('Indice'), B.indice.length || epub)}${tool('cerca', 'cerca', t('Cerca nel libro'), !comic)}${tool('segno', 'segnalibro', t('Aggiungi un segnalibro'), !only)}${tool('segni', 'matita', t('Segnalibri ed evidenziazioni'), !only)}${tool('voce', 'voce', t('Leggi ad alta voce'), !comic)}${tool('aspetto', 'lettera', t('Aspetto'))}${tool('intero', 'intero', t('Schermo intero'), native || !!document.documentElement.requestFullscreen)}</div></header>
+      <div class="azioni" role="toolbar" aria-label="${t('Strumenti di lettura')}">${tool('indice', 'lista', t('Indice'), B.indice.length || epub)}${tool('cerca', 'cerca', t('Cerca nel libro'), !comic)}${tool('segno', 'segnalibro', t('Aggiungi un segnalibro'), !bare)}${tool('segni', 'matita', t('Segnalibri ed evidenziazioni'), !bare)}${tool('voce', 'voce', t('Leggi ad alta voce'), !comic)}${tool('aspetto', 'lettera', t('Aspetto'))}${tool('intero', 'intero', t('Schermo intero'), native || !!document.documentElement.requestFullscreen)}</div></header>
     <div class="pagina-libro" data-zoom="${look.zoom}"></div><aside hidden></aside><div class="scelta" role="toolbar" aria-label="${t('Testo selezionato')}" hidden></div>
     <footer><button type="button" class="b q ico" data-l="prima" aria-label="${t('Pagina precedente')}">${icon('su')}</button><div><input type="range" min="0" max="1000" value="0" aria-label="${t('Posizione nel libro')}"><p><span data-dove></span><span data-quanto></span></p></div><button type="button" class="b q ico" data-l="dopo" aria-label="${t('Pagina successiva')}">${icon('giu')}</button></footer>`);
   const box = $('.pagina-libro', el), side = $('aside', el), pick = $('.scelta', el), bar = $('input[type=range]', el), button = k => $(`[data-l=${k}]`, el);
@@ -350,7 +350,7 @@ export async function reader(el, m, q) {
     if (now === last || pick.contains(document.activeElement)) return;
     last = now; pick.hidden = !c;
     if (!c) return;
-    put(pick, h`${only ? '' : h`${Object.keys(COLOURS).map(k => h`<button type="button" class="colore ${k}" data-c="${k}" aria-label="${t('Evidenzia')}: ${t(WORDS[k])}" title="${t('Evidenzia')}: ${t(WORDS[k])}"></button>`)}<button type="button" class="b q" data-annota>${t('Nota')}</button>`}<button type="button" class="b q" data-copia>${t('Copia')}</button>`);
+    put(pick, h`${bare ? '' : h`${Object.keys(COLOURS).map(k => h`<button type="button" class="colore ${k}" data-c="${k}" aria-label="${t('Evidenzia')}: ${t(WORDS[k])}" title="${t('Evidenzia')}: ${t(WORDS[k])}"></button>`)}<button type="button" class="b q" data-annota>${t('Nota')}</button>`}<button type="button" class="b q" data-copia>${t('Copia')}</button>`);
     // the words may have changed since the bar was drawn
     const end = () => { c = view.chosen() ?? c; view.unchoose(); last = ''; pick.hidden = true; box.focus({ preventScroll: true }); };
     $$('[data-c]', pick).forEach(b => b.onclick = async () => { end(); if (await mark({ ...c, tipo: 'evidenza', colore: b.dataset.c })) toast(t('Aggiunto alle citazioni.')); });
@@ -372,7 +372,7 @@ export async function reader(el, m, q) {
     if (e.key === 'Escape') { if (open) panel(''); else if (whole) full(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === 'f' && !comic) { e.preventDefault(); return panel('cerca'); }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const does = { ArrowRight: act.dopo, PageDown: act.dopo, ArrowLeft: act.prima, PageUp: act.prima, ArrowDown: () => view.line(1), ArrowUp: () => view.line(-1), Home: () => view.edge(false), End: () => view.edge(true), '+': () => epub && size(10), '-': () => epub && size(-10), f: act.intero, b: only ? null : act.segno, ' ': press ? null : e.shiftKey ? act.prima : act.dopo }[e.key];
+    const does = { ArrowRight: act.dopo, PageDown: act.dopo, ArrowLeft: act.prima, PageUp: act.prima, ArrowDown: () => view.line(1), ArrowUp: () => view.line(-1), Home: () => view.edge(false), End: () => view.edge(true), '+': () => epub && size(10), '-': () => epub && size(-10), f: act.intero, b: bare ? null : act.segno, ' ': press ? null : e.shiftKey ? act.prima : act.dopo }[e.key];
     if (does) { e.preventDefault(); e.stopPropagation(); does(); }
   };
   const hidden = () => { if (document.hidden) send(true); };

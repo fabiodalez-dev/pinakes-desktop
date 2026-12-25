@@ -82,6 +82,7 @@ fn rich() -> Lib {
     l.post("/api/periodicals/subscriptions", json!({ "testata_id": paper, "fornitore": "Edicola", "scadenza": "2020-12-31", "costo": 40 }));
     let essay = l.post("/api/periodicals/articles", json!({ "titolo": "Il guardiano", "fascicolo_id": issue, "autori": [{ "nome": "Umberto Eco" }] }))["id"].clone();
     assert!(l.send(&format!("/api/periodicals/articles/{essay}/pdf"), b"%PDF-1.4 articolo").0 < 300);
+    l.post("/api/news/sources", json!({ "indirizzo": "https://notizie.example/feed.xml", "nome": "Il giornale del molo" }));
     l.put("/api/settings", json!({ "nome": "Casa mia", "giorni_prestito": "20", "discogs_token": "SEGRETO1", "europeana_key": "SEGRETO2", "custom_url": "https://segreto3.example.org" }));
     l
 }

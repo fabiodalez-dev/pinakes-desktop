@@ -358,10 +358,12 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle(r); }
-        (_, ["net" | "program" | "ereaders" | "folders" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
+        (_, ["net" | "program" | "ereaders" | "folders" | "news" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // the programs of this computer are started only from it
+        // an issue of the news, which the reader opens as a file
+        (_, ["digital", id, ..]) if id.starts_with('-') => return no(),
         (_, ["digital", _, "convert" | "editor", ..] | ["books", _, "send", ..]) => return no(),
         _ => {}
     }

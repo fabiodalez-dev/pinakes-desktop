@@ -59,6 +59,7 @@ pub mod markdown;
 pub mod diary;
 pub mod reading;
 mod near;
+mod news;
 pub mod markup;
 pub mod ebook;
 pub mod pdf;
@@ -163,6 +164,8 @@ pub struct App {
     pub(crate) web: std::sync::Arc<dyn scrape::Fetch>,
     pub(crate) home: home::Home,
     pub(crate) work: std::sync::Arc<program::Work>,
+    /// One issue of the news at a time.
+    pub(crate) news: Mutex<()>,
 }
 
 impl App {
@@ -182,7 +185,7 @@ impl App {
         std::fs::create_dir_all(dir.join("copertine"))?;
         std::fs::create_dir_all(dir.join(digital::DIR))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default(), work: Default::default() })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default(), work: Default::default(), news: Default::default() })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
@@ -209,7 +212,7 @@ impl App {
     }
     pub fn handle(&self, r: Req) -> Reply {
         let run = || {
-            if r.method != "GET" && r.path != "/api/scan" && r.path != "/api/folders/scan" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
+            if r.method != "GET" && r.path != "/api/scan" && r.path != "/api/folders/scan" && r.path != "/api/news/due" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
             routes::route(self, &r)
         };
         let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {

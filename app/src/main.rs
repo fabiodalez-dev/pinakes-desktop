@@ -282,7 +282,8 @@ fn ready(app: &tauri::AppHandle, lib: App) {
         lib.handle(Req::new("POST", "/api/copies/external", vec![]));
         // the folders one follows are read a little at a time, so that the window never waits for them
         while matches!(lib.handle(Req::new("POST", "/api/folders/scan", vec![])), Reply::Json(200, v) if v["finito"] == false && v["letti"] != 0) {}
-        std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+        // the news of the chosen days; without a network they are tried again an hour later
+        for _ in 0..6 { lib.handle(Req::new("POST", "/api/news/due", vec![])); std::thread::sleep(std::time::Duration::from_secs(3600)); }
     });
 }
 

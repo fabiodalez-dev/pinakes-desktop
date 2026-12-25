@@ -83,34 +83,52 @@ fn ways(app: &App, book: i64) -> Res<Value> {
     Ok(json!({ "lettori": all, "posta_pronta": ready }))
 }
 
+fn absent() -> Error { Error::new(409, "Il lettore non è collegato.") }
+fn found(app: &App, to: &str) -> Res<(Option<Reader>, Option<Value>)> {
+    let near = connected(app)?.into_iter().find(|r| r.id == to);
+    let far = match to.strip_prefix("posta:") { Some(id) => addresses(&app.db())?.into_iter().find(|a| a["id"] == id), None => None };
+    if near.is_none() && far.is_none() { Err(absent()) } else { Ok((near, far)) }
+}
+/// Who opens a file of this kind as it is.
+pub fn takers(app: &App, kind: &str) -> Res<Value> {
+    let near = connected(app)?;
+    let c = app.db();
+    let ready = !letterbox(&c)?.server.is_empty();
+    let mut all: Vec<Value> = near.iter().filter(|r| r.takes.contains(&kind)).map(|r| json!({ "id": r.id, "nome": r.name, "modo": "cavo" })).collect();
+    if ready { all.extend(addresses(&c)?.iter().map(|a| json!({ "id": format!("posta:{}", a["id"].as_str().unwrap_or("")), "nome": a["nome"], "modo": "posta" }))); }
+    Ok(json!({ "lettori": all, "posta_pronta": ready }))
+}
+/// Brings a file to a reader, and says its name. `who`: what follows the title in the name of the file.
+pub fn hand(app: &App, to: &str, from: &Path, kind: &str, title: &str, who: &str) -> Res<String> {
+    let (near, far) = found(app, to)?;
+    if near.as_ref().is_some_and(|r| !r.takes.contains(&kind)) { return Err(Error::new(422, "Nessun file dell’elemento è in un formato adatto a questo lettore.")); }
+    let stem: String = crate::markdown::safe(&format!("{title}{who}")).chars().take(100).collect();
+    let name = format!("{}.{kind}", stem.trim());
+    Ok(if let Some(r) = near {
+        // the disk may have gone since it was looked at: a folder is made only on one that is there
+        if !r.dir.parent().is_some_and(Path::is_dir) { return Err(absent()); }
+        std::fs::create_dir_all(&r.dir)?;
+        carry(from, &r.dir, &name)?;
+        r.name
+    } else {
+        let (a, bx) = (far.unwrap_or_default(), letterbox(&app.db())?);
+        if bx.server.is_empty() { return Err(Error::new(409, "Imposta prima il server della posta.")); }
+        mail::send(&bx, &mail::Letter { to: a["indirizzo"].as_str().unwrap_or(""), subject: title, name: &name, mime: ebook::mime(kind), file: from })?;
+        a["nome"].as_str().unwrap_or("").into()
+    })
+}
 fn send(app: &App, book: i64, to: &str) -> Res<Value> {
     let b = catalog::get(&app.db(), book)?;
     let files = digital::of(&app.db(), book)?;
-    let absent = || Error::new(409, "Il lettore non è collegato.");
-    let near = connected(app)?.into_iter().find(|r| r.id == to);
-    let far = match to.strip_prefix("posta:") { Some(id) => addresses(&app.db())?.into_iter().find(|a| a["id"] == id), None => None };
-    let takes = match (&near, &far) { (Some(r), _) => r.takes.clone(), (_, Some(a)) => by_mail(a), _ => return Err(absent()) };
+    let (near, far) = found(app, to)?;
+    let takes = near.as_ref().map_or_else(|| far.as_ref().map(by_mail).unwrap_or_default(), |r| r.takes.clone());
     let (Some(f), into) = which(&files, &takes, program::found(app)?.is_some()) else { return Err(Error::new(422, "Nessun file dell’elemento è in un formato adatto a questo lettore.")) };
     let id = f["id"].as_i64().unwrap_or(0);
     let f = match into { Some(k) => program::convert(app, id, k)?["id"].as_i64().unwrap_or(0), None => id };
     let f = digital::one(&app.db(), f)?;
     let (from, kind) = (digital::there(app, &f)?, f["formato"].as_str().unwrap_or(""));
     let who = b["autori"].as_array().into_iter().flatten().find(|a| a["ruolo"] == "principale").and_then(|a| a["nome"].as_str()).map(|a| format!(" - {a}")).unwrap_or_default();
-    let title = b["titolo"].as_str().unwrap_or("");
-    let stem: String = crate::markdown::safe(&format!("{title}{who}")).chars().take(100).collect();
-    let name = format!("{}.{kind}", stem.trim());
-    let reader = if let Some(r) = near {
-        // the disk may have gone since it was looked at: a folder is made only on one that is there
-        if !r.dir.parent().is_some_and(Path::is_dir) { return Err(absent()); }
-        std::fs::create_dir_all(&r.dir)?;
-        carry(&from, &r.dir, &name)?;
-        r.name
-    } else {
-        let (a, bx) = (far.unwrap_or_default(), letterbox(&app.db())?);
-        if bx.server.is_empty() { return Err(Error::new(409, "Imposta prima il server della posta.")); }
-        mail::send(&bx, &mail::Letter { to: a["indirizzo"].as_str().unwrap_or(""), subject: title, name: &name, mime: ebook::mime(kind), file: &from })?;
-        a["nome"].as_str().unwrap_or("").into()
-    };
+    let reader = hand(app, to, &from, kind, b["titolo"].as_str().unwrap_or(""), &who)?;
     let c = app.db();
     c.execute("INSERT INTO invii (libro_id, lettore, modo, formato) VALUES (?, ?, ?, ?)", params![book, reader, if to.starts_with("posta:") { "posta" } else { "cavo" }, kind])?;
     // the last ones are enough to know where a book is

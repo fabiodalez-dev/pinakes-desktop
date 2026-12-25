@@ -189,6 +189,18 @@ CREATE TABLE consegne (
   accesso TEXT NOT NULL, voce TEXT NOT NULL CHECK (voce IN ('libro','lista','stato')), numero INTEGER NOT NULL,
   impronta TEXT NOT NULL, giro INTEGER NOT NULL, PRIMARY KEY (accesso, voce, numero)
 ) WITHOUT ROWID;
+-- The news one follows, which articles were already taken, and the issues made of them (see news.rs): not books, and not in the copies.
+CREATE TABLE notizie_fonti (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL CHECK (trim(nome) <> ''), indirizzo TEXT NOT NULL UNIQUE,
+  attiva INTEGER NOT NULL DEFAULT 1 CHECK (attiva IN (0,1)), esito TEXT, quando TEXT
+);
+CREATE TABLE notizie_viste (
+  fonte_id INTEGER NOT NULL REFERENCES notizie_fonti(id) ON DELETE CASCADE, chiave TEXT NOT NULL, PRIMARY KEY (fonte_id, chiave)
+) WITHOUT ROWID;
+CREATE TABLE notizie_numeri (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, posto TEXT NOT NULL UNIQUE, titolo TEXT NOT NULL, articoli INTEGER NOT NULL, dimensione INTEGER NOT NULL,
+  punto TEXT, fatto REAL CHECK (fatto IS NULL OR fatto BETWEEN 0 AND 1), letto_il TEXT, quando TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 -- The files seen in the folders one follows: those not in the library are proposed, unless they were set aside.
 CREATE TABLE seguiti (
   percorso TEXT PRIMARY KEY, dimensione INTEGER NOT NULL, modificato INTEGER NOT NULL, impronta TEXT NOT NULL,

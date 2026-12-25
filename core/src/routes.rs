@@ -103,7 +103,7 @@ pub(crate) fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
 }
 
 /// The network as the person wants it, without the services turned off.
-fn web(app: &App) -> Res<std::sync::Arc<dyn scrape::Fetch>> {
+pub(crate) fn web(app: &App) -> Res<std::sync::Arc<dyn scrape::Fetch>> {
     Ok(std::sync::Arc::new(services::Chosen { web: app.web.clone(), off: db::setting(&app.db(), services::OFF)?.unwrap_or_default() }))
 }
 
@@ -494,6 +494,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // the files one reads or listens to
         (m, ["ereaders", ..] | ["books", _, "send", ..]) => ok(crate::ereaders::route(app, m, &p, r)?),
         (m, ["program"]) => ok(crate::program::route(app, m, &["program"], r)?),
+        (m, ["news", rest @ ..]) => crate::news::route(app, m, rest, r),
         (m, ["folders", rest @ ..]) => ok(crate::followed::route(app, m, rest, r)?),
         (m, ["digital", rest @ ..]) => digital::route(app, m, rest, r),
         // the library on the phones at home

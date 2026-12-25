@@ -12,6 +12,8 @@ pub const LEFT_OUT: &[(&str, &str)] = &[("digitali", "books and recordings weigh
     ("seguiti", "what was seen in the folders of this computer: it is seen again wherever they are"),
     ("invii", "where those files were sent: it says something only beside them"),
     ("consegne", "what the readers of this house were given: the readers are of this computer"),
+    ("notizie_numeri", "news to read and throw away: their files are in no copy"),
+    ("notizie_viste", "which articles were already taken: a feed tells them again"),
     ("segni", "places inside those files: the words highlighted and the notes are in the diary, which is here")];
 /// What is worked out again from the rest: (table, column), `*` for any table.
 pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("autori", "chiave"), ("persone", "chiave"),

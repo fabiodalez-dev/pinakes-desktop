@@ -1,7 +1,7 @@
 //! Reading a digital book inside the program: its chapters made harmless, its pages, its contents, the search, and
 //! where one is. What a book holds comes from anywhere: of its pages only words, pictures of its own and a few measures
 //! of style are kept, never a script, an address, or a way out of the frame it is shown in.
-use crate::{catalog::{self, rows}, diary, digital::{self, gone}, ebook::{self, Epub, Pack}, markup::{self, El, Node}, pdf, routes::tx, text, App, Error, Reply, Req, Res};
+use crate::{catalog::{self, rows}, diary, digital::{self, gone}, ebook::{self, Epub, Pack}, markup::{self, El, Node}, news, pdf, routes::tx, text, App, Error, Reply, Req, Res};
 use rusqlite::{params, types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
@@ -12,11 +12,15 @@ const SEARCHED: u64 = 64 << 20;
 
 pub fn locked() -> Error { Error::new(422, "Protetto da DRM: si apre solo con il programma del venditore.") }
 
+/// A file of a book, or an issue of the news: those have a number below zero.
+fn one(c: &Connection, id: i64) -> Res<Value> { if id < 0 { news::one(c, -id) } else { digital::one(c, id) } }
+fn there(app: &App, f: &Value) -> Res<PathBuf> { if f["id"].as_i64().is_some_and(|n| n < 0) { news::there(app, f) } else { digital::there(app, f) } }
+
 // ---- a page made harmless --------------------------------------------------------
 
-const KEEP: &[&str] = &["a", "abbr", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del", "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins", "kbd", "li", "main", "mark", "ol", "p", "pre", "q", "rp", "rt", "ruby", "s", "samp", "section", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "var", "wbr"];
+pub const KEEP: &[&str] = &["a", "abbr", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd", "del", "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins", "kbd", "li", "main", "mark", "ol", "p", "pre", "q", "rp", "rt", "ruby", "s", "samp", "section", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "var", "wbr"];
 /// These go with all they hold; of any other the words stay.
-const DROP: &[&str] = &["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "video", "audio", "source", "track", "canvas", "template", "noscript", "head", "title", "select", "textarea", "button", "input", "option", "link", "meta", "base"];
+pub const DROP: &[&str] = &["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "video", "audio", "source", "track", "canvas", "template", "noscript", "head", "title", "select", "textarea", "button", "input", "option", "link", "meta", "base"];
 
 /// What a chapter becomes, and where its links lead: `{parte, ancora}` inside the book, `{fuori}` elsewhere.
 struct Page<'a> { base: &'a str, at: &'a HashMap<String, usize>, links: Vec<Value> }
@@ -200,8 +204,8 @@ fn safely<T>(f: impl FnOnce() -> Res<T>) -> Res<T> { std::panic::catch_unwind(st
 
 /// How a book is made: its chapters with their weight, or how many pages; and its contents.
 fn book(app: &App, id: i64) -> Res<Value> {
-    let (f, title, lang) = { let c = app.db(); let f = digital::one(&c, id)?; let b = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?; (f, b["titolo"].clone(), b["lingua"].clone()) };
-    let path = digital::there(app, &f)?;
+    let (f, title, lang) = { let c = app.db(); let f = one(&c, id)?; if id < 0 { let t = f["titolo"].clone(); (f, t, Value::Null) } else { let b = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?; (f, b["titolo"].clone(), b["lingua"].clone()) } };
+    let path = there(app, &f)?;
     let mut v = json!({ "id": id, "libro_id": f["libro_id"], "titolo": title, "lingua": lang, "nome": f["nome"], "formato": f["formato"], "indice": [] });
     match f["formato"].as_str().unwrap_or("") {
         "epub" => {
@@ -251,8 +255,8 @@ fn find(app: &App, id: i64, q: &str) -> Res<Value> {
     let want: Vec<char> = flat(q, false).iter().map(|x| x.0).collect();
     let want: Vec<char> = { let mut w = want; while w.last() == Some(&' ') { w.pop(); } w.truncate(200); w };
     if want.len() < 2 { return Err(Error::new(422, "Scrivi almeno due lettere.").with(json!({ "field": "q" }))); }
-    let f = digital::one(&app.db(), id)?;
-    let path = digital::there(app, &f)?;
+    let f = one(&app.db(), id)?;
+    let path = there(app, &f)?;
     let (mut out, mut cut) = (vec![], false);
     match f["formato"].as_str() {
         Some("epub") => {
@@ -277,16 +281,16 @@ fn find(app: &App, id: i64, q: &str) -> Res<Value> {
 }
 
 fn asset(app: &App, id: i64, name: &str) -> Res<Reply> {
-    let f = digital::one(&app.db(), id)?;
-    let mut e = Epub::open(&digital::there(app, &f)?)?;
+    let f = one(&app.db(), id)?;
+    let mut e = Epub::open(&there(app, &f)?)?;
     let b = e.pack.get(name, ebook::PICTURE)?;
     // by what it is, not by what the book says; a drawing cannot run anything inside an <img>
     let mime = match crate::scrape::image_kind(&b) { Some((_, m)) => m, None if name.to_lowercase().ends_with(".svg") => "image/svg+xml", None => return Err(gone()) };
     Ok(Reply::File { name: name.rsplit('/').next().unwrap_or("figura").into(), mime: mime.into(), bytes: b })
 }
 fn page(app: &App, id: i64, n: usize, wide: u32) -> Res<Reply> {
-    let f = digital::one(&app.db(), id)?;
-    let path = digital::there(app, &f)?;
+    let f = one(&app.db(), id)?;
+    let path = there(app, &f)?;
     if f["formato"] == "pdf" { let b = at_hand(&path)?; return Ok(Reply::File { name: format!("{}.png", n + 1), mime: "image/png".into(), bytes: safely(|| pdf::page(&b, n, wide))? }); }
     let mut z = Pack::open(&path)?;
     let name = z.pictures().get(n).cloned().ok_or_else(gone)?;
@@ -308,6 +312,8 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     let (id, book) = (f["id"].as_i64().unwrap_or(0), f["libro_id"].as_i64().unwrap_or(0));
     let part = b["fatto"].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     let at = point(&b["punto"]);
+    // the news are not in the diary
+    if id < 0 { news::arrive(c, -id, &at, part)?; return Ok(json!({})); }
     let heard = ebook::heard(f["formato"].as_str().unwrap_or(""));
     // some files do not say how long they last: who plays them knows
     if heard && f["durata"].is_null() { if let Some(n) = b["durata"].as_f64().filter(|n| (1.0..1e7).contains(n)) { c.execute("UPDATE digitali SET durata = ? WHERE id = ?", params![n.round() as i64, id])?; } }
@@ -353,7 +359,7 @@ pub fn reported(c: &Connection, f: &Value, part: f64, ended: bool, place: Option
 }
 /// The place so far inside the chapter another program calls by its file.
 pub fn place(app: &App, f: &Value, file: &str, part: f64) -> Option<Value> {
-    let mut e = Epub::open(&digital::there(app, f).ok()?).ok()?;
+    let mut e = Epub::open(&there(app, f).ok()?).ok()?;
     let name = ebook::url_plain(file.split('#').next()?);
     let mut good = (0..e.spine.len()).filter(|n| { let p = &e.parts[e.spine[*n]].path; *p == name || p.ends_with(&format!("/{name}")) || name.ends_with(&format!("/{p}")) });
     // two by the same name say nothing
@@ -455,34 +461,34 @@ pub fn route(app: &App, m: &str, id: i64, p: &[&str], r: &Req) -> Res<Reply> {
     match (m, p) {
         ("GET", ["book"]) => ok(book(app, id)?),
         ("GET", ["part", n]) => {
-            let f = digital::one(&app.db(), id)?;
+            let f = one(&app.db(), id)?;
             if f["formato"] != "epub" { return Err(gone()); }
-            let mut e = Epub::open(&digital::there(app, &f)?)?;
+            let mut e = Epub::open(&there(app, &f)?)?;
             if e.locked { return Err(locked()); }
             let at = spine(&e);
             let (body, css, links) = chapter(&mut e, &at, num(n)?, true)?;
             ok(json!({ "html": html(body), "css": css, "vai": links }))
         }
         ("GET", ["chapters"]) => {
-            let f = digital::one(&app.db(), id)?;
+            let f = one(&app.db(), id)?;
             let kind = f["formato"].as_str().unwrap_or("").to_string();
             if !ebook::heard(&kind) { return Err(gone()); }
-            ok(json!({ "items": crate::audio::chapters(&digital::there(app, &f)?, &kind)? }))
+            ok(json!({ "items": crate::audio::chapters(&there(app, &f)?, &kind)? }))
         }
         ("GET", ["asset"]) => asset(app, id, r.q("p")),
         ("GET", ["page", n]) => page(app, id, num(n)?, r.q("w").parse().unwrap_or(1200)),
         ("GET", ["words", n]) => {
-            let f = digital::one(&app.db(), id)?;
+            let f = one(&app.db(), id)?;
             if f["formato"] != "pdf" { return ok(json!({ "testo": "", "punti": [] })); }
-            let (b, n) = (at_hand(&digital::there(app, &f)?)?, num(n)?);
+            let (b, n) = (at_hand(&there(app, &f)?)?, num(n)?);
             let w = safely(|| pdf::words(&b, n))?;
             ok(json!({ "testo": w.text, "punti": w.at }))
         }
         ("GET", ["find"]) => ok(find(app, id, r.q("q"))?),
         // where one is and what was marked: never for who only looks from the network
-        ("GET", ["marks"]) => { let c = app.db(); let f = digital::one(&c, id)?; ok(json!({ "punto": f["punto"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()), "fatto": f["fatto"], "segni": marks(&c, id)? })) }
-        ("PUT", ["place"]) => { let b = r.json()?; ok(tx(app, |c| arrive(c, &digital::one(c, id)?, &b))?) }
-        ("POST", ["marks"]) => { let b = r.json()?; let new = tx(app, |c| put(c, &digital::one(c, id)?, &b))?; Ok(Reply::Json(201, json!({ "id": new, "segni": marks(&app.db(), id)? }))) }
+        ("GET", ["marks"]) => { let c = app.db(); let f = one(&c, id)?; ok(json!({ "punto": f["punto"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()), "fatto": f["fatto"], "segni": marks(&c, id)? })) }
+        ("PUT", ["place"]) => { let b = r.json()?; ok(tx(app, |c| arrive(c, &one(c, id)?, &b))?) }
+        ("POST", ["marks"]) if id > 0 => { let b = r.json()?; let new = tx(app, |c| put(c, &one(c, id)?, &b))?; Ok(Reply::Json(201, json!({ "id": new, "segni": marks(&app.db(), id)? }))) }
         ("PUT" | "DELETE", ["marks", n]) => {
             let (n, b) = (num(n)? as i64, if m == "PUT" { r.json()? } else { Value::Null });
             tx(app, |c| {

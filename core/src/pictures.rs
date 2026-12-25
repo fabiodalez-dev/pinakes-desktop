@@ -112,6 +112,16 @@ pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {
     jpeg(if i.width().max(i.height()) > LONG { i.resize(LONG, LONG, image::imageops::FilterType::Triangle) } else { i }, 86)
 }
 
+/// A picture of an article, drawn again: no larger than a page. What is as small as a dot is there to count who reads.
+pub fn figure(bytes: &[u8]) -> Option<Vec<u8>> {
+    const LONG: u32 = 1200;
+    crate::scrape::image_kind(bytes)?;
+    let _one = turn(std::io::Cursor::new(bytes));
+    let i = decode(std::io::Cursor::new(bytes))?;
+    if i.width().min(i.height()) < 16 { return None; }
+    jpeg(if i.width().max(i.height()) > LONG { i.resize(LONG, LONG, image::imageops::FilterType::Triangle) } else { i }, 82)
+}
+
 /// Deletes a picture and its small version.
 pub fn remove(app: &App, name: &str) {
     let _ = std::fs::remove_file(app.dir.join("copertine").join(name));
