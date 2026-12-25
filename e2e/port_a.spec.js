@@ -237,8 +237,8 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   await app.getByRole('link', { name: 'Filtra la collezione' }).click();
   await expect(app).toHaveURL(new RegExp(`genere=${b}$`));
   await expect(app.locator('.volume')).toHaveCount(1);
-  await expect(app.locator('[data-off=genere]')).toContainText('ParentB');
-  await expect(app.locator('[data-off=genere]')).not.toContainText(String(b));
+  await expect(app.locator('.chips [data-off=genere]')).toContainText('ParentB');
+  await expect(app.locator('.chips [data-off=genere]')).not.toContainText(String(b));
   await app.open(`/libro/${id}/modifica`);
   await expect(box(app, 'Genere')).toHaveValue('ParentB › ChildY');
 });

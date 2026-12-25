@@ -32,13 +32,13 @@ test('the collection is narrowed by author, publisher and genre', async ({ app }
   await expect(n).toHaveCount(2);
   await pick(app, 'editore', '', /Einaudi/);
   await expect(n).toHaveCount(1);
-  await expect(app.locator('[data-off=autore]')).toContainText('Elsa Morante');
-  await expect(app.locator('[data-off=editore]')).toContainText('Einaudi');
+  await expect(app.locator('.chips [data-off=autore]')).toContainText('Elsa Morante');
+  await expect(app.locator('.chips [data-off=editore]')).toContainText('Einaudi');
   await btn(app, 'Rimuovi tutti i filtri').click();
   await expect(n).toHaveCount(3);
   await pick(app, 'genere', 'ram', /Ramo 2$/);
   await expect(n).toHaveCount(2);
-  await expect(app.locator('[data-off=genere]')).toContainText('Ramo');
+  await expect(app.locator('.chips [data-off=genere]')).toContainText('Ramo');
   // the other filters stay when one is changed in the panel
   await app.locator('#filt').click();
   await expect(box(app.locator('#filtri'), 'Genere').locator('option:checked')).toHaveText(/Ramo$/);
@@ -53,7 +53,7 @@ test('the wishes offer their own authors', async ({ app }) => {
   await expect(app.locator('.volume')).toHaveCount(1);
 });
 
-test('authors and publishers are lists, and each has its page', async ({ app }) => {
+test('authors and publishers are lists, and a click on one narrows the collection', async ({ app }) => {
   await app.open('/');
   await app.locator('#side a.voce', { hasText: 'Editori' }).click();
   await expect(app.locator('tbody a').first()).toBeVisible();
@@ -63,14 +63,59 @@ test('authors and publishers are lists, and each has its page', async ({ app }) 
   await app.locator('main [name=sort]').selectOption('libri');
   await expect(app.locator('tbody a').first()).toHaveText('Elsa Morante');
   await app.locator('tbody a').first().click();
-  await expect(app.locator('main h1')).toHaveText('Elsa Morante');
-  await expect(app.locator('.volume')).toHaveCount(3);
-  await expect(app.locator('main')).toContainText('Desideri 1');
-  await app.locator('main .chip', { hasText: 'Einaudi' }).click();
-  await expect(app.locator('main h1')).toHaveText('Einaudi');
-  await expect(app.locator('.chip')).toHaveCount(2);
-  await app.getByRole('link', { name: 'Filtra la collezione' }).click();
+  // the collection says by whom it is narrowed, and who that is
+  const said = app.locator('.filtrato');
+  await expect(app).toHaveURL(new RegExp(`libri\\?autore=${ids.who}$`));
+  await expect(said).toContainText('Filtrato per autore');
+  await expect(said.locator('h2')).toHaveText('Elsa Morante');
+  await expect(app.locator('.volume')).toHaveCount(2);
+  await said.locator('.chip', { hasText: 'Einaudi' }).click();
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await app.locator('.chips [data-off=editore]').click();
+  await expect(app.locator('.volume')).toHaveCount(2);
+  // what one would like of the same author is a click away, and back
+  await said.getByRole('link', { name: 'Desideri 1' }).click();
+  await expect(app.locator('main h1')).toHaveText('Desideri');
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await said.getByRole('link', { name: 'In casa 2' }).click();
+  // the other area keeps the same author, and there is nothing to change there
+  await app.locator('#aree a[data-area=consulta]').click();
+  await expect(app).toHaveURL(new RegExp(`catalogo\\?autore=${ids.who}$`));
+  await expect(said.locator('h2')).toHaveText('Elsa Morante');
+  await expect(said.getByRole('button')).toHaveText(['Togli il filtro']);
+  await btn(app, 'Togli il filtro').click();
+  await expect(said).toHaveCount(0);
+  await expect(app.locator('#esito .volume')).toHaveCount(3);
+});
+test('the old address of an author or a publisher still leads there', async ({ app }) => {
+  await app.open('/editore/' + ids.house);
   await expect(app).toHaveURL(new RegExp(`libri\\?editore=${ids.house}$`));
+  await expect(app.locator('.filtrato')).toContainText('Filtrato per editore');
+  await app.open('/catalogo/autore/' + ids.who);
+  await expect(app).toHaveURL(new RegExp(`catalogo\\?autore=${ids.who}$`));
+});
+test('a publisher has its contacts, for who keeps the library', async ({ app }) => {
+  await app.open('/libri?editore=' + ids.house);
+  await btn(app, 'Modifica').click();
+  for (const [k, v] of [['Indirizzo', 'Via Biancamano 2, Torino'], ['Telefono', '011 56561'], ['Email', 'casa@example.org'], ['Referente', 'Ufficio diritti'], ['Codice fiscale', '08367150151']]) await box(dlg(app), k).fill(v);
+  await btn(dlg(app), 'Salva').click();
+  await app.toast('Salvato.');
+  await expect(app.locator('.filtrato')).toContainText('Via Biancamano 2, Torino');
+  await expect(app.locator('.filtrato')).toContainText('Referente: Ufficio diritti');
+  await app.open('/catalogo?editore=' + ids.house);
+  await expect(app.locator('.filtrato h2')).toHaveText('Einaudi');
+  await expect(app.locator('.filtrato')).not.toContainText('Biancamano');
+});
+test('an item with several authors is under each of them', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'La donna della domenica', autori: by('Carlo Fruttero', 'Franco Lucentini'), editori: ['Einaudi'] });
+  for (const n of ['Carlo Fruttero', 'Franco Lucentini']) {
+    await app.open('/libro/' + id);
+    await app.locator('.firme').getByRole('link', { name: n }).click();
+    await expect(app.locator('.filtrato h2')).toHaveText(n);
+    await expect(app.locator('.volume')).toHaveCount(1);
+    await expect(app.locator('.volume')).toContainText('Carlo Fruttero, Franco Lucentini');
+  }
+  await lib.api('DELETE', '/books/' + id);
 });
 test('several names go at once, never one that has books', async ({ app, lib }) => {
   for (const nome of ['Nessuno Uno', 'Nessuno Due']) await lib.api('POST', '/authors', { nome });
@@ -91,7 +136,7 @@ test('who only looks finds names and genres, and nothing to change', async ({ ap
   await app.locator('#parti').getByRole('link', { name: 'Autori' }).click();
   await expect(app.locator('.lettera h2')).toHaveText(['M']);
   await app.locator('.nomi').getByRole('link', { name: /Moravia/ }).click();
-  await expect(app).toHaveURL(/catalogo\/autore\/\d+$/);
+  await expect(app).toHaveURL(/catalogo\?autore=\d+$/);
   await expect(app.locator('.volume')).toHaveCount(1);
   await expect(btn(app, 'Modifica')).toHaveCount(0);
   await app.locator('#parti').getByRole('link', { name: 'Generi' }).click();
@@ -99,10 +144,13 @@ test('who only looks finds names and genres, and nothing to change', async ({ ap
   await expect(app.locator('.albero a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
   await expect(app.locator('.albero [data-del], .albero [data-mod], #n, #gruppi')).toHaveCount(0);
   await app.locator('.albero a', { hasText: 'Radice' }).click();
-  await expect(app).toHaveURL(new RegExp(`catalogo/genere/${ids.root}$`));
+  await expect(app).toHaveURL(new RegExp(`catalogo\\?genere=${ids.root}$`));
+  await expect(app.locator('.filtrato')).toContainText('Filtrato per genere');
   await expect(app.locator('.volume')).toHaveCount(2);
   // the other area opens the same thing
   await app.locator('#aree a[data-area=gestione]').click();
+  await expect(app).toHaveURL(new RegExp(`#/libri\\?genere=${ids.root}$`));
+  await app.getByRole('link', { name: 'Gestisci il genere' }).click();
   await expect(app).toHaveURL(new RegExp(`#/genere/${ids.root}$`));
   await expect(btn(app, 'Modifica')).toBeVisible();
 });
@@ -112,8 +160,8 @@ test('the page of the genres shows the tree, finds and counts', async ({ app }) 
   // the second level is there without a click
   await expect(app.getByRole('link', { name: 'Narrativa', exact: true })).toBeVisible();
   await expect(app.getByRole('status').first()).toContainText('184 generi: 4 principali, 180 sottogeneri.');
-  // the arrow stands beside the name, not over it, and every row reaches the edge
-  expect(await app.locator('.albero li').evaluateAll(l => l.filter(x => x.offsetParent).map(x => { const [a, n, d] = ['.apre', 'div > a, div > span', 'div'].map(s => x.querySelector(':scope > ' + s)?.getBoundingClientRect()), r = document.createRange(); r.selectNodeContents(x.querySelector('div a')); return [!a || a.right <= r.getBoundingClientRect().left, Math.abs(d.right - document.querySelector('.albero').getBoundingClientRect().right) < 1, !!n]; }).filter(v => v.includes(false)))).toEqual([]);
+  // the arrow stands beside the name, not over it, and every row reaches the edge of its column
+  expect(await app.locator('.albero li').evaluateAll(l => l.filter(x => x.offsetParent).map(x => { const [a, n, d] = ['.apre', 'div > a, div > span', 'div'].map(s => x.querySelector(':scope > ' + s)?.getBoundingClientRect()), r = document.createRange(); r.selectNodeContents(x.querySelector('div a')); return [!a || a.right <= r.getBoundingClientRect().left, Math.abs(d.right - x.getClientRects()[0].right) < 1, !!n]; }).filter(v => v.includes(false)))).toEqual([]);
   await btn(app, 'Apri tutto').click();
   await expect(app.getByRole('link', { name: 'Fiaba', exact: true })).toBeVisible();
   await btn(app, 'Chiudi tutto').click();

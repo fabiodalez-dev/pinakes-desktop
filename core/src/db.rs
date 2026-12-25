@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));

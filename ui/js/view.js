@@ -21,13 +21,13 @@ export async function view(el, m) {
   ]);
   const inSeries = series.items.filter(x => x.id !== id).slice(0, 12), already = new Set(inSeries.map(x => x.id));
   const others = same.items.filter(x => x.id !== id && !already.has(x.id)).slice(0, 12);
-  const who = a => h`<a href="#/catalogo/autore/${a.id}">${shown(a)}</a>`, join = l => l.map((x, i) => h`${i ? ', ' : ''}${x}`);
+  const who = a => h`<a href="#/catalogo?autore=${a.id}">${shown(a)}</a>`, join = l => l.map((x, i) => h`${i ? ', ' : ''}${x}`);
   const out = loans.items.find(l => !l.data_restituzione);
   const facts = [b.anno_pubblicazione, b.editori.map(e => e.nome).join(', '), b.numero_pagine && t('{n} pagine', { n: count(b.numero_pagine) }), b.durata_minuti && length(b.durata_minuti)].filter(Boolean);
   const tracks = (b.tracce || '').split('\n').filter(Boolean), quotes = d.appunti.filter(x => x.citazione), notes = d.appunti.filter(x => !x.citazione);
   const rows = [
     ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(who)) : null]),
-    [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => h`<a href="#/catalogo/editore/${e.id}">${e.nome}</a>`)) : null],
+    [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => h`<a href="#/catalogo?editore=${e.id}">${e.nome}</a>`)) : null],
     [t('Anno'), b.anno_pubblicazione], [t('Edizione'), b.edizione], [t('Paese'), b.paese],
     [t('Collana'), b.collana ? join([{ id: b.collana_id, nome: b.collana, numero_serie: b.numero_serie }, ...b.altre_collane].map(s => h`<a href="#/catalogo/serie/${s.id}">${s.nome}</a>${s.numero_serie ? ` · ${s.numero_serie}` : ''}`)) : null],
     [t('Raccolte'), b.raccolte.length ? join(b.raccolte.map(r => h`<a href="#/catalogo/raccolta/${r.id}">${r.nome}</a>`)) : null],

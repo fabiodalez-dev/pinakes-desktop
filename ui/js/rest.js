@@ -150,7 +150,7 @@ export async function oneShelf(el, m) {
 // ---- figures ---------------------------------------------------------------
 export async function stats(el, _m, q) {
   const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
-  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/autore/${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
+  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
   const goal = s.obiettivo, now = today(), left = goal - read;
   // how many a month are still needed, while the year lasts

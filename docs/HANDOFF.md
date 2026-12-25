@@ -130,7 +130,7 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 ## Authors, publishers, genres and the fields of the form (0.4.1)
 
-- `ui/js/names.js`: the lists of authors and publishers and the page of each, in both areas (`/archivio/autori`, `/autore/ID`, `/catalogo/autori`, `/catalogo/autore/ID`). `ui/js/genres.js` does the same for genres. `ui/js/pick.js` is the drop-down with a search that filters the collection and the wishes.
+- `ui/js/names.js`: the lists of authors and publishers in both areas (`/archivio/autori`, `/catalogo/autori`) and `heading()`, the box above a collection narrowed to one of them (`/libri?autore=ID`, `/catalogo?autore=ID`; `/autore/ID` only leads there). The library file is version 6 since the contacts of publishers. `ui/js/genres.js` does the same for genres. `ui/js/pick.js` is the drop-down with a search that filters the collection and the wishes.
 - The tree Pinakes installs has 181 genres and is only about literature. `core/data/genres_more.json` holds five more groups (non-fiction, comics, children, music, films), added only when asked, never to a library on its own. `DELETE /genres/ID` refuses a genre with others below; `?tutto=1` takes the whole branch, and the books stay without a genre.
 - `ui/js/classify.js`: the part of the form with genre by levels, Dewey by levels, series and keywords, and the details of a catalogue. These details live in the JSON column `extra`, only the keys in `catalog::DETAILS`; addresses must be http or https. In the full CSV the label's own barcode is called `barcode_etichetta`, because `barcode` means EAN in what other programs export.
 - Who only looks can read authors, publishers and genres; a publisher's note is not sent.

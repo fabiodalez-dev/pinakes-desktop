@@ -171,13 +171,15 @@ function follow(path, target, qs) {
   const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
   document.body.classList.toggle('pieno', front);
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
-  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|(?:autore|editore|genere)\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|genere\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  // whose items these are goes along to the other area
+  const asked = new URLSearchParams(qs), whose = ['/catalogo', '/libri'].includes(path) && ['autore', 'editore', 'genere'].filter(k => asked.get(k)).map(k => `${k}=${asked.get(k)}`).join('&');
   const names = path.match(/^\/(catalogo|archivio)\/(autori|editori|generi)$/);
   sections(path);
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
     on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
-    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
+    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
   if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
@@ -201,7 +203,7 @@ export async function render() {
   const el = document.createElement('div'), me = ++shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path)) || (p === '/archivio/autori' && (path === '/archivio' || path.startsWith('/autore/'))) || (p === '/archivio/editori' && path.startsWith('/editore/')) || (p === '/archivio/generi' && (path === '/archivio/collane' || path.startsWith('/genere/')));
+    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && path === '/cestino') || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path)) || (p === '/archivio/autori' && (path === '/archivio')) || (p === '/archivio/generi' && (path === '/archivio/collane' || path.startsWith('/genere/')));
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   $('#side').classList.remove('aperto');

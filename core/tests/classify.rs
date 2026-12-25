@@ -126,3 +126,33 @@ fn the_wishes_have_their_own_choices() {
     assert_eq!(names(&l.get("/api/overview/autore")), ["Anna Casa"]);
     assert_eq!(names(&l.get("/api/overview/autore?desiderata=1")), ["Bruno Voglia"]);
 }
+
+#[test]
+fn the_lists_of_names_carry_what_they_are_known_by() {
+    let l = lib();
+    let ed = |n: i64| json!({ "titolo": format!("Libro {n}"), "autori": [{ "nome": "Elsa Morante", "ruolo": "principale" }, { "nome": "Elsa Morante", "ruolo": "traduttore" }], "editori": ["Einaudi"] });
+    let ids: Vec<i64> = (1..6).map(|n| l.book(ed(n))).collect();
+    l.del(&format!("/api/books/{}", ids[4]));
+    for k in ["authors", "publishers"] {
+        let x = l.get(&format!("/api/{k}"))["items"][0].clone();
+        let got: Vec<i64> = x["opere"].as_array().unwrap().iter().map(|b| b["id"].as_i64().unwrap()).collect();
+        assert_eq!((x["libri"].as_i64(), got), (Some(4), vec![ids[3], ids[2], ids[1]]), "{k}: the last three, each once, none from the bin");
+    }
+    let tree = l.get("/api/genres")["items"].clone();
+    let leaf = tree.as_array().unwrap().iter().find(|g| g["nome"] == "Romanzo - giallo").or_else(|| tree.as_array().unwrap().iter().find(|g| !g["parent_id"].is_null())).unwrap().clone();
+    l.put(&format!("/api/books/{}", ids[0]), json!({ "genere_id": leaf["id"] }));
+    let tree = l.get("/api/genres")["items"].clone();
+    let with: Vec<&Value> = tree.as_array().unwrap().iter().filter(|g| !g["opere"].is_null()).collect();
+    assert!(with.len() == 1 && with[0]["parent_id"].is_null() && with[0]["opere"][0]["id"] == ids[0], "only the main genre shows what is under it: {with:?}");
+}
+
+#[test]
+fn a_publisher_keeps_its_contacts() {
+    let l = lib();
+    let all = json!({ "nome": "Casa", "indirizzo": "Via Uno 1", "telefono": "011 1", "email": "a@example.org", "referente_nome": "Ada", "referente_telefono": "011 2", "referente_email": "b@example.org", "codice_fiscale": "123" });
+    let id = l.post("/api/publishers", all.clone())["id"].as_i64().unwrap();
+    let x = l.get(&format!("/api/publishers/{id}"));
+    for (k, v) in all.as_object().unwrap() { assert_eq!(&x[k], v, "{k}"); }
+    l.put(&format!("/api/publishers/{id}"), json!({ "telefono": "" }));
+    assert!(l.get(&format!("/api/publishers/{id}"))["telefono"].is_null());
+}

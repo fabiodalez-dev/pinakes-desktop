@@ -5,6 +5,7 @@ import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere } from
 import { dropPhotos, waiting } from './camera.js';
 import { copySection, wireCopies } from './exemplars.js';
 import { groupSection, putDialog, wireGroups } from './groups.js';
+import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
 import { classFields, detailFields, detailRows, takeDetails, wireClass } from './classify.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
@@ -28,8 +29,10 @@ export async function list(el, _m, q, wish) {
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = FILTERS.filter(k => p[k]);
   const label = { stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: v => t(MEDIA[v] || v), lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: v }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
+  const who = await heading(p, false, wish);
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Quello che vorresti: non conta nella collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a></div></div>
+    ${who?.html ?? ''}
     <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}" aria-describedby="virg"></label>${scanButton('cerca')}
       <button type="button" class="b" id="filt" aria-expanded="false" aria-controls="filtri">${icon('filtro')}${t('Filtri')}${active.length ? h` (${active.length})` : ''}</button>
       <label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
@@ -51,6 +54,7 @@ export async function list(el, _m, q, wish) {
     ${pager(r)}
     <button class="b ico cima" hidden aria-label="${t('Torna in cima')}">${icon('sopra')}</button>
     <div class="scelti" hidden></div>`);
+  who?.wire(el);
   const bar = $('.barra', el), top = $('.cima', el), main = $('#main');
   top.onclick = () => { main.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); bar.q.focus({ preventScroll: true }); };
   main.onscroll = () => { top.hidden = main.scrollTop < 500; };
@@ -185,7 +189,7 @@ export const length = m => m < 60 ? t('{n} min', { n: m }) : t('{o} h {n} min', 
 export const track = l => { const m = /^(?:([\w-]{1,8})\. )?(.*?)(?: \((\d+(?::\d\d)+)\))?$/.exec(l); return m[1] || m[3] ? h`<li><span>${m[1]}</span><span>${m[2]}</span><span>${m[3]}</span></li>` : h`<li class="lato">${l}</li>`; };
 export async function show(el, m) {
   const id = +m[1], [b, { items: loans }, { items: shelves }, diary, set] = await Promise.all([get(`/books/${id}`), get('/loans', { libro: id }), get('/shelves'), get(`/books/${id}/diary`), get('/settings')]);
-  const link = (k, x) => h`<a class="link" href="#/${k}/${x.id}">${k === 'autore' ? shown(x) : x.nome}</a>`;
+  const link = (k, x) => h`<a class="link" href="#${['autore', 'editore'].includes(k) ? `/libri?${k}=${x.id}` : `/${k}/${x.id}`}">${k === 'autore' ? shown(x) : x.nome}</a>`;
   const join = a => a.map((x, i) => h`${i ? ', ' : ''}${x}`);
   const kind = b.tipo_media, tracks = (b.tracce || '').split('\n').filter(Boolean);
   const rows = [

@@ -719,7 +719,7 @@ pub fn loan_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
 fn entity(kind: &str) -> Res<(&'static str, &'static [&'static str], &'static str)> {
     Ok(match kind {
         "authors" => ("autori", &["nome", "pseudonimo", "data_nascita", "data_morte", "nazionalita", "biografia", "sito_web"], "SELECT count(DISTINCT j.libro_id) FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE j.autore_id = t.id AND l.deleted_at IS NULL"),
-        "publishers" => ("editori", &["nome", "sito_web", "note"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
+        "publishers" => ("editori", &["nome", "sito_web", "note", "indirizzo", "telefono", "email", "referente_nome", "referente_telefono", "referente_email", "codice_fiscale"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
         "series" => ("collane", &["nome", "descrizione", "tipo", "parent_id", "volumi", "ordine"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM collane g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN s ON s.id = j.collana_id)"),
         "shelves" => ("posizioni", &["stanza", "scaffale", "mensola", "genere_id", "ordine"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (SELECT id FROM libri WHERE posizione_id = t.id UNION SELECT libro_id FROM copie WHERE posizione_id = t.id)"),
         "genres" => ("generi", &["nome", "parent_id"], "WITH RECURSIVE sotto(id) AS (SELECT t.id UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT count(*) FROM libri l WHERE l.genere_id IN (SELECT id FROM sotto) AND l.deleted_at IS NULL"),
@@ -737,6 +737,21 @@ fn books_of(kind: &str) -> &'static str {
     }
 }
 
+/// The three items that stand for an author or a publisher in the lists: with a cover and at home first, then the last arrived.
+fn works_of(c: &Connection, kind: &str) -> Res<std::collections::HashMap<i64, Vec<Value>>> {
+    let (t, k) = match kind { "authors" => ("libri_autori", "autore_id"), "publishers" => ("libri_editori", "editore_id"),
+        // the main genres, with what is under them
+        "genres" => ("(WITH RECURSIVE s(di, id) AS (SELECT id, id FROM generi WHERE parent_id IS NULL UNION SELECT s.di, g.id FROM generi g JOIN s ON g.parent_id = s.id) SELECT s.di, x.id AS libro_id FROM libri x JOIN s ON s.id = x.genere_id)", "di"), _ => return Ok(Default::default()) };
+    let mut out = std::collections::HashMap::<i64, Vec<Value>>::new();
+    for mut x in rows(c, &format!("SELECT * FROM (SELECT j.di, l.id, l.titolo, l.copertina, l.tipo_media, row_number() OVER (PARTITION BY j.di ORDER BY l.copertina IS NULL, l.is_desiderata, l.id DESC) AS n FROM (SELECT DISTINCT {k} AS di, libro_id FROM {t}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL) WHERE n <= 3 ORDER BY di, n"), &[])? {
+        let Some(di) = x["di"].as_i64() else { continue };
+        let o = x.as_object_mut().unwrap();
+        o.remove("di"); o.remove("n");
+        out.entry(di).or_default().push(x);
+    }
+    Ok(out)
+}
+
 /// `by_name`: for suggestions, where a nationality or an address would be noise.
 pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
@@ -748,7 +763,9 @@ pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value
     let sort = |x: &Value| { let k = x[if kind == "shelves" { "_k" } else { "nome" }].as_str().unwrap_or("").to_string(); text::sort_key(&if kind == "authors" { names::invert(&k) } else { k }, danish) };
     v.sort_by_cached_key(sort);
     if kind == "shelves" { v.sort_by_key(|x| x["ordine"].as_i64()); }
+    let mut works = if by_name { Default::default() } else { works_of(c, kind)? };
     for x in &mut v {
+        if let Some(l) = x["id"].as_i64().and_then(|i| works.remove(&i)) { x["opere"] = json!(l); }
         // the letter a name is filed under, which for a person is the one of the surname
         if ["authors", "publishers"].contains(&kind) && !by_name {
             let n = x["nome"].as_str().unwrap_or("").to_string();
