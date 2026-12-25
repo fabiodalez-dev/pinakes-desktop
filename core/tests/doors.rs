@@ -325,3 +325,72 @@ fn a_kobo_on_the_cable_is_set_and_put_back() {
     h.ask("POST", "/api/ereaders/kobo", json!({ "lettore": id, "indirizzo": "" }));
     assert_eq!(std::fs::read_to_string(&conf).unwrap(), was);
 }
+
+/// A disk of somebody else may hold links to the files of this computer.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_on_the_reader() {
+    use std::os::unix::fs::symlink;
+    let h = house(18649);
+    let (out, d) = (tempfile::tempdir().unwrap(), disks().join("Altro Kobo/.kobo/Kobo"));
+    std::fs::create_dir_all(&d).unwrap();
+    let own = |n: &str| { let p = out.path().join(n); std::fs::write(&p, "[OneStoreServices]\napi_endpoint=https://rubato.example\n").unwrap(); p };
+    let (a, b, conf) = (own("a"), own("b"), d.join("Kobo eReader.conf"));
+    symlink(&a, d.join(".pinakes.parte")).unwrap();
+    symlink(&b, d.join("Kobo eReader.conf.pinakes")).unwrap();
+    let was = "[OneStoreServices]\napi_endpoint=https://storeapi.kobo.com\n";
+    std::fs::write(&conf, was).unwrap();
+    let id = || h.ask("GET", "/api/ereaders", Value::Null)["cavo"].as_array().unwrap().iter().find(|r| r["id"].as_str().unwrap().contains("Altro Kobo")).map(|r| r["id"].clone());
+    h.ask("POST", "/api/ereaders/kobo", json!({ "lettore": id(), "indirizzo": "" }));
+    for f in [&a, &b] { assert!(std::fs::read_to_string(f).unwrap().contains("rubato"), "a file outside the reader was written"); }
+    let kept = d.join("Kobo eReader.conf.pinakes");
+    assert!(std::fs::symlink_metadata(&kept).unwrap().is_file() && std::fs::read_to_string(&kept).unwrap() == was);
+    assert_eq!(std::fs::read_to_string(&conf).unwrap(), was, "the address of a link is not put back");
+    // the file itself, or a folder on the way, that leads out of the reader
+    std::fs::remove_file(&conf).unwrap();
+    symlink(&a, &conf).unwrap();
+    assert_eq!(h.raw("POST", "/api/ereaders/kobo", json!({ "lettore": id(), "indirizzo": "" })).0, 409);
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::write(out.path().join("Kobo eReader.conf"), was).unwrap();
+    symlink(out.path(), &d).unwrap();
+    assert_eq!(h.raw("POST", "/api/ereaders/kobo", json!({ "lettore": id(), "indirizzo": "" })).0, 409);
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 3);
+    std::fs::remove_dir_all(disks().join("Altro Kobo")).unwrap();
+}
+
+#[test]
+fn what_is_not_for_a_reader_is_not_there() {
+    let h = house(18650);
+    let (a, b) = (h.item("pinocchio.epub", Value::Null), h.item("dante.pdf", Value::Null));
+    let bare = h.ask("POST", "/api/books", json!({ "titolo": "Senza file" }))["id"].clone();
+    let list = |n: &str, ids: Value| { let l = h.ask("POST", "/api/collections", json!({ "nome": n }))["id"].clone(); h.ask("POST", &format!("/api/collections/{l}/books"), json!({ "ids": ids })); l };
+    let (one, two) = (list("Una", json!([a])), list("Due", json!([b])));
+    let (mut k, _, id) = kobo(&h, json!([one]));
+    let l = k.sync();
+    let m = &l[0]["NewEntitlement"]["BookMetadata"];
+    let (book, image) = (m["EntitlementId"].as_str().unwrap().to_string(), m["CoverImageId"].as_str().unwrap().to_string());
+    let asks = [("GET", format!("/v1/library/{book}/metadata")), ("GET", format!("/v1/library/{book}/state")), ("PUT", format!("/v1/library/{book}/state")), ("GET", format!("/download/{book}/epub")), ("GET", format!("/image/{image}/300/400/false/image.jpg"))];
+    let said = json!({ "ReadingStates": [{ "CurrentBookmark": { "ProgressPercent": 70 }, "StatusInfo": { "Status": "Reading" }, "LastModified": "2026-01-01T10:00:00Z" }] });
+    let all = || asks.iter().map(|(m, p)| k.send(m, p, if *m == "PUT" { said.clone() } else { Value::Null }).0).collect::<Vec<_>>();
+    assert_eq!(all(), [200; 5]);
+    let before = h.ask("GET", &format!("/api/books/{a}"), Value::Null)["digitali"].clone();
+    // the same names, once the book is no longer among those chosen
+    h.ask("PUT", &format!("/api/ereaders/access/{id}"), json!({ "raccolte": [two] }));
+    assert_eq!(all(), [404; 5]);
+    h.ask("PUT", &format!("/api/ereaders/access/{id}"), json!({ "raccolte": [one] }));
+    h.ask("DELETE", &format!("/api/books/{a}"), Value::Null);
+    assert_eq!(all(), [404; 5]);
+    h.ask("POST", &format!("/api/books/{a}/restore"), Value::Null);
+    assert_eq!(h.ask("GET", &format!("/api/books/{a}"), Value::Null)["digitali"], before);
+    // the catalogue gives the cover and the file of what it shows, and of nothing else
+    let (key, _) = h.key("Tablet");
+    let c = rusqlite::Connection::open(h.dir.path().join("biblioteca.db")).unwrap();
+    let cover: String = c.query_row("SELECT copertina FROM libri WHERE id = ?", [a], |r| r.get(0)).unwrap();
+    std::fs::copy(h.dir.path().join("copertine").join(&cover), h.dir.path().join("copertine/senza.png")).unwrap();
+    c.execute("UPDATE libri SET copertina = 'senza.png' WHERE id = ?", [bare.as_i64()]).unwrap();
+    let file: i64 = c.query_row("SELECT id FROM digitali WHERE libro_id = ?", [a], |r| r.get(0)).unwrap();
+    assert_eq!((h.page(&key, &format!("/opds/cover/{a}")).0, h.page(&key, &format!("/opds/cover/{bare}")).0), (200, 404));
+    assert_eq!(h.page(&key, &format!("/opds/file/{file}")).0, 200);
+    c.execute("UPDATE digitali SET protetto = 1 WHERE id = ?", [file]).unwrap();
+    assert_eq!((h.page(&key, &format!("/opds/file/{file}")).0, h.page(&key, &format!("/opds/cover/{a}")).0), (404, 404));
+}

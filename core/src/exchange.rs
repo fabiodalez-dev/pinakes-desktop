@@ -861,7 +861,7 @@ pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> {
     copies::clean(&app.db(), &db.0)?;
     let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     let own = if files { own_files(&rusqlite::Connection::open(&db.0)?)? } else { vec![] };
-    let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
+    let mut z = zip::ZipWriter::new(crate::anew(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
     z.start_file(DB_NAME, pack).map_err(unsaved)?;
@@ -897,7 +897,7 @@ pub fn mirror(app: &App, to: &Path) -> Res<()> {
         let (from, dest, part) = (digital::folder(app).join(&n), to.join(&n), to.join(format!("{n}.parte")));
         let Ok(size) = std::fs::metadata(&from).map(|m| m.len()) else { continue };
         if std::fs::metadata(&dest).is_ok_and(|m| m.len() == size) { continue; }
-        if let Err(e) = std::fs::copy(&from, &part).and_then(|_| std::fs::rename(&part, &dest)) { let _ = std::fs::remove_file(&part); return Err(e.into()); }
+        if let Err(e) = std::fs::File::open(&from).and_then(|mut f| std::io::copy(&mut f, &mut crate::anew(&part)?)).and_then(|_| std::fs::rename(&part, &dest)) { let _ = std::fs::remove_file(&part); return Err(e.into()); }
     }
     Ok(())
 }

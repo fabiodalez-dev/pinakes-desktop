@@ -33,6 +33,13 @@ fn wanted(c: &Connection, a: &Value) -> Res<Vec<(i64, i64)>> {
     Ok(c.prepare(&format!("SELECT min(d.id), l.id FROM digitali d JOIN libri l ON l.id = d.libro_id WHERE l.deleted_at IS NULL AND d.formato = 'epub' AND d.protetto = 0 AND d.collegato < 2 {only} GROUP BY l.id ORDER BY 1"))?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
+/// What a reader calls by a name, only when it is among what it takes: the file and its item. The rest is not there, as a book that never was.
+fn within(c: &Connection, a: &Value, n: i64) -> Res<(Value, Value)> {
+    let (_, book) = wanted(c, a)?.into_iter().find(|x| x.0 == n).ok_or_else(home::gone)?;
+    Ok((digital::one(c, n)?, catalog::get(c, book)?))
+}
+fn named(c: &Connection, a: &Value, id: &str) -> Res<(Value, Value)> { within(c, a, number(a["id"].as_str().unwrap_or(""), "libro", id)?) }
+
 fn entitlement(who: &str, f: &Value, b: &Value, gone: bool) -> Value {
     let id = uuid(who, "libro", f["id"].as_i64().unwrap_or(0));
     json!({ "Accessibility": "Full", "ActivePeriod": { "From": word(chrono::Utc::now()) }, "Created": utc(&b["created_at"]), "CrossRevisionId": id, "Id": id, "IsRemoved": gone, "IsHiddenFromArchive": false, "IsLocked": false,
@@ -145,13 +152,14 @@ fn sync(c: &Connection, a: &Value, base: &str, token: &str) -> Res<(Value, Strin
 pub fn forget(c: &Connection, who: &str) -> Res<()> { c.execute("DELETE FROM consegne WHERE accesso = ?", [who])?; Ok(()) }
 
 /// How far one is on the reader. What was read here after that is newer, and goes back instead.
-fn arrived(app: &App, who: &str, id: &str, b: &Value) -> Res<Value> {
-    let n = number(who, "libro", id)?;
+fn arrived(app: &App, a: &Value, id: &str, b: &Value) -> Res<Value> {
+    let who = a["id"].as_str().unwrap_or("");
+    let f = named(&app.db(), a, id)?.0;
+    let n = f["id"].as_i64().unwrap_or(0);
     let s = &b["ReadingStates"][0];
     let (mark, info) = (&s["CurrentBookmark"], s["StatusInfo"]["Status"].as_str().unwrap_or(""));
     let when = ["/LastModified", "/CurrentBookmark/LastModified", "/StatusInfo/LastModified"].iter().filter_map(|k| s.pointer(k)?.as_str()?.parse::<chrono::DateTime<chrono::Utc>>().ok()).max();
     let part = mark["ProgressPercent"].as_f64().filter(|p| p.is_finite()).map(|p| (p / 100.0).clamp(0.0, 1.0));
-    let f = digital::one(&app.db(), n)?;
     // the clock of this computer keeps whole seconds
     let newer = read_at(&f).is_none_or(|t| when.is_some_and(|w| w >= t));
     if newer && ["Reading", "Finished"].contains(&info) {
@@ -185,10 +193,10 @@ fn resources(base: &str) -> Value {
     for k in ["kobo_audiobooks_enabled", "kobo_nativeborrow_enabled", "kobo_onestorelibrary_enabled", "kobo_redeem_enabled", "kobo_shelfie_enabled", "kobo_subscriptions_enabled", "kobo_superpoints_enabled", "kobo_wishlist_enabled"] { m.insert(k.into(), json!("False")); }
     json!({ "Resources": m })
 }
-fn cover(app: &App, who: &str, id: &str, tall: u32) -> Res<Reply> {
+fn cover(app: &App, a: &Value, id: &str, tall: u32) -> Res<Reply> {
     let n = id.get(..8).and_then(|h| i64::from_str_radix(h, 16).ok()).ok_or_else(home::gone)?;
-    let name = { let c = app.db(); let f = digital::one(&c, n)?; catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?["copertina"].as_str().map(String::from).ok_or_else(home::gone)? };
-    if uuid(who, &name, n) != id.to_lowercase() || !crate::exchange::safe_name(&name) { return Err(home::gone()); }
+    let name = { within(&app.db(), a, n)?.1["copertina"].as_str().map(String::from).ok_or_else(home::gone)? };
+    if uuid(a["id"].as_str().unwrap_or(""), &name, n) != id.to_lowercase() || !crate::exchange::safe_name(&name) { return Err(home::gone()); }
     let small = if tall <= 500 { pictures::small(app, &name) } else { None };
     let bytes = match small { Some(b) => b, None => std::fs::read(app.dir.join("copertine").join(&name)).ok().and_then(|b| pictures::as_kind(&b, false)).ok_or_else(home::gone)? };
     Ok(Reply::File { name: String::new(), mime: "image/jpeg".into(), bytes })
@@ -206,14 +214,14 @@ pub fn route(app: &App, a: &Value, at: &str, p: &[&str], r: &Req, token: &str) -
             ok(json!({ "AccessToken": word()?, "RefreshToken": word()?, "TokenType": "Bearer", "TrackingId": format!("{}-{}-4{}-a{}-{}", &id[..8], &id[8..12], &id[13..16], &id[17..20], &id[20..]), "UserKey": r.json()?["UserKey"].as_str().unwrap_or("") }))
         }
         ("GET", ["v1", "library", "sync"]) => { let mut c = app.db(); let t = c.transaction()?; let (v, head) = sync(&t, a, at, token)?; t.commit()?; Ok((Reply::Json(200, v), head)) }
-        ("GET", ["v1", "library", id, "metadata"]) => { let c = app.db(); let f = digital::one(&c, number(who, "libro", id)?)?; let b = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?; ok(json!([metadata(who, at, &f, &b)])) }
-        ("GET", ["v1", "library", id, "state"]) => { let c = app.db(); let f = digital::one(&c, number(who, "libro", id)?)?; let b = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?; ok(json!([state(who, &f, &b)])) }
-        ("PUT", ["v1", "library", id, "state"]) => ok(arrived(app, who, id, &r.json()?)?),
+        ("GET", ["v1", "library", id, "metadata"]) => { let (f, b) = named(&app.db(), a, id)?; ok(json!([metadata(who, at, &f, &b)])) }
+        ("GET", ["v1", "library", id, "state"]) => { let (f, b) = named(&app.db(), a, id)?; ok(json!([state(who, &f, &b)])) }
+        ("PUT", ["v1", "library", id, "state"]) => ok(arrived(app, a, id, &r.json()?)?),
         // a list made on the reader stays there: it is told a name for it, and no more
         ("POST", ["v1", "library", "tags"]) => { let id = home::hex(&home::random::<16>()?); Ok((Reply::Json(201, json!(format!("{}-{}-4{}-a{}-{}", &id[..8], &id[8..12], &id[13..16], &id[17..20], &id[20..]))), String::new())) }
         ("DELETE", ["v1", "library", id]) => { app.db().execute("UPDATE consegne SET impronta = '-', giro = 0 WHERE accesso = ? AND voce = 'libro' AND numero = ?", params![who, number(who, "libro", id)?])?; ok(json!({})) }
-        ("GET", ["download", id, "epub"]) => Ok((opds::give(app, number(who, "libro", id)?)?, String::new())),
-        ("GET", ["image", id, _, tall, .., "image.jpg"]) => Ok((cover(app, who, id, tall.parse().unwrap_or(0))?, String::new())),
+        ("GET", ["download", id, "epub"]) => { let n = named(&app.db(), a, id)?.0["id"].as_i64().unwrap_or(0); Ok((opds::give(app, n)?, String::new())) }
+        ("GET", ["image", id, _, tall, .., "image.jpg"]) => Ok((cover(app, a, id, tall.parse().unwrap_or(0))?, String::new())),
         ("GET" | "POST", ["v1", "analytics", "gettests"]) => ok(json!({ "Result": "Success", "TestKey": "", "Tests": {} })),
         ("GET", ["v1", "user", "loyalty", "benefits"]) => ok(json!({ "Benefits": {} })),
         (_, [] | ["v1", ..]) => ok(json!({})),
@@ -238,14 +246,16 @@ pub fn set(root: &Path, to: Option<&str>) -> Res<()> {
     let p = setting(root).ok_or_else(|| Error::new(409, "Il file di configurazione del Kobo non è presente: completa prima la configurazione iniziale del lettore."))?;
     let old = written(&p)?;
     let kept = p.with_file_name("Kobo eReader.conf.pinakes");
-    if std::fs::symlink_metadata(&kept).is_err() { std::fs::write(&kept, &old)?; }
+    // a link by that name is not a copy of ours: it is neither read nor written through
+    let ours = || std::fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file());
+    if !ours() { std::io::Write::write_all(&mut crate::anew(&kept)?, old.as_bytes())?; }
     let before = || written(&kept).ok().and_then(|s| s.lines().filter_map(address).find(|a| !a.contains("/kobo/")).map(String::from)).unwrap_or_else(|| SHOP.into());
     let line = format!("api_endpoint={}", to.map_or_else(before, String::from));
     let end = if old.contains("\r\n") { "\r\n" } else { "\n" };
     let mut l: Vec<&str> = old.lines().filter(|l| address(l).is_none()).collect();
     match l.iter().position(|l| l.trim() == "[OneStoreServices]") { Some(i) => l.insert(i + 1, &line), None => l.extend(["[OneStoreServices]", &line]) }
-    let part = p.with_file_name(".pinakes.parte");
-    let done = (|| { let mut f = std::fs::File::create(&part)?; std::io::Write::write_all(&mut f, (l.join(end) + end).as_bytes())?; f.sync_all()?; std::fs::rename(&part, &p) })();
+    let part = p.with_file_name(format!(".pinakes-{}.parte", home::hex(&home::random::<8>()?)));
+    let done = (|| { let mut f = crate::anew(&part)?; std::io::Write::write_all(&mut f, (l.join(end) + end).as_bytes())?; f.sync_all()?; std::fs::rename(&part, &p) })();
     if done.is_err() { let _ = std::fs::remove_file(&part); }
     done.map_err(|e| Error::new(507, "Copia sul lettore non riuscita: verifica che sia collegato e che ci sia spazio.").with(json!({ "detail": e.to_string() })))
 }

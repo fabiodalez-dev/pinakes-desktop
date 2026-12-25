@@ -163,3 +163,34 @@ fn a_server_that_is_not_closed_is_not_spoken_to() {
     assert!(!heard.join().unwrap().contains("AUTH"));
     assert_eq!(l.get(&format!("/api/books/{b}"))["invii"], json!([]));
 }
+
+/// On a disk of somebody else, or in a folder others write to, a name may be a link to a file of this computer.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let l = open();
+    let b = item(&l, "pinocchio.epub");
+    let (d, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let own = out.path().join("mio");
+    std::fs::write(&own, "mio").unwrap();
+    let (f, today) = (l.get(&format!("/api/books/{b}"))["digitali"][0].clone(), chrono::Local::now().date_naive());
+    let (name, print): (String, String) = rusqlite::Connection::open(l.1.join("biblioteca.db")).unwrap().query_row("SELECT posto, impronta FROM digitali WHERE id = ?", [f["id"].as_i64()], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    std::fs::create_dir_all(d.path().join("digitali")).unwrap();
+    let zip = std::fs::read_dir(d.path()).unwrap().count();
+    assert_eq!(zip, 1);
+    for n in [format!(".pinakes-{print}.parte"), format!("digitali/{name}.parte"), format!(".pinakes-{}.tmp", std::process::id())] { symlink(&own, d.path().join(n)).unwrap(); }
+    l.put("/api/ereaders/folder", json!({ "cartella": d.path() }));
+    l.post(&format!("/api/books/{b}/send"), json!({ "a": "cavo:scelta" }));
+    l.put("/api/settings", json!({ "cartella_copie": d.path() }));
+    let made = l.post("/api/copies/external", json!({ "ora": true }))["file"].as_str().map(String::from);
+    if let Some(p) = made { std::fs::remove_file(&p).unwrap(); symlink(&own, format!("{p}.parte")).unwrap(); l.post("/api/copies/external", json!({ "ora": true })); assert!(p.contains(&today.to_string())); }
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "mio");
+    // a folder of books that leads nowhere, or out of the disk, is not offered
+    let t = disks().join("Tolino");
+    std::fs::create_dir_all(t.join(".tolino")).unwrap();
+    let seen = || ways(&l, b).iter().any(|r| r["nome"] == "Tolino");
+    assert!(seen());
+    for to in [out.path().join("niente"), out.path().into()] { symlink(to, t.join("Books")).unwrap(); assert!(!seen()); std::fs::remove_file(t.join("Books")).unwrap(); }
+    std::fs::remove_dir_all(t).unwrap();
+}

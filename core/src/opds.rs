@@ -66,7 +66,7 @@ fn entry(c: &rusqlite::Connection, b: &Value) -> Res<String> {
     Ok(e + "</entry>")
 }
 /// One of the files the catalogue gives: `HAS`, and it is still there.
-fn good(f: &Value) -> bool { f["protetto"] != 1 && f["manca"] != true && f["da_confermare"] != true && f["formato"].as_str().is_some_and(|k| HAS.contains(&format!("'{k}'"))) }
+fn good(f: &Value) -> bool { f["collegato"] != 2 && f["protetto"] != 1 && f["manca"] != true && f["da_confermare"] != true && f["formato"].as_str().is_some_and(|k| HAS.contains(&format!("'{k}'"))) }
 
 /// A file, whole, by the name of its item.
 pub(crate) fn give(app: &App, id: i64) -> Res<Reply> {
@@ -80,7 +80,12 @@ pub fn route(app: &App, p: &[&str], r: &Req) -> Res<Reply> {
     let num = |s: &str| s.parse::<i64>().map_err(|_| home::gone());
     let page = r.q("page").parse::<i64>().unwrap_or(1).clamp(1, 100_000);
     match p {
-        ["cover", id] => return Ok(app.handle(Req::new("GET", &format!("/api/covers/{}{}", num(id)?, if r.q("mini") == "1" { "?mini=1" } else { "" }), vec![]))),
+        ["cover", id] => {
+            // the cover of what the catalogue does not show is not there
+            let there: bool = app.db().query_row(&format!("SELECT EXISTS (SELECT 1 FROM libri l WHERE l.id = ? AND l.deleted_at IS NULL AND {HAS})"), [num(id)?], |r| r.get(0))?;
+            if !there { return Err(home::gone()); }
+            return Ok(app.handle(Req::new("GET", &format!("/api/covers/{}{}", num(id)?, if r.q("mini") == "1" { "?mini=1" } else { "" }), vec![])));
+        }
         ["file", id] => return give(app, num(id)?),
         ["search"] => return Ok(sheet("application/opensearchdescription+xml;charset=utf-8", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\"><ShortName>Pinakes</ShortName><Description>Pinakes</Description><InputEncoding>UTF-8</InputEncoding><Url type=\"{BOOKS}\" template=\"/opds/books?q={{searchTerms}}\"/></OpenSearchDescription>"))),
         _ => {}

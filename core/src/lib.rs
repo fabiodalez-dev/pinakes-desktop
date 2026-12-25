@@ -147,6 +147,12 @@ pub enum Reply {
     Disk { name: String, mime: String, path: PathBuf },
 }
 
+/// A file of one's own beside others: what stands there by that name is taken away, never followed. On a disk of somebody else it may be a link to a file of this computer.
+pub(crate) fn anew(p: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(p);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(p)
+}
+
 pub struct App {
     pub(crate) dir: PathBuf,
     db: Mutex<rusqlite::Connection>,

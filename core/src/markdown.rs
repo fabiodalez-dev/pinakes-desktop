@@ -131,7 +131,7 @@ fn note(c: &Connection, id: i64, w: &Words) -> Res<Note> {
 fn write(to: &Path, b: &[u8]) -> Res<bool> {
     if std::fs::read(to).is_ok_and(|old| old == b) { return Ok(false); }
     let tmp = to.with_file_name(format!(".pinakes-{}.tmp", std::process::id()));
-    let done = std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, to));
+    let done = crate::anew(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, b)).and_then(|_| std::fs::rename(&tmp, to));
     if done.is_err() { let _ = std::fs::remove_file(&tmp); }
     Ok(done.map(|_| true)?)
 }

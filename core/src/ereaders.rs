@@ -36,7 +36,7 @@ fn connected(app: &App) -> Res<Vec<Reader>> {
         // a link on the disk does not lead out of it
         let Ok(root) = std::fs::canonicalize(&d) else { continue };
         let to = root.join(to);
-        let dir = if to.exists() { std::fs::canonicalize(&to).ok().filter(|p| p.starts_with(&root) && p.is_dir()) } else { Some(to) };
+        let dir = if std::fs::symlink_metadata(&to).is_ok() { std::fs::canonicalize(&to).ok().filter(|p| p.starts_with(&root) && p.is_dir()) } else { Some(to) };
         if let Some(dir) = dir { all.push(Reader { id: format!("cavo:{}", d.display()), name: name.to_string(), dir, takes: takes.to_vec() }); }
     }
     if let Some(p) = db::setting(&app.db(), FOLDER)?.filter(|p| !p.is_empty()).map(PathBuf::from) {
@@ -126,8 +126,7 @@ fn carry(from: &Path, dir: &Path, name: &str) -> Res<()> {
     digital::room(dir, size)?;
     let part = dir.join(format!(".pinakes-{print}.parte"));
     let done = (|| {
-        let _ = std::fs::remove_file(&part);
-        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let mut out = crate::anew(&part)?;
         std::io::copy(&mut std::fs::File::open(from)?, &mut out)?;
         // it is all on the reader before anybody is told to pull the cable
         out.sync_all()?;
