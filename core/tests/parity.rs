@@ -244,7 +244,7 @@ fn the_month_and_the_calendar_file_say_the_same_days() {
     assert!(f.starts_with("BEGIN:VCALENDAR\r\n") && f.ends_with("END:VCALENDAR\r\n") && f.matches("BEGIN:VEVENT").count() == 3);
     assert!(f.split("\r\n").all(|l| l.len() <= 75 && !l.contains('\n')));
     let whole = f.replace("\r\n ", "");
-    assert!(whole.contains("DTSTART;VALUE=DATE:20250331") && whole.contains("DTEND;VALUE=DATE:20250401") && whole.contains("SUMMARY:Da riavere: Titolo\\, con\\; segni") && whole.contains("perché è così (Anna)"), "{whole}");
+    assert!(whole.contains("DTSTART;VALUE=DATE:20250331") && whole.contains("DTEND;VALUE=DATE:20250401") && whole.contains("SUMMARY:Scadenza: Titolo\\, con\\; segni") && whole.contains("perché è così (Anna)"), "{whole}");
 }
 
 #[test]

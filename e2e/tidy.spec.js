@@ -91,7 +91,7 @@ test('a small cover without a picture does not cut its words in half', async ({ 
     const lines = shown(s) ? s.clientHeight / parseFloat(getComputedStyle(s).lineHeight) : 1;
     return Math.abs(lines - Math.round(lines)) > .12 || (shown(a) && a.scrollWidth > a.clientWidth + 1);
   }).length);
-  for (const p of ['/sistemare', '/statistiche', '/libri', '/catalogo']) {
+  for (const p of ['/sistemare', '/statistiche/letture', '/libri', '/catalogo']) {
     await page.open(p);
     await expect(page.locator('.cop .senza').first()).toBeAttached();
     expect(await clash(), p).toBe(0);
