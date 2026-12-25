@@ -44,6 +44,8 @@ fn rich() -> Lib {
     l.post("/api/loans", json!({ "libro_id": a, "persona": "Marta", "copia_id": k[1]["id"], "data_prestito": "2025-01-01" }));
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
     l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Stat rosa pristina nomine", "citazione": 1, "pagina": "503" }));
+    // it was highlighted in a file: guests must not see it in the new library either
+    l.0.db().execute("UPDATE appunti SET da_file = 1", []).unwrap();
     assert!(l.send(&format!("/api/books/{a}/photos"), PNG).0 < 300);
     l.post("/api/collections", json!({ "nome": "Mare", "libri": [a, b] }));
     let who = l.get("/api/authors?q=eco")["items"][0]["id"].clone();

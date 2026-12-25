@@ -94,18 +94,21 @@ pub(crate) fn who(names: impl IntoIterator<Item = (String, &'static str)>) -> Va
 // ---- packs -------------------------------------------------------------------
 
 /// A zip read with care: a name is only looked for among those it has, and a part stops where its limit is.
-pub struct Pack { z: zip::ZipArchive<BufReader<File>>, pub names: Vec<String> }
+/// `spent`: the bytes that came out so far, of the parts that broke halfway too.
+pub struct Pack { z: zip::ZipArchive<BufReader<File>>, pub names: Vec<String>, pub spent: u64 }
 impl Pack {
     pub fn open(path: &Path) -> Res<Pack> {
         let z = zip::ZipArchive::new(BufReader::new(File::open(path)?)).map_err(|_| odd())?;
         if z.len() > ENTRIES { return Err(Error::new(413, "Il file è troppo grande.")); }
         let names = z.file_names().filter_map(|n| n.ok().map(|n| n.to_string())).collect();
-        Ok(Pack { z, names })
+        Ok(Pack { z, names, spent: 0 })
     }
     pub fn get(&mut self, name: &str, most: u64) -> Res<Vec<u8>> {
         let f = self.z.by_name(name).map_err(|_| lost())?;
         let mut b = vec![];
-        f.take(most + 1).read_to_end(&mut b).map_err(|_| odd())?;
+        let done = f.take(most + 1).read_to_end(&mut b);
+        self.spent += b.len() as u64;
+        done.map_err(|_| odd())?;
         if b.len() as u64 > most { Err(Error::new(413, "Il file è troppo grande.")) } else { Ok(b) }
     }
     pub fn words(&mut self, name: &str) -> Res<String> { Ok(markup::decode(&self.get(name, WORDS)?)) }

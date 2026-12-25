@@ -462,4 +462,9 @@ fn what_was_highlighted_is_not_for_guests() {
     let (s, _, v) = wire(18562, &format!("GET /api/digital/{f}/page/0?w=3000 HTTP/1.1\r\nHost: 127.0.0.1:18562\r\nCookie: {}\r\n\r\n", g.cookie));
     assert_eq!((s, image::load_from_memory(&v).unwrap().width()), (200, 1600));
     assert!(invited(&app, 18562, true).get(&at).1.to_string().contains("NASCOSTO"));
+    // without its file it is still a highlight, for them; its owner keeps it
+    ask(&app, "DELETE", &format!("/api/digital/{f}"), Value::Null);
+    let d = g.get(&at).1.to_string();
+    assert!(d.contains("Scritta a mano") && !d.contains("NASCOSTO"), "{d}");
+    assert!(ask(&app, "GET", &at, Value::Null).to_string().contains("NASCOSTO"));
 }

@@ -297,7 +297,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso", "segno_id", "digitale_id",
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso", "segno_id", "digitale_id", "da_file",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
@@ -396,7 +396,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
             // the files of a book are for the others only when its owner says so, and never where the reading got to
             let files = if p[0] == "books" && p.len() == 2 && get(app, "rete_file") == "1" { v["digitali"].take() } else { Value::Null };
             // what was highlighted in a file is somebody's reading, and words of a file that may be shut
-            if let (["books", _, "diary"], Some(l)) = (&p[..], v["appunti"].as_array_mut()) { l.retain(|x| x["segno_id"].is_null()); }
+            if let (["books", _, "diary"], Some(l)) = (&p[..], v["appunti"].as_array_mut()) { l.retain(|x| x["da_file"] == 0); }
             hush(&mut v);
             if let Value::Array(l) = files { v["digitali"] = l.iter().map(|f| json!({ "id": f["id"], "nome": f["nome"], "formato": f["formato"], "dimensione": f["dimensione"], "protetto": f["protetto"], "ascolto": f["ascolto"], "si_legge": f["si_legge"], "quando": f["quando"], "durata": f["durata"] })).collect(); }
             match &p[..] {

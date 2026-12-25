@@ -232,7 +232,9 @@ CREATE INDEX sedute_libro ON sedute(libro_id);
 CREATE INDEX sedute_giorno ON sedute(giorno);
 CREATE TABLE appunti (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
-  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1))
+  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1)),
+  -- it comes from a highlight: it is said here, because it stays when the file and its marks are gone
+  da_file INTEGER NOT NULL DEFAULT 0 CHECK (da_file IN (0,1))
 );
 CREATE INDEX appunti_libro ON appunti(libro_id);
 -- Photographs of the copy at home; some belong to a loan, taken as it left or as it came back.

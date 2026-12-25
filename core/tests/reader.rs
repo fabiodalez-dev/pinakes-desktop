@@ -189,3 +189,24 @@ fn a_book_made_to_be_heavy_is_searched_up_to_a_limit() {
     assert_eq!(l.get(&format!("{f}/book"))["parti"].as_array().unwrap().len(), 1);
     assert_eq!(l.get(&format!("{f}/find?q=volta"))["items"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_chapter_that_breaks_while_it_opens_is_counted_too() {
+    let l = lib();
+    let mut parts: Vec<(String, String)> = (0..70).map(|i| (format!("p{i}.xhtml"), format!("<!--{}-->", " ".repeat(1 << 20)))).collect();
+    parts.push(("fine.xhtml".into(), "<p>laggiù</p>".into()));
+    let parts: Vec<(&str, String)> = parts.iter().map(|p| (p.0.as_str(), p.1.clone())).collect();
+    let f = epub(&l, "", &parts, &(0..71).collect::<Vec<_>>());
+    // the sums at the end of each part are wrong: it opens to the last byte, and only then it fails
+    let kept = std::fs::read_dir(l.1.join("digitali")).unwrap().next().unwrap().unwrap().path();
+    let mut b = std::fs::read(&kept).unwrap();
+    let mut i = 0;
+    while let Some(at) = b[i..].windows(4).position(|w| w == b"PK\x01\x02").map(|x| x + i) {
+        let n = u16::from_le_bytes([b[at + 28], b[at + 29]]) as usize;
+        if b[at + 46..at + 46 + n].starts_with(b"p") { b[at + 16] ^= 0xff; }
+        i = at + 46 + n;
+    }
+    std::fs::write(&kept, &b).unwrap();
+    let r = l.get(&format!("{f}/find?q=laggi%C3%B9"));
+    assert_eq!((&r["items"], &r["altri"]), (&json!([]), &json!(true)));
+}

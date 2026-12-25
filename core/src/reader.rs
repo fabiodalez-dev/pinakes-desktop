@@ -8,7 +8,7 @@ use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::System
 
 /// How many places a search shows, and how much of a book it reads to find them.
 const FOUND: usize = 200;
-const SEARCHED: usize = 64 << 20;
+const SEARCHED: u64 = 64 << 20;
 
 fn locked() -> Error { Error::new(422, "Protetto da DRM: si apre solo con il programma del venditore.") }
 
@@ -235,19 +235,20 @@ fn find(app: &App, id: i64, q: &str) -> Res<Value> {
     if want.len() < 2 { return Err(Error::new(422, "Scrivi almeno due lettere.").with(json!({ "field": "q" }))); }
     let f = digital::one(&app.db(), id)?;
     let path = digital::there(app, &f)?;
-    let (mut out, mut read, mut cut) = (vec![], 0, false);
+    let (mut out, mut cut) = (vec![], false);
     match f["formato"].as_str() {
         Some("epub") => {
             let mut e = Epub::open(&path)?;
             if e.locked { return Err(locked()); }
             let at = spine(&e);
+            let from = e.pack.spent;
             for n in 0..e.spine.len() {
                 let path = e.parts[e.spine[n]].path.clone();
                 // what counts is what had to be opened, before it is taken apart: a chapter can be all but words
-                let s = e.pack.words(&path).unwrap_or_default();
-                read += s.len();
-                if read > SEARCHED { cut = true; break; }
-                let s = made(&mut e, &at, &path, &markup::parse(&s, true), false).0.text();
+                let left = SEARCHED.saturating_sub(e.pack.spent - from);
+                let s = e.pack.get(&path, ebook::WORDS.min(left)).unwrap_or_default();
+                if e.pack.spent - from > SEARCHED { cut = true; break; }
+                let s = made(&mut e, &at, &path, &markup::parse(&markup::decode(&s), true), false).0.text();
                 if !seek(&flat(&s, false), &want, |mut x| { x["parte"] = json!(n); out.push(x); out.len() < FOUND }) { break; }
             }
         }
@@ -382,6 +383,7 @@ fn put(c: &Connection, f: &Value, b: &Value) -> Res<i64> {
     if words.is_empty() || !at["da"].is_i64() || at["a"].as_i64() <= at["da"].as_i64() { return Err(Error::new(422, "Seleziona il testo da evidenziare.")); }
     let page = if f["formato"] == "pdf" { json!((at["parte"].as_i64().unwrap_or(0) + 1).to_string()) } else { Value::Null };
     let quote = diary::note(c, book, None, &json!({ "testo": words, "pagina": page, "citazione": 1 }))?;
+    c.execute("UPDATE appunti SET da_file = 1 WHERE id = ?", [quote])?;
     c.execute("INSERT INTO segni (digitale_id, appunto_id, tipo, punto, testo, colore) VALUES (?, ?, 'evidenza', ?, ?, ?)", params![id, quote, at.to_string(), words, colour(b)?])?;
     let m = c.last_insert_rowid();
     if b["nota"].is_string() { note(c, m, b)?; }
@@ -394,7 +396,7 @@ fn note(c: &Connection, m: i64, b: &Value) -> Res<()> {
         (Some(n), "") => diary::drop_row(c, "appunti", n)?,
         (None, "") => {}
         (Some(n), s) => { diary::note(c, None, Some(n), &json!({ "testo": s }))?; }
-        (None, s) => { let n = diary::note(c, Some(book), None, &json!({ "testo": s, "pagina": page }))?; c.execute("UPDATE segni SET nota_id = ? WHERE id = ?", [n, m])?; }
+        (None, s) => { let n = diary::note(c, Some(book), None, &json!({ "testo": s, "pagina": page }))?; c.execute("UPDATE appunti SET da_file = 1 WHERE id = ?", [n])?; c.execute("UPDATE segni SET nota_id = ? WHERE id = ?", [n, m])?; }
     }
     Ok(())
 }
