@@ -4,7 +4,7 @@
 use pinakes_core::{copies, App, Error, Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use tauri::{ipc::{InvokeBody, Request}, http, Manager, State};
+use tauri::{ipc::{InvokeBody, Request}, http, window::Color, Manager, State, Theme};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
@@ -109,6 +109,15 @@ fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
     app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// The frame of the window, and what is seen before the page is drawn, light or dark as chosen; with no choice, as the system.
+fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
+    let _ = w.set_theme(match tema { "chiaro" => Some(Theme::Light), "scuro" => Some(Theme::Dark), _ => None });
+    let dark = tema == "scuro" || tema != "chiaro" && w.theme().is_ok_and(|t| t == Theme::Dark);
+    let _ = w.set_background_color(Some(if dark { Color(0x17, 0x14, 0x1a, 255) } else { Color(255, 255, 255, 255) }));
+}
+#[tauri::command]
+fn set_theme<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, tema: String) { dress(&window, &tema); }
+
 /// Opens a web page in the system browser; nothing but http(s) is accepted.
 #[tauri::command]
 fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
@@ -171,7 +180,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -180,6 +189,7 @@ fn main() {
 fn ready(app: &tauri::AppHandle, lib: App) {
     let lib = Arc::new(lib);
     app.manage(lib.clone());
+    if let (Some(w), Reply::Json(_, s)) = (app.get_webview_window("main"), lib.handle(Req::new("GET", "/api/settings", vec![]))) { dress(&w, s["tema"].as_str().unwrap_or("")); }
     let pages = app.clone();
     pinakes_core::home::attach(&lib, Box::new(move |p| pages.asset_resolver().get(p.into()).map(|a| a.bytes)));
     std::thread::spawn(move || loop {
@@ -250,7 +260,7 @@ mod tests {
     /// The real commands on a window that nobody sees.
     fn window() -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        let app = mock_builder().invoke_handler(tauri::generate_handler![api, upload, open_link]).build(mock_context(noop_assets())).unwrap();
+        let app = mock_builder().invoke_handler(tauri::generate_handler![api, upload, open_link, set_theme]).build(mock_context(noop_assets())).unwrap();
         app.manage(Arc::new(App::open(dir.path()).unwrap()));
         let w = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         (app, w, dir)
@@ -296,6 +306,12 @@ mod tests {
         assert_eq!(percent_decode("Generi%20negli%20anni%2C%20%C3%A8.png"), "Generi negli anni, è.png");
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(percent_decode("%zz%E0"), "%zz\u{fffd}");
+    }
+
+    #[test]
+    fn the_window_takes_the_theme() {
+        let (_app, w, _dir) = window();
+        for tema in ["scuro", "chiaro", "", "?"] { assert!(ask(&w, "set_theme", InvokeBody::Json(json!({ "tema": tema })), None).is_ok(), "{tema}"); }
     }
 
     #[test]

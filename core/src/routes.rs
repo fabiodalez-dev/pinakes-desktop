@@ -5,9 +5,22 @@ use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 17] = ["tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 23] = ["tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
+/// How the pages look: what each choice may be. Nothing chosen is the empty word.
+fn look_ok(k: &str, v: &str) -> bool {
+    let one = |l: &[&str]| v.is_empty() || l.contains(&v);
+    match k {
+        "tema" => one(&["chiaro", "scuro"]),
+        "testo" => one(&["piccolo", "grande", "enorme"]),
+        "copertine" => one(&["piccole", "grandi"]),
+        "densita" => one(&["fitta", "larga"]),
+        "accento" => v.is_empty() || re!(r"^#[0-9a-fA-F]{6}$").is_match(v),
+        "sotto_copertina" => one(&["nessuno"]) || v.split(',').all(|x| ["autore", "editore", "anno", "pagine", "posizione", "stato", "voto"].contains(&x)),
+        _ => true,
+    }
+}
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
@@ -567,7 +580,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| {
                 for (k, v) in b.as_object().into_iter().flatten().filter(|(k, _)| SETTINGS.contains(&k.as_str())) {
                     let v = v.as_str().map(crate::text::trim).unwrap_or("");
-                    if k == "lingua" && !LOCALES.contains(&v) {
+                    if k == "lingua" && !LOCALES.contains(&v) || !look_ok(k, v) {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {

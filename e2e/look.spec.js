@@ -1,0 +1,123 @@
+// How the pages look, as chosen in the settings: light or dark, large or small, of which colour.
+const { AxeBuilder } = require('@axe-core/playwright');
+const zlib = require('node:zlib');
+const { test, expect, contrast } = require('./lib.js');
+test.use({ actionTimeout: 5000, colorScheme: 'light' });
+test.describe.configure({ mode: 'serial' });
+
+/** A picture of one colour. */
+const png = (r, g, b) => {
+  const part = (kind, data) => { const body = Buffer.concat([Buffer.from(kind), data]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(data.length); c.writeUInt32BE(zlib.crc32(body)); return Buffer.concat([n, body, c]); };
+  const W = 40, H = 60, row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(W).fill(Buffer.from([r, g, b])))]), head = Buffer.alloc(13);
+  head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(Buffer.concat(Array(H).fill(row)))), part('IEND', Buffer.alloc(0))]);
+};
+const ground = page => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const dark = c => contrast(c, 'rgb(255 255 255)') > 7;
+const kept = (page, lib, k, v) => expect.poll(async () => (await lib.api('GET', '/settings'))[k]).toBe(v);
+
+test('the theme follows the system, until one is chosen', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  expect(dark(await ground(app))).toBe(false);
+  await app.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(async () => dark(await ground(app))).toBe(true);
+  await app.getByLabel('Tema').selectOption('Chiaro');
+  await expect.poll(async () => dark(await ground(app))).toBe(false);
+  await kept(app, lib, 'tema', 'chiaro');
+  await app.emulateMedia({ colorScheme: 'light' });
+  await app.getByLabel('Tema').selectOption('Scuro');
+  await expect.poll(async () => dark(await ground(app))).toBe(true);
+  await kept(app, lib, 'tema', 'scuro');
+  await app.open('/libri');
+  expect(dark(await ground(app))).toBe(true);
+});
+
+test('a dark window is dark before the program answers', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { tema: 'scuro' });
+  await app.open('/');
+  // the program never starts: what is seen is what is drawn while one waits
+  await app.route('**/js/app.js', r => r.abort());
+  await app.goto('about:blank');
+  await app.goto(lib.url);
+  expect(dark(await ground(app))).toBe(true);
+  expect(dark(await app.evaluate(() => getComputedStyle(document.documentElement).backgroundColor))).toBe(true);
+  await lib.api('PUT', '/settings', { tema: '' });
+});
+
+test('the colour of a cover goes with the theme, and every word on it is read', async ({ app, lib }) => {
+  const ids = [];
+  for (const [name, ...c] of [['Giallo', 250, 230, 0], ['Azzurro', 0, 190, 250], ['Rosso', 220, 20, 20], ['Verde', 20, 230, 60]]) {
+    const b = await lib.api('POST', '/books', { titolo: name, autori: [{ nome: 'Ada Neri' }], rating: 3.5, preferito: 1, stato_lettura: 'letto', numero_pagine: 200 });
+    expect((await fetch(`${lib.url}api/books/${b.id}/cover`, { method: 'POST', body: png(...c) })).ok).toBe(true);
+    ids.push(b.id);
+  }
+  for (const colorScheme of ['light', 'dark']) {
+    await app.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    for (const to of ['/catalogo', ...ids.map(i => `/scheda/${i}`)]) {
+      await app.open(to);
+      await expect.poll(() => app.evaluate(() => document.body.style.getPropertyValue('--tinta'))).not.toBe('');
+      await expect.poll(async () => dark(await app.locator('.palco').evaluate(p => getComputedStyle(p).backgroundColor))).toBe(colorScheme === 'dark');
+      await app.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
+      expect((await new AxeBuilder({ page: app }).withRules(['color-contrast']).analyze()).violations.map(v => v.nodes.map(n => n.target.join(' ') + ' ' + n.any[0]?.message)), `${colorScheme} ${to}`).toEqual([]);
+    }
+  }
+});
+
+test('a colour of accent is read whatever it is, in both themes', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  await app.getByLabel('Colore di accento').selectOption('Un colore mio');
+  for (const c of ['#ffff00', '#000000', '#ffffff', '#00ff88', '#0000ff']) {
+    await app.getByLabel('Il tuo colore').fill(c);
+    await kept(app, lib, 'accento', c);
+    for (const colorScheme of ['light', 'dark']) {
+      await app.emulateMedia({ colorScheme });
+      const [accent, soft] = await app.evaluate(() => ['--magenta', '--soft'].map(v => { const x = document.createElement('i'); x.style.color = `var(${v})`; document.body.append(x); const c = getComputedStyle(x).color; x.remove(); return c; }));
+      expect(contrast(accent, soft), `${c} ${colorScheme}: ${accent}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  await app.getByLabel('Colore di accento').selectOption('Magenta di Pinakes');
+  await kept(app, lib, 'accento', '');
+});
+
+test('text, covers and lists as large as one wants', async ({ app, lib }) => {
+  await app.emulateMedia({ colorScheme: 'light' });
+  const size = async (to, what, of) => { await app.open(to); return app.locator(what).first().evaluate((x, of) => of === 'text' ? parseFloat(getComputedStyle(x).fontSize) : x.getBoundingClientRect()[of], of); };
+  const all = async () => [await size('/libri', '.volume b', 'text'), await size('/libri', '.volume .cop', 'width'), await size('/archivio', '.tab tbody tr, .righe li', 'height')];
+  const usual = await all();
+  const choose = async (label, option, k, v) => { await app.open('/impostazioni'); await app.getByLabel(label).selectOption({ label: option }); await kept(app, lib, k, v); };
+  await choose('Grandezza del testo', 'Molto grande', 'testo', 'enorme');
+  await choose('Grandezza delle copertine', 'Grandi', 'copertine', 'grandi');
+  await choose('Spazio negli elenchi', 'Largo', 'densita', 'larga');
+  const large = await all();
+  large.forEach((n, i) => expect(n).toBeGreaterThan(usual[i]));
+  // the largest of all still fits a phone
+  await app.setViewportSize({ width: 420, height: 800 });
+  for (const to of ['/', '/libri', '/catalogo', '/impostazioni', '/statistiche', '/nuovo', '/prestiti']) {
+    await app.open(to);
+    expect(await app.evaluate(() => { const m = document.querySelector('main'); return Math.max(m.scrollWidth - m.clientWidth, document.documentElement.scrollWidth - innerWidth); }), to).toBeLessThanOrEqual(0);
+  }
+  await app.setViewportSize({ width: 1280, height: 860 });
+  await lib.api('PUT', '/settings', { testo: 'piccolo', copertine: 'piccole', densita: 'fitta' });
+  (await all()).forEach((n, i) => expect(n).toBeLessThan(usual[i]));
+  await lib.api('PUT', '/settings', { testo: '', copertine: '', densita: '' });
+});
+
+test('under a cover there is what one chose, and nothing at all when nothing is wanted', async ({ app, lib }) => {
+  await app.open('/libri');
+  const one = app.locator('.volume', { hasText: 'Giallo' });
+  await expect(one).toContainText('Ada Neri');
+  await expect(one).toContainText('Letto');
+  await app.open('/impostazioni');
+  const box = app.getByRole('group', { name: 'Sotto le copertine, oltre al titolo' });
+  for (const c of ['Autore', 'Stato', 'Voto']) await box.getByRole('checkbox', { name: c }).uncheck();
+  await box.getByRole('checkbox', { name: 'Pagine' }).check();
+  await kept(app, lib, 'sotto_copertina', 'pagine');
+  await app.open('/libri');
+  await expect(one).toHaveText(/^\s*Giallo\s*200 pagine/);
+  await app.open('/impostazioni');
+  await box.getByRole('checkbox', { name: 'Pagine' }).uncheck();
+  await kept(app, lib, 'sotto_copertina', 'nessuno');
+  await app.open('/libri');
+  await expect(one.locator('a')).toHaveText('Giallo');
+  await lib.api('PUT', '/settings', { sotto_copertina: '' });
+});

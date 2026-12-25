@@ -30,5 +30,10 @@ const test = base.extend({
     expect(wrong).toEqual([]);
   },
 });
+/** How many times lighter one colour is than the other, as WCAG counts it. */
+const contrast = (...two) => {
+  const [a, b] = two.map(c => c.match(/[\d.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0)).sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+};
 const sheet = n => path.join(ROOT, 'core/tests/fixtures', n);
-module.exports = { test, expect, sheet };
+module.exports = { test, expect, contrast, sheet };

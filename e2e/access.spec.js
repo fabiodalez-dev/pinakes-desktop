@@ -1,6 +1,6 @@
 // Every page, with something in it, as somebody who cannot see it or cannot use a mouse would find it.
 const { AxeBuilder } = require('@axe-core/playwright');
-const { test, expect } = require('./lib.js');
+const { test, expect, contrast } = require('./lib.js');
 test.use({ actionTimeout: 5000 });
 const ids = {};
 test.describe.configure({ mode: 'serial' });
@@ -39,8 +39,9 @@ const fill = async lib => {
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
 const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', 'statistiche di un anno': '/statistiche?anno=2025', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
-for (const [name, to] of Object.entries(PAGES)) {
-  test(`${name}: nothing in the way`, async ({ app }) => {
+for (const colorScheme of ['light', 'dark']) for (const [name, to] of Object.entries(PAGES)) {
+  test(`${name}, ${colorScheme}: nothing in the way`, async ({ app }) => {
+    await app.emulateMedia({ colorScheme });
     await app.open(typeof to === 'function' ? to() : to);
     // the entrance fades in: half drawn, the colours are not the real ones, and a slow machine takes its time
     await app.waitForTimeout(150);
@@ -48,7 +49,8 @@ for (const [name, to] of Object.entries(PAGES)) {
     expect(await wrong(app)).toEqual([]);
   });
 }
-test('dialogs', async ({ app }) => {
+for (const colorScheme of ['light', 'dark']) test(`dialogs, ${colorScheme}`, async ({ app }) => {
+  await app.emulateMedia({ colorScheme });
   await app.open(`/libro/${ids.b}`);
   for (const b of ['Aggiungi una lettura', 'Aggiungi una sessione', 'Aggiungi una nota']) {
     await app.getByRole('button', { name: b }).click();
@@ -59,11 +61,11 @@ test('dialogs', async ({ app }) => {
   await app.getByRole('button', { name: 'Modifica' }).click();
   expect(await wrong(app)).toEqual([]);
 });
-test('a field can be told from the page', async ({ app }) => {
+for (const colorScheme of ['light', 'dark']) test(`a field can be told from the page, ${colorScheme}`, async ({ app }) => {
+  await app.emulateMedia({ colorScheme });
   await app.open('/nuovo');
-  const [r, g, b] = await app.locator('input[name=titolo]').evaluate(i => { i.blur(); return getComputedStyle(i).borderColor.match(/\d+/g).map(Number); });
-  const lum = [r, g, b].map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), l = 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2];
-  expect(1.05 / (l + 0.05)).toBeGreaterThanOrEqual(3);
+  const [edge, page] = await app.locator('input[name=titolo]').evaluate(i => { i.blur(); return [getComputedStyle(i).borderColor, getComputedStyle(document.body).backgroundColor]; });
+  expect(contrast(edge, page)).toBeGreaterThanOrEqual(3);
 });
 test('what can be undone waits to be read', async ({ app, lib }) => {
   const b = await lib.api('POST', '/books', { titolo: 'Per sbaglio' });

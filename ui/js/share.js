@@ -7,6 +7,8 @@ import { colourOf } from './motion.js';
 // ---- the picture ----
 const SIZES = { quadrata: [1080, 1080], verticale: [1080, 1920], orizzontale: [1200, 630] };
 const INK = '#1b1720', SOFT = '#4c4552', STAR = '#d70161', SERIF = 'Fraunces, Georgia, serif', SANS = 'Geist, system-ui, sans-serif';
+/** The picture is on light paper, whatever the theme of the window. */
+const onPaper = c => c?.replace('var(--lume)', '89%') ?? 'hsl(300 8% 93%)';
 const load = src => new Promise(ok => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 /** The words in lines of a given width, the last one cut when there is no more room. */
 function lines(x, text, width, most) {
@@ -67,7 +69,7 @@ export async function pictureDialog(b, d) {
     ready: w => {
       const f = $('form', w), v = f.elements;
       k = $('canvas', w);
-      const show = () => draw(k, SIZES[v.formato.value], v.copertina?.checked && cover, paper ?? 'hsl(300 8% 93%)', [
+      const show = () => draw(k, SIZES[v.formato.value], v.copertina?.checked && cover, onPaper(paper), [
         [b.titolo, 64, SERIF, INK], by(b) && [by(b), 38, SERIF, SOFT], v.voto?.checked && [starry(b.rating), 46, SANS, STAR],
         v.date?.checked && [`${t(statesOf(b.tipo_media).letto)}: ${when}`, 28, SANS, SOFT], v.citazione?.value && [`“${quotes.find(n => n.id === +v.citazione.value).testo}”`, 40, SERIF, INK, true],
       ].filter(Boolean));

@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, get, h, icon, inside, put, scanButton, setLocale, shelf, statesOf, t, toast, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, get, h, icon, inside, put, scanButton, frameTheme, setLocale, shelf, statesOf, t, toast, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
@@ -259,6 +259,7 @@ async function start() {
   const s = await letIn();
   inside.is = !!s.rete; inside.looks = s.rete === 'guarda';
   document.documentElement.classList.toggle('fuori', inside.is);
+  window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {
     const guess = navigator.language.slice(0, 2);
     await setLocale(LANGS.some(l => l[0] === guess) ? guess : 'en');

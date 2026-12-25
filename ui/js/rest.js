@@ -1,9 +1,9 @@
-import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { homeBox } from './home.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
 import { bars, dots, wireCharts } from './charts.js';
-import { complete, exportDialog, labelDialog, length, shelfDialog, shelfGrid } from './books.js';
+import { complete, exportDialog, labelDialog, length, shelfDialog, shelfGrid, UNDER } from './books.js';
 import { copyChoice } from './exemplars.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
@@ -282,9 +282,29 @@ const service = (id, name, what, on, fields, make) => h`<article class="servizio
   <p class="esito" hidden></p><div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div></article>`;
 // what one's own server answered for the book it was tried with
 const SAID = { ok: 'Risponde, ma per {c} non ha dato titolo, descrizione né copertina.', sconosciuto: 'Risponde, ma non conosce {c}, il libro che ho usato per la prova.', strano: 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.' };
+const LOOK = () => ({
+  tema: [t('Tema'), [['', t('Come il sistema')], ['chiaro', t('Chiaro')], ['scuro', t('Scuro')]]], testo: [t('Grandezza del testo'), [['piccolo', t('Piccolo')], ['', t('Normale')], ['grande', t('Grande')], ['enorme', t('Molto grande')]]],
+  copertine: [t('Grandezza delle copertine'), [['piccole', t('Piccole')], ['', t('Normali')], ['grandi', t('Grandi')]]], densita: [t('Spazio negli elenchi'), [['fitta', t('Fitto')], ['', t('Normale')], ['larga', t('Largo')]]],
+});
+const ACCENTS = () => [['', t('Magenta di Pinakes')], ['#c62828', t('Rosso')], ['#b8560a', t('Arancio')], ['#8a6d00', t('Oro')], ['#1f7a3d', t('Verde')], ['#00747f', t('Petrolio')], ['#1f5fc4', t('Blu')], ['#7a3fc0', t('Viola')], ['#5f6368', t('Grigio')]];
+/** How the pages look: each choice is seen, and kept, at once. */
+function lookBox(el, s) {
+  const known = ACCENTS(), own = s.accento && !known.some(a => a[0] === s.accento);
+  put(el, h`<h2>${t('Aspetto')}</h2><p>${t('Ogni scelta vale subito, senza salvare.')}</p><br><div class="griglia">${Object.entries(LOOK()).map(([k, [name, options]]) => field(k, name, s[k], { options }))}
+    ${field('accento', t('Colore di accento'), own ? 'mio' : s.accento, { options: [...known, ['mio', t('Un colore mio')]], help: t('Lo schiarisco o lo scurisco quanto serve perché si legga sempre.') })}<div id="mio" ${own ? '' : h`hidden`}>${field('mio', t('Il tuo colore'), own ? s.accento : '#d70161', { type: 'color' })}</div></div>
+    <div role="group" aria-labelledby="sotto-cop"><h3 id="sotto-cop">${t('Sotto le copertine, oltre al titolo')}</h3><div class="spunte">${UNDER().map(([k, name]) => checkbox('sotto_' + k, name, window.aspetto.sotto(k)))}</div></div>`);
+  el.onchange = async () => {
+    const at = n => $(`[name=${n}]`, el), v = Object.fromEntries(['tema', 'testo', 'copertine', 'densita', 'accento'].map(k => [k, at(k).value]));
+    $('#mio', el).hidden = v.accento !== 'mio';
+    if (v.accento === 'mio') v.accento = at('mio').value;
+    // "nessuno" is a choice too: an empty one means that nobody has chosen yet
+    v.sotto_copertina = UNDER().map(u => u[0]).filter(k => at('sotto_' + k).checked).join(',') || 'nessuno';
+    try { await api('PUT', '/settings', v); window.aspetto(v); await frameTheme(v.tema); } catch (x) { fail(x); }
+  };
+}
 export async function settings(el) {
   const s = await get('/settings');
-  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
+  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><section id="aspetto"></section><form class="blocco" novalidate>
     <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
@@ -299,6 +319,7 @@ export async function settings(el) {
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+  lookBox($('#aspetto', el), s);
   homeBox($('#rete', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself

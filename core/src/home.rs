@@ -294,9 +294,10 @@ fn hush(v: &mut Value) {
         _ => {}
     }
 }
+/// Light or dark, and how large the text is, each phone takes from itself.
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
-    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
+    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "copertine": get(app, "copertine"), "densita": get(app, "densita"), "accento": get(app, "accento"), "sotto_copertina": get(app, "sotto_copertina"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
         "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
 }
 

@@ -115,6 +115,8 @@ export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small 
 /** A picture of an archive. */
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
+/** The frame of the window goes with the pages. */
+export const frameTheme = tema => native && call('set_theme', { tema });
 export const openFile = id => call('open_file', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
