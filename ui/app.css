@@ -240,6 +240,13 @@ body.pieno main{padding:0 48px 72px}body.pieno main>*{max-width:1760px}
 .cat-testa{display:flex;align-items:baseline;gap:20px;padding:26px 0 18px}
 .cat-testa .b{align-self:center;margin-left:-10px}
 .cat-testa p{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}
+.generi-cat{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 18px}
+.generi-cat a{flex:1 1 170px;max-width:300px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;min-height:76px;padding:14px 22px;border:1px solid var(--line);border-radius:18px;text-decoration:none;color:var(--ink);transition:box-shadow .2s var(--ease),background .2s}
+.generi-cat a:hover{box-shadow:var(--lift)}
+.generi-cat svg{width:26px;height:26px}
+.generi-cat span{font:500 22px/1.2 Fraunces,Georgia,serif;letter-spacing:-.01em}
+.generi-cat b{font-weight:400;font-size:15px;color:var(--muted);font-variant-numeric:tabular-nums}
+.generi-cat a[aria-current]{background:var(--ink);border-color:var(--ink);color:#fff}.generi-cat a[aria-current] b{color:#fff}
 .cat-filtri{position:sticky;top:0;z-index:8;background:var(--page);padding:10px 0 2px;margin-bottom:22px;border-bottom:1px solid var(--line)}
 .cat-filtri .barra,.cat-filtri .chips{margin-bottom:12px}
 .cat-filtri .chips{align-items:center}
@@ -267,4 +274,4 @@ body.pieno .scaffale{grid-template-columns:repeat(auto-fill,minmax(172px,1fr));g
 /* a record next to books stands on the same shelf */
 body.pieno .scaffale:has(.cop:not(.quadra)) .quadra{margin-top:50%}
 .altri{display:flex;justify-content:center;margin-top:40px}
-@media(max-width:900px){body.pieno main{padding:0 16px 48px}.cat-testa{gap:10px;flex-wrap:wrap}.cat-filtri{position:static}body.pieno .scaffale{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:24px 16px}}
+@media(max-width:900px){.generi-cat a{flex-basis:140px;min-height:60px;padding:10px 16px;gap:10px}.generi-cat span{font-size:18px}body.pieno main{padding:0 16px 48px}.cat-testa{gap:10px;flex-wrap:wrap}.cat-filtri{position:static}body.pieno .scaffale{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:24px 16px}}

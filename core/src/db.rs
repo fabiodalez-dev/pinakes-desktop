@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
@@ -16,7 +16,16 @@ pub fn open(path: &Path) -> Res<Connection> {
         Err(e) => return Err(e.into()),
     }
     c.pragma_update(None, "journal_mode", "WAL")?;
+    let old = version(&c)?;
+    if (1..VERSION).contains(&old) {
+        // the file is about to change shape: as it was, it stays among the copies
+        crate::copies::write(path.parent().unwrap_or(Path::new(".")), &c, "aggiornamento")?;
+    }
     init(c)
+}
+
+fn version(c: &Connection) -> Res<i64> {
+    Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 
 /// A backup being restored: it must already be a sound library, never a new one.
@@ -24,17 +33,59 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
     let bad = || Error::new(422, "Il file non è una copia di sicurezza di Pinakes Desktop.");
     let c = Connection::open(path).map_err(|_| bad())?;
     let sound: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|_| bad())?;
-    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| bad())?;
+    let v = version(&c).map_err(|_| bad())?;
     if sound != "ok" || v < 1 {
         return Err(bad());
     }
+    // A crafted file could carry triggers, views or generated columns: only a schema of this program is taken,
+    // the one of its own version first, then the one of today.
+    if v < VERSION {
+        let then = Connection::open_in_memory()?;
+        then.execute_batch(OLD[v as usize - 1])?;
+        if schema(&c)? != schema(&then)? { return Err(bad()); }
+    }
     let c = init(c)?;
-    // A crafted file could carry triggers, views or generated columns: only the schema of this program is taken.
-    // A future migration must leave a library with the same schema as a new one.
     if schema(&c)? != schema(&init(Connection::open_in_memory()?)?)? {
         return Err(bad());
     }
     Ok(c)
+}
+
+/// The tables of each version before this one, kept to recognise its files.
+const OLD: [&str; 1] = [include_str!("../data/schema-1.sql")];
+
+/// Brings a library of an older version to this one, all or nothing: every table is made again as in a new
+/// library and takes the rows of the old one, so that an updated file and a new one cannot be told apart.
+fn update(c: &Connection, from: i64) -> Res<()> {
+    let texts = |c: &Connection, sql: &str| -> Res<Vec<String>> { Ok(c.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?) };
+    let tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
+    // the references of the other tables must not follow a table that is being put aside
+    c.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON;")?;
+    let tx = c.unchecked_transaction()?;
+    let had = texts(&tx, tables)?;
+    let last: Option<i64> = tx.query_row("SELECT seq FROM sqlite_sequence WHERE name = 'libri'", [], |r| r.get(0)).optional()?;
+    for i in texts(&tx, "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")? { tx.execute_batch(&format!("DROP INDEX \"{i}\""))?; }
+    for t in &had { tx.execute_batch(&format!("ALTER TABLE \"{t}\" RENAME TO \"prima_{t}\""))?; }
+    tx.execute_batch(include_str!("schema.sql"))?;
+    for t in texts(&tx, tables)?.iter().filter(|t| had.contains(t)) {
+        let cols = |t: &str| texts(&tx, &format!("SELECT name FROM pragma_table_info('{t}')"));
+        let before = cols(&format!("prima_{t}"))?;
+        let both = cols(t)?.into_iter().filter(|x| before.contains(x)).collect::<Vec<_>>().join(", ");
+        tx.execute_batch(&format!("INSERT INTO {t} ({both}) SELECT {both} FROM prima_{t}"))?;
+    }
+    for t in &had { tx.execute_batch(&format!("DROP TABLE \"prima_{t}\""))?; }
+    // a number once used is never given to another item, not even one that is gone
+    if let Some(n) = last {
+        tx.execute("DELETE FROM sqlite_sequence WHERE name = 'libri'", [])?;
+        tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('libri', ?)", [n])?;
+    }
+    if from < 2 {
+        tx.execute_batch("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) SELECT id, date_started, CASE WHEN date_read >= coalesce(date_started, date_read) THEN date_read END, stato_lettura = 'abbandonato', rating FROM libri WHERE stato_lettura <> 'da_leggere' AND (date_started IS NOT NULL OR date_read IS NOT NULL) ORDER BY id")?;
+    }
+    tx.pragma_update(None, "user_version", VERSION)?;
+    tx.commit()?;
+    c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;
+    Ok(())
 }
 
 fn schema(c: &Connection) -> Res<Vec<String>> {
@@ -44,12 +95,11 @@ fn schema(c: &Connection) -> Res<Vec<String>> {
 }
 
 fn init(c: Connection) -> Res<Connection> {
-    c.pragma_update(None, "foreign_keys", true)?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
     use rusqlite::functions::FunctionFlags as F;
     c.create_scalar_function("in_ordine", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get::<Option<String>>(0)?.map(|s| crate::text::sort_key(&s, false))))?;
     c.create_scalar_function("parola", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::search::begins_word(x.get_raw(0).as_str().unwrap_or(""), x.get_raw(1).as_str().unwrap_or(""))))?;
-    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let v = version(&c)?;
     if v > VERSION {
         return Err(Error::new(409, "Questa biblioteca è stata creata con una versione più recente di Pinakes Desktop. Aggiorna il programma."));
     }
@@ -62,7 +112,10 @@ fn init(c: Connection) -> Res<Connection> {
         tx.execute_batch(include_str!("schema.sql"))?;
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
+    } else if v < VERSION {
+        update(&c, v)?;
     }
+    c.pragma_update(None, "foreign_keys", true)?;
     Ok(c)
 }
 

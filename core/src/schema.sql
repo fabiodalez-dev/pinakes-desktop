@@ -48,6 +48,8 @@ CREATE TABLE libri (
   tracce TEXT, numero_catalogo TEXT, paese TEXT,
   -- LibraryThing columns the interface does not edit, kept so an import and an export lose nothing
   extra TEXT NOT NULL DEFAULT '{}',
+  -- the day the catalogues last had nothing for it, and whether what they gave was only a guess
+  cercato_il TEXT, da_ricontrollare INTEGER NOT NULL DEFAULT 0 CHECK (da_ricontrollare IN (0,1)),
   cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '', ordine_autore TEXT NOT NULL DEFAULT '', ordine_titolo TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
 );
@@ -58,6 +60,7 @@ CREATE UNIQUE INDEX libri_ean ON libri(ean) WHERE deleted_at IS NULL;
 CREATE INDEX libri_posizione ON libri(posizione_id, posizione_progressiva);
 CREATE INDEX libri_genere ON libri(genere_id);
 CREATE INDEX libri_collana ON libri(collana_id);
+CREATE INDEX libri_titolo ON libri(titolo COLLATE NOCASE);
 CREATE TABLE libri_autori (
   libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   autore_id INTEGER NOT NULL REFERENCES autori(id) ON DELETE CASCADE,
@@ -78,4 +81,13 @@ CREATE TABLE prestiti (
   data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT
 );
 CREATE INDEX prestiti_libro ON prestiti(libro_id);
+-- Every time an item was read. The last one is also in the dates of the item itself.
+CREATE TABLE letture (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  inizio TEXT, fine TEXT CHECK (fine IS NULL OR inizio IS NULL OR fine >= inizio),
+  abbandonata INTEGER NOT NULL DEFAULT 0 CHECK (abbandonata IN (0,1)),
+  voto INTEGER CHECK (voto IS NULL OR voto BETWEEN 1 AND 5), nota TEXT
+);
+CREATE INDEX letture_libro ON letture(libro_id);
+CREATE INDEX letture_fine ON letture(fine);
 CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL) WITHOUT ROWID;

@@ -56,17 +56,23 @@ pub fn make(app: &App, c: &Connection, why: &str) -> Res<Option<String>> {
         let today = why == DAILY && last.at.date() == now.date();
         if row || today { return Ok(Some(last.name)); }
     }
-    std::fs::create_dir_all(app.dir.join(DIR))?;
-    let name = format!("{}-{why}.db", now.format("%Y%m%d-%H%M%S"));
-    let (to, tmp) = (app.dir.join(DIR).join(&name), app.dir.join(DIR).join(format!("{name}.tmp")));
-    if to.exists() { return Ok(Some(name)); }
+    let name = write(&app.dir, c, why)?;
+    rotate(app, c);
+    Ok(Some(name))
+}
+
+/// Writes a copy whatever the ones already there.
+pub fn write(dir: &Path, c: &Connection, why: &str) -> Res<String> {
+    std::fs::create_dir_all(dir.join(DIR))?;
+    let name = format!("{}-{why}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let (to, tmp) = (dir.join(DIR).join(&name), dir.join(DIR).join(format!("{name}.tmp")));
+    if to.exists() { return Ok(name); }
     let _ = std::fs::remove_file(&tmp);
     if let Err(e) = clean(c, &tmp).and_then(|_| Ok(std::fs::rename(&tmp, &to)?)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    rotate(app, c);
-    Ok(Some(name))
+    Ok(name)
 }
 
 /// Throws away the copies that are too many, then the pictures nobody names any more.

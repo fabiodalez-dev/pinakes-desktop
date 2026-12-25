@@ -340,6 +340,7 @@ fn the_overview_counts_by_kind_and_every_choice_leads_somewhere() {
     assert_eq!((n(&v, "generi", root.clone()), n(&v, "generi", leaf), n(&v, "posizioni", shelf)), (Some(1), None, Some(1)));
     assert_eq!((n(&v, "lingue", json!("Italiano")), n(&v, "lingue", json!("English")), n(&v, "epoche", json!(1980)), n(&v, "epoche", json!(1950))), (Some(2), Some(1), Some(2), Some(1)));
     // a choice narrows the others and not itself
+    assert_eq!(l.get("/api/overview?q=zzzz")["tipi_presenti"].as_array().unwrap().len(), 2, "the kinds there are, whatever the filters");
     let v = l.get("/api/overview?media=libro&stato=letto");
     assert!(v["totali"]["libri"] == 1 && v["totali"]["desiderata"] == 1, "{v}");
     assert_eq!((n(&v, "tipi", json!("disco")), n(&v, "stati", json!("da_leggere")), n(&v, "generi", other), n(&v, "epoche", json!(1980))), (Some(1), Some(1), None, Some(1)));

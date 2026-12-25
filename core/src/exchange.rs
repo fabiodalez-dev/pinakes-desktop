@@ -1,6 +1,6 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
 use crate::{catalog, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
-use rusqlite::{params, Connection};
+use rusqlite::{OptionalExtension, params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
 
@@ -354,6 +354,7 @@ pub fn find(c: &Connection, r: &Row) -> Res<Option<i64>> {
 
 fn genre(c: &Connection, name: &str) -> Res<i64> {
     let n = text::collapse(name).to_lowercase();
+    if let Some(id) = c.prepare_cached("SELECT id FROM generi WHERE nome = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1")?.query_row([text::collapse(name)], |r| r.get(0)).optional()? { return Ok(id); }
     let all = catalog::rows(c, "SELECT id, nome FROM generi ORDER BY parent_id IS NOT NULL, id", &[])?;
     if let Some(g) = all.iter().find(|g| g["nome"].as_str().unwrap_or("").to_lowercase() == n) { return Ok(g["id"].as_i64().unwrap()); }
     catalog::entity_save(c, "genres", None, &json!({ "nome": name }))
@@ -362,6 +363,7 @@ fn genre(c: &Connection, name: &str) -> Res<i64> {
 /// The shelf with these names, new if there is none.
 fn shelf(c: &Connection, s: &[String; 3]) -> Res<i64> {
     let same = |a: &Value, b: &str| a.as_str().unwrap_or("").to_lowercase() == b.to_lowercase();
+    if let Some(id) = c.prepare_cached("SELECT id FROM posizioni WHERE stanza = ? AND scaffale = ? AND mensola = ?")?.query_row([&s[0], &s[1], &s[2]], |r| r.get(0)).optional()? { return Ok(id); }
     let all = catalog::rows(c, "SELECT id, stanza, scaffale, mensola FROM posizioni", &[])?;
     match all.iter().find(|p| same(&p["stanza"], &s[0]) && same(&p["scaffale"], &s[1]) && same(&p["mensola"], &s[2])) {
         Some(p) => Ok(p["id"].as_i64().unwrap()),
@@ -752,6 +754,9 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
             if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
         }
+        // nor hold genres that stand under one another in a ring
+        let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
+        src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
         // only the covers a book names: whatever else the file carries stays in it
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| named.contains(*n)).map(String::from).collect();

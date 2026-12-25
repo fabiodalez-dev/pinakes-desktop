@@ -153,6 +153,26 @@ fn a_restore_unpacks_no_more_than_the_library_needs() {
 }
 
 #[test]
+fn genres_in_a_ring_are_undone_by_a_restore() {
+    use std::io::{Cursor, Write};
+    let l = lib();
+    let g = |n: &str, p: Value| l.post("/api/genres", json!({ "nome": n, "parent_id": p }))["id"].as_i64().unwrap();
+    let a = g("Uno", Value::Null);
+    let b = g("Due", json!(a));
+    l.book(json!({ "titolo": "Libro", "genere_id": b }));
+    let f = l.1.join("prova.db");
+    pinakes_core::copies::clean(&l.0.db(), &f).unwrap();
+    rusqlite::Connection::open(&f).unwrap().execute("UPDATE generi SET parent_id = ? WHERE id = ?", [b, a]).unwrap();
+    let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+    z.start_file("biblioteca.db", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(l.send("/api/restore", &z.finish().unwrap().into_inner()).0, 200);
+    let v = l.get("/api/overview/genere")["items"].clone();
+    assert!(v[0]["nome"] == "Due" && v[0]["n"] == 1, "{v}");
+    assert_eq!(l.get("/api/books/1")["genere"], "Due");
+}
+
+#[test]
 fn a_copy_that_cannot_be_read_back_is_reported() {
     let l = lib();
     let id = l.book(json!({ "titolo": "Uno" }));

@@ -150,10 +150,15 @@ pub fn named_id(c: &Connection, table: &str, name: &str) -> Res<i64> {
     let quoted = search::quoted_value(&n).filter(|_| table == "editori");
     let tolerant = table == "editori" && quoted.is_none();
     let n = text::collapse(&quoted.unwrap_or(n));
+    // the index finds the same name; only an unknown one is compared with all of them
+    if let Some(id) = c.prepare_cached(&format!("SELECT id FROM {table} WHERE nome = ?"))?.query_row([&n], |r| r.get(0)).optional()? {
+        return Ok(id);
+    }
     // NOCASE folds only ASCII; compare in Rust so "ÉDITIONS" finds "Éditions".
     let mut st = c.prepare_cached(&format!("SELECT id, nome FROM {table}"))?;
     let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    if let Some((id, _)) = rows.iter().find(|(_, x)| x.to_lowercase() == n.to_lowercase()).or_else(|| rows.iter().find(|(_, x)| tolerant && text::fold(x) == text::fold(&n))) {
+    let (low, plain) = (n.to_lowercase(), text::fold(&n));
+    if let Some((id, _)) = rows.iter().find(|(_, x)| x.to_lowercase() == low).or_else(|| rows.iter().find(|(_, x)| tolerant && text::fold(x) == plain)) {
         return Ok(*id);
     }
     c.execute(&format!("INSERT INTO {table} (nome) VALUES (?)"), [&n])?;
@@ -869,7 +874,7 @@ pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
         "editore" => ("e.id AS id, e.nome AS nome, count(*) AS n", "JOIN libri_editori j ON j.libro_id = l.id JOIN editori e ON e.id = j.editore_id"),
         "collana" => ("s.id AS id, s.nome AS nome, count(*) AS n", "JOIN collane s ON s.id = l.collana_id"),
         // a genre counts what is under it too, and says where it stands in the tree
-        "genere" => ("t.root AS id, t.nome AS nome, t.sopra AS sopra, count(*) AS n", "JOIN (WITH RECURSIVE p(id, nome, sopra) AS (SELECT id, nome, '' FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, g.nome, p.sopra || p.nome || ' › ' FROM generi g JOIN p ON g.parent_id = p.id), t(root, id) AS (SELECT id, id FROM generi UNION ALL SELECT t.root, g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root, t.id, p.nome, p.sopra FROM t JOIN p ON p.id = t.root) t ON t.id = l.genere_id"),
+        "genere" => ("t.root AS id, t.nome AS nome, t.sopra AS sopra, count(*) AS n", "JOIN (WITH RECURSIVE p(id, nome, sopra) AS (SELECT id, nome, '' FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, g.nome, p.sopra || p.nome || ' › ' FROM generi g JOIN p ON g.parent_id = p.id), t(root, id) AS (SELECT id, id FROM generi UNION SELECT t.root, g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root, t.id, p.nome, p.sopra FROM t JOIN p ON p.id = t.root) t ON t.id = l.genere_id"),
         _ => return Err(Error::new(404, "Elemento non trovato.")),
     };
     let mut q = r.query.clone();
@@ -898,7 +903,7 @@ pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
         rows(c, &format!("SELECT {what}, count(*) AS n FROM libri l {join} {w} GROUP BY 1 ORDER BY {order}"), &p)
     };
     let (w, p) = but(&[], "0")?;
-    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
+    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
     // wishes follow the kind of item only: they have no shelf and nobody has read them
     let wishes: i64 = match r.q("media") {
         "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1", [], |x| x.get(0))?,
@@ -918,6 +923,8 @@ pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
     Ok(json!({
         "totali": all,
         "tipi": group(&["media"], "l.tipo_media AS id", "", "2 DESC, 1")?,
+        // every kind there is, whatever the filters: a choice never makes the others disappear
+        "tipi_presenti": rows(c, "SELECT DISTINCT tipo_media AS id FROM libri WHERE deleted_at IS NULL AND is_desiderata = 0", &[])?.into_iter().map(|x| x["id"].clone()).collect::<Vec<_>>(),
         "stati": group(&["stato"], "l.stato_lettura AS id", "", "1")?,
         "generi": group(&["genere"], "t.root AS id, t.nome AS nome", roots, "3 DESC, in_ordine(t.nome)")?,
         "posizioni": group(&["posizione"], "s.id AS id, s.stanza AS stanza, s.scaffale AS scaffale, s.mensola AS mensola", "JOIN posizioni s ON s.id = l.posizione_id", "s.ordine, s.id")?,

@@ -100,7 +100,7 @@ export async function exportDialog(ids) {
   });
 }
 /** Asks the catalogues for what is missing, two items at a time; it can be stopped. */
-export async function complete(ids) {
+export async function complete(ids, stay) {
   let stop = false, ok = 0, none = 0, bad = 0, at = 0;
   const check = [];
   const d = put(document.createElement('dialog'), h`<h2>${t('Completo i dati mancanti')}</h2><p role="status"></p><br><progress max="${ids.length}" value="0" aria-label="${t('Avanzamento')}"></progress><br><div class="azioni"><button class="b">${t('Ferma')}</button></div>`);
@@ -122,7 +122,8 @@ export async function complete(ids) {
   await Promise.all([work(), work()]);
   d.close(); d.remove();
   const text = `${t('Completati: {n}', { n: ok })}. ${t('Senza novità: {n}', { n: none })}.${bad ? ' ' + t('Cataloghi non raggiungibili: {n}', { n: bad }) + '.' : ''}`;
-  picked.clear(); render();
+  // after an import the page keeps saying what came in
+  if (!stay) { picked.clear(); render(); }
   if (!check.length) return toast(text, bad > 0);
   const w = put(document.createElement('dialog'), h`<h2>${t('Da ricontrollare')}</h2><p>${text}</p><br><p>${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')}</p><ul>${check.slice(0, 200).map(b => h`<li><a href="#/libro/${b.id}">${b.titolo}</a>${b.editori[0] ? ` · ${b.editori[0].nome}` : ''}${b.anno_pubblicazione ? ` · ${b.anno_pubblicazione}` : ''}</li>`)}</ul><div class="azioni"><button class="b p">${t('Ho capito')}</button></div>`);
   document.body.append(w); w.showModal(); w.addEventListener('close', () => w.remove());

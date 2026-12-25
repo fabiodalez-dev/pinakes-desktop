@@ -57,11 +57,18 @@ test('kind, years, favourites and words', async ({ app }) => {
   await app.locator('[data-flag=preferiti]').click();
   await expect(app.locator('.volume')).toHaveCount(1);
   await app.locator('[data-flag=preferiti]').click();
-  await app.locator('.tipi a', { hasText: 'Dischi' }).click();
+  await expect(app.locator('.generi-cat a')).toHaveText(['Tutti131', 'Libri130', 'Dischi1']);
+  await app.locator('.generi-cat a', { hasText: 'Dischi' }).click();
   await expect(app.locator('.volume')).toHaveCount(1);
   await expect(app.locator('.volume')).toContainText('Ascoltato');
-  await app.locator('.tipi a', { hasText: 'Tutto' }).click();
-  await expect(app.locator('.tipi a', { hasText: 'Tutto' })).toHaveAttribute('aria-current', 'true');
+  // the filters speak of records now, and the other kinds are still there
+  await expect(box(app, 'autore').locator('summary')).toHaveText('Artista');
+  await expect(box(app, 'editore').locator('summary')).toHaveText('Etichetta discografica');
+  await expect(box(app, 'stato').locator('summary')).toHaveText('Ascolto');
+  await expect(box(app, 'genere')).toHaveCount(0);
+  await expect(app.locator('.generi-cat a')).toHaveCount(3);
+  await app.locator('.generi-cat a', { hasText: 'Tutti' }).click();
+  await expect(app.locator('.generi-cat a', { hasText: 'Tutti' })).toHaveAttribute('aria-current', 'true');
   await app.locator('.cat-filtri [name=q]').pressSequentially('elise', { delay: 20 });
   await expect(app.locator('.volume')).toHaveCount(5);
   await expect(app.locator('.cat-filtri [name=q]')).toBeFocused();
@@ -117,4 +124,19 @@ test('as a list, and in a narrow window', async ({ app }) => {
     await app.keyboard.press('Escape');
     await expect(box(app, k)).not.toHaveAttribute('open');
   }
+});
+test('two filters clicked one right after the other are both kept', async ({ app }) => {
+  await app.open('/catalogo');
+  await choose(app, 'anno_da', '1990–1999');
+  await expect(app.locator('.cat-testa')).toContainText('Risultati: 70');
+  // the answers are slow: the second click finds the page as it was before the first
+  await app.route('**/api/overview*', async r => { await new Promise(f => setTimeout(f, 600)); await r.continue(); });
+  await app.locator('.chips .chip', { hasText: '1990–1999' }).click();
+  await app.locator('[data-flag=preferiti]').click();
+  await expect(app.locator('.chips .chip')).toHaveText([/^Preferiti/]);
+  await app.locator('[data-flag=preferiti]').click();
+  await app.locator('.generi-cat a', { hasText: 'Dischi' }).click();
+  await expect(app.locator('.chips')).toHaveCount(0);
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await expect(app.locator('.volume')).toContainText('Un disco');
 });

@@ -177,7 +177,7 @@ export async function files(el) {
         try {
           const d = await upload('/import?' + new URLSearchParams(q), file);
           put(box, h`<p class="avviso">${t('Importazione finita.')} ${t('Nuovi: {n}', { n: d.nuovi })}, ${t('aggiornati: {n}', { n: d.aggiornati })}${d.saltati ? h`, ${t('saltati: {n}', { n: d.saltati })}` : ''}. <a href="#/libri">${t('Vedi i libri')}</a></p>${errors(d)}`);
-          if (v.completa && d.ids.length) await complete(d.ids);
+          if (v.completa && d.ids.length) await complete(d.ids, true);
         } catch (x) { fail(x); $('button', e.target).disabled = false; }
       };
     } catch (e) { put(box, h`<p class="avviso male">${e.message}</p>`); }

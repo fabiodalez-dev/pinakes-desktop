@@ -120,6 +120,7 @@ test('an Excel sheet: preview, import, then the catalogues fill it', async ({ ap
   await a.getByRole('button', { name: 'Importa' }).click();
   await expect(a).toContainText('Importazione finita.');
   await expect(app.locator('dialog')).toHaveCount(0, { timeout: 40000 }).catch(() => app.getByRole('button', { name: 'Ho capito' }).click());
+  await expect(a).toContainText('Importazione finita. Nuovi:');
   await app.open('/libri?q=9788806219352');
   await expect(app.locator('.volume b')).toHaveText(/uomo/i);
 });
