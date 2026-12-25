@@ -968,7 +968,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi'";
 /// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
 pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%')") }
 

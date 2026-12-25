@@ -508,4 +508,4 @@ dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template
 .prestito{max-width:820px;width:100%;margin:0 auto}.prestito .letti,#richieste .letti{padding:0}.invito p+p,.invito .check{margin-top:12px}
 @media(max-width:560px){.prestito .letti li,#richieste .letti li{grid-template-columns:44px minmax(0,1fr);align-items:start;row-gap:10px}.prestito .letti li>:nth-child(3),#richieste .letti li>:nth-child(3){grid-column:2;justify-self:start}}
 /* what comes back from the phone */
-#arrivi .letti{padding:0}#arrivi .letti li{display:block}#arrivi .check{align-items:flex-start}
+#amici,#esito .letti{padding:0}:is(#amici,#esito) li{grid-template-columns:minmax(0,1fr) auto}#amici p{overflow-wrap:anywhere}@media(max-width:560px){#amici li{grid-template-columns:minmax(0,1fr)}}#arrivi .letti{padding:0}#arrivi .letti li{display:block}#arrivi .check{align-items:flex-start}

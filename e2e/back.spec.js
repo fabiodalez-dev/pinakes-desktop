@@ -43,7 +43,7 @@ test('sorting and searching inside a page are not steps of the way back', async 
 
 test('a page opened directly goes up to where it belongs, in both areas', async ({ app, lib }) => {
   const b = (await lib.api('GET', '/books?q=maigret')).items[0].id, g = R.id;
-  for (const [from, to] of [[`/genere/${g}`, 'Generi'], [`/libri?genere=${g}`, 'Generi'], [`/catalogo?genere=${g}`, 'Generi'], [`/libro/${b}`, 'Collezione'], ['/catalogo/tasca', 'Catalogo'], ['/pagina', 'Importa ed esporta'], [`/serie/${S.id}`, 'Collane'], [`/catalogo/serie/${S.id}`, 'Collane'], ['/cestino', 'Impostazioni'], ['/archivi/soggetti', 'Archivi']]) {
+  for (const [from, to] of [[`/genere/${g}`, 'Generi'], [`/libri?genere=${g}`, 'Generi'], [`/catalogo?genere=${g}`, 'Generi'], [`/libro/${b}`, 'Collezione'], ['/catalogo/tasca', 'Catalogo'], ['/pagina', 'Importa ed esporta'], ['/amici', 'Prestiti'], [`/serie/${S.id}`, 'Collane'], [`/catalogo/serie/${S.id}`, 'Collane'], ['/cestino', 'Impostazioni'], ['/archivi/soggetti', 'Archivi']]) {
     await app.open(from);
     await back(app).click();
     await expect(app.locator('main h1').first(), from).toHaveText(to);

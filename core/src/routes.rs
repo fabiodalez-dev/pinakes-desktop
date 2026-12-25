@@ -710,6 +710,12 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
         ("GET", ["export", "loans"]) => history::export(&app.db(), r),
         // ---- to be read or printed
+        ("GET", ["friends"]) => ok(crate::friends::list(app)?),
+        ("POST", ["friends"]) => ok(crate::friends::add(app, &r.json()?)?),
+        ("GET", ["friends", "search"]) => ok(crate::friends::search(app, r)?),
+        ("GET", ["friends", id]) => ok(crate::friends::state(app, num(id)?)?),
+        ("DELETE", ["friends", id]) => ok(crate::friends::remove(app, num(id)?)?),
+        ("POST", ["friends", id, "ask"]) => ok(crate::friends::borrow(app, num(id)?, &r.json()?)?),
         ("GET", ["site"]) => ok(crate::site::state(app)?),
         ("PUT", ["site"]) => ok(crate::site::choose(app, &r.json()?)?),
         ("POST", ["site"]) => ok(crate::site::write(app, &r.json()?)?),
