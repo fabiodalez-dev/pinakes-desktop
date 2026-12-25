@@ -6,6 +6,7 @@ pub mod text;
 pub mod archives;
 pub mod authors;
 pub mod archive_xml;
+pub mod calibre;
 pub mod catalog;
 pub mod collections;
 pub mod copies;

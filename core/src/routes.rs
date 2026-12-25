@@ -405,6 +405,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["books", id, "enrich"]) => ok(enrich(app, num(id)?, r.q("titolo") == "1")?),
         ("POST", ["books", id, "ratings"]) => { votes(app, num(id)?)?; ok(catalog::get(&app.db(), num(id)?)?) }
         ("GET", ["books", id, "market"]) => ok(discogs::market(app, &*web(app)?, &keys(app)?, num(id)?)?),
+        // the folder is one of this computer: the home network never gets here, as with everything that imports
+        ("POST", ["import", "calibre", rest @ ..]) => ok(crate::calibre::route(app, rest, r)?),
         ("GET", ["import", "discogs"]) => ok(discogs::account(&*web(app)?, &keys(app)?)?),
         ("POST", ["import", "discogs"]) => ok(discogs::import(app, &*web(app)?, &keys(app)?, r)?),
         ("POST", ["books", id, "cover"]) => ok(set_cover(app, num(id)?, &r.body)?),

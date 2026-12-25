@@ -188,12 +188,12 @@ pub fn create(app: &App, path: &Path, name: &str, from: From) -> Res<Value> {
 
 // ---- files on their way in -----------------------------------------------------
 
-fn part(app: &App, token: &str) -> Res<PathBuf> {
+pub(crate) fn part(app: &App, token: &str) -> Res<PathBuf> {
     if !re!(r"\A[0-9a-f]{32}\z").is_match(token) { return Err(gone()); }
     let p = folder(app).join(format!("arrivo-{token}.parte"));
     if p.is_file() { Ok(p) } else { Err(gone()) }
 }
-fn begin(app: &App) -> Res<Value> {
+pub(crate) fn begin(app: &App) -> Res<Value> {
     // what was left halfway a day ago nobody will finish
     let mut n = 0;
     for f in std::fs::read_dir(folder(app))?.flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".parte")) {
