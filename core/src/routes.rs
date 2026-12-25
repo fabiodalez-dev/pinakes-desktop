@@ -110,7 +110,7 @@ fn web(app: &App) -> Res<std::sync::Arc<dyn scrape::Fetch>> {
 /// Reads the votes of a film. Its number on IMDb is found first, if it is not known, and only when there is no doubt.
 fn votes(app: &App, id: i64) -> Res<()> {
     let (web, k) = (web(app)?, keys(app)?);
-    let key = k.omdb.as_deref().ok_or_else(|| Error::new(422, "Serve la chiave di OMDb: la scrivi nelle impostazioni."))?;
+    let key = k.omdb.as_deref().ok_or_else(|| Error::new(422, "Chiave di OMDb mancante: inseriscila nelle impostazioni."))?;
     let b = catalog::get(&app.db(), id)?;
     let mut imdb = b["identificatori"]["imdb"].as_str().map(String::from);
     if imdb.is_none() {
@@ -121,7 +121,7 @@ fn votes(app: &App, id: i64) -> Res<()> {
             None => named(app, &*web, &b, &k)?.filter(|f| f.sure && f.same).map(|f| f.item),
         };
         let n = found.map(|v| v["libro"]["identificatori"].clone()).filter(|n| n["imdb"].is_string());
-        let n = n.ok_or_else(|| Error::new(404, "Non so quale film sia: scrivi il suo numero IMDb, o incolla l'indirizzo della pagina, in Modifica."))?;
+        let n = n.ok_or_else(|| Error::new(404, "Numero IMDb non indicato: in Modifica scrivi il numero del film o incolla l'indirizzo della pagina."))?;
         imdb = n["imdb"].as_str().map(String::from);
         tx(app, |c| services::save_numbers(c, id, &services::missing(&b["identificatori"], &n)))?;
     }
@@ -474,7 +474,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         // asked only when somebody presses the button: which version is the last one
         ("GET", ["update"]) => {
-            let last = scrape::get_json(&*app.web, UPDATES, None).map_err(|_| Error::new(502, "Non riesco a controllare: riprova quando sei in rete."))?;
+            let last = scrape::get_json(&*app.web, UPDATES, None).map_err(|_| Error::new(502, "Controllo non riuscito: verifica la connessione e riprova."))?;
             let tag = last.as_ref().and_then(|v| v["tag_name"].as_str()).map(|t| t.trim_start_matches('v').to_string());
             let newer = tag.as_deref().is_some_and(|t| version(t) > version(env!("CARGO_PKG_VERSION")));
             ok(json!({ "versione": env!("CARGO_PKG_VERSION"), "ultima": tag, "nuova": newer, "pagina": "https://github.com/fabiodalez-dev/pinakes-desktop/releases/latest" }))

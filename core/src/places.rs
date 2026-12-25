@@ -217,7 +217,7 @@ fn by_columns(c: &Connection, old: Option<&Value>, b: &Value) -> Res<i64> {
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
     let up = entity_get(c, "shelves", id)?["parent_id"].as_i64();
     let kids: Vec<i64> = c.prepare("SELECT id FROM posizioni WHERE parent_id = ?")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Qui dentro c’è un posto con lo stesso nome di uno accanto: cambiane uno, poi elimina."))?;
+    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Un posto contenuto ha lo stesso nome di uno del livello superiore: rinominane uno prima di eliminare."))?;
     c.execute("DELETE FROM posizioni WHERE id = ?", [id])?;
     kids.into_iter().try_for_each(|k| down(c, k))
 }

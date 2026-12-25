@@ -236,7 +236,7 @@ fn cannot_open(app: tauri::AppHandle, dir: std::path::PathBuf, e: Error) {
         app.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
         return;
     };
-    let text = format!("{text}\n\n{}", t("Posso rimettere l'ultima copia, del {d}. Il file danneggiato resta nella cartella.").replace("{d}", &when));
+    let text = format!("{text}\n\n{}", t("È possibile ripristinare l'ultima copia, del {d}. Il file danneggiato resta nella cartella.").replace("{d}", &when));
     let buttons = MessageDialogButtons::OkCancelCustom(t("Ripristina"), t("Esci"));
     let asked = app.clone();
     let answer = move |yes: bool| {

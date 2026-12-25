@@ -57,9 +57,9 @@ function firstSteps(s, set, shelves) {
   if (set.primi_passi || s.totali.libri >= 25) return '';
   const steps = [
     [s.totali.libri > 0, t('Aggiungi qualcosa'), t('Un codice a barre, un titolo, o un elenco che hai già.'), '#/aggiungi', t('Aggiungi'), '#/scambio', t('Importa un file')],
-    [shelves > 0, t('Disegna i tuoi scaffali'), t('Stanza, scaffale e mensola: così ogni cosa si ritrova.'), '#/scaffali', t('Apri gli scaffali')],
+    [shelves > 0, t('Disegna i tuoi scaffali'), t('Stanza, scaffale e mensola indicano dove si trova ogni titolo.'), '#/scaffali', t('Apri gli scaffali')],
     [!!(set.discogs_token || set.google_key || set.custom_url), t('Collega i servizi, se vuoi'), t('I cataloghi pubblici sono già attivi. Discogs e Google vogliono una chiave tua, gratuita.'), '#/impostazioni', t('Apri le impostazioni')],
-    [!!(set.ultimo_backup || set.cartella_copie), t('Metti al sicuro la biblioteca'), t('Scegli una cartella: una volta alla settimana ci scrivo una copia completa.'), '#/scambio', t('Scegli la cartella')],
+    [!!(set.ultimo_backup || set.cartella_copie), t('Metti al sicuro la biblioteca'), t('Scegli una cartella: una copia completa viene salvata ogni settimana.'), '#/scambio', t('Scegli la cartella')],
   ];
   if (steps.every(x => x[0])) return '';
   return h`<section id="passi"><div class="testa"><h2>${t('Primi passi')}</h2><button type="button" class="link">${t('Nascondi')}</button></div><ol>${steps.map(([ok, title, words, to, label, to2, label2]) => h`<li class="${ok ? 'fatto' : ''}"><b>${title}${ok ? h`<span class="sr"> (${t('fatto')})</span>` : ''}</b><p>${words}</p><a class="link" href="${to}">${label}</a>${to2 ? h` · <a class="link" href="${to2}">${label2}</a>` : ''}</li>`)}</ol></section>`;

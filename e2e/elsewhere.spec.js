@@ -8,7 +8,7 @@ test('a book leads to its pages elsewhere, and one can be written by hand', asyn
   await expect(links.getByRole('link')).toHaveText(['Goodreads', 'WorldCat', 'LibraryThing', 'Google Books']);
   await expect(links.getByRole('link', { name: 'LibraryThing' })).toHaveAttribute('href', 'https://www.librarything.com/isbn/9788845292613');
   await page.open(`/libro/${b.id}/modifica`);
-  await expect(page.locator('#numeri')).toContainText('li trovo già dall’ISBN');
+  await expect(page.locator('#numeri')).toContainText('si creano dall’ISBN');
   await page.getByLabel('Goodreads').fill('https://www.goodreads.com/book/show/9661681-il-signore-degli-anelli');
   await page.getByRole('button', { name: 'Salva', exact: true }).click();
   await expect(links.getByRole('link', { name: 'Goodreads' })).toHaveAttribute('href', 'https://www.goodreads.com/book/show/9661681');

@@ -67,7 +67,7 @@ test('without a camera a photograph of the code will do', async ({ app }) => {
   await expect(d).toContainText('Qui la fotocamera non si può aprire dal vivo');
   const blank = await picture(app, []);
   await d.locator('[type=file]').setInputFiles({ name: 'vuota.jpg', mimeType: 'image/jpeg', buffer: blank });
-  await expect(d).toContainText('Non trovo un codice in questa foto');
+  await expect(d).toContainText('Nessun codice trovato in questa foto');
   await d.locator('[type=file]').setInputFiles({ name: 'retro.jpg', mimeType: 'image/jpeg', buffer: pic });
   await expect(d).toHaveCount(0);
   await expect(app.locator('main [name=q]')).toHaveValue('9780261103252');
