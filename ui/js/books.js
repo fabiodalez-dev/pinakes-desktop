@@ -412,6 +412,9 @@ export async function add(el, _m, q) {
 // ---- form ------------------------------------------------------------------
 let form = null, changed = false;
 export const dirty = () => changed && !!form?.isConnected;
+/** Another page with something in it that is not saved yet. */
+export const unsaved = el => { form = el; changed = true; };
+export const saved = () => { changed = false; };
 export const leave = async () => { const ok = await sure(t('Uscire senza salvare?'), t('Le modifiche a questo libro andranno perse.'), t('Esci')); if (ok) changed = false; return ok; };
 export const create = (el, _m, q) => { const d = draft; draft = null; return editor(el, { titolo: '', autori: [], editori: [], tipo_media: TYPES[q.get('tipo')] ? q.get('tipo') : 'libro', copie_totali: 1, is_desiderata: q.get('desiderio') === '1' ? 1 : 0, ...d }); };
 export const edit = async (el, m) => editor(el, await get(`/books/${m[1]}`));

@@ -9,6 +9,7 @@ import { namesList, oneName } from './names.js';
 import { genreList, oneGenre } from './genres.js';
 import { fromCalibre } from './calibre.js';
 import { fromFiles } from './digital.js';
+import { editBook } from './edit.js';
 import { filePage } from './file.js';
 import { followed } from './followed.js';
 import { reader } from './reader.js';
@@ -214,7 +215,7 @@ async function lead(_el, m) {
   location.replace('#' + (x.tipo === 'libro' ? '/scheda/' + x.id : x.tipo === 'persona' ? '/banco?persona=' + x.id : inside.looks ? '/catalogo?posizione=' + x.id : '/scaffali/' + x.id));
 }
 const ROUTES = [
-  [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(\d+)$/, reader], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
+  [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(\d+)$/, reader], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/libro\/(\d+)\/file\/(\d+)\/modifica$/, editBook], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],

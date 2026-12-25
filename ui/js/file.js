@@ -21,7 +21,7 @@ export async function filePage(el, m) {
   const [, book, id] = m, b = await get('/books/' + book), f = b.digitali.find(x => x.id == id);
   if (!f) throw new Error(t('Elemento non trovato.'));
   const d = await get(`/digital/${id}/data`);
-  put(el, h`<div data-sopra="/libro/${book}" class="testa"><div><h1>${f.nome}</h1><p><a href="#/libro/${book}">${b.titolo}</a><br>${line(f)}</p>${cannot(f) ? h`<p class="avviso">${cannot(f)}</p>` : ''}</div></div>
+  put(el, h`<div data-sopra="/libro/${book}" class="testa"><div><h1>${f.nome}</h1><p><a href="#/libro/${book}">${b.titolo}</a><br>${line(f)}</p>${cannot(f) ? h`<p class="avviso">${cannot(f)}</p>` : ''}</div>${d.modificabile ? h`<div class="azioni"><a class="b" href="#/libro/${book}/file/${id}/modifica">${t('Modifica EPUB')}</a></div>` : ''}</div>
     ${d.originale ? h`<section class="sez" id="originale"><h2>${t('File originale')}</h2><p>${t('Il file è stato modificato qui. L’originale è conservato com’era.')}</p><div class="azioni"><button type="button" class="b" data-orig="POST">${t('Ripristina l’originale')}</button><button type="button" class="b" data-orig="DELETE">${t('Non conservare l’originale')}</button></div></section>` : ''}
     <section class="sez" id="confronto"><h2>${t('Dati nel file e nella scheda')}</h2>${differ(d)}
       <p><button type="button" class="link" id="opf">${t('Salva i dati della scheda in un file OPF')}</button><br><small>${t('Un file OPF si mette accanto al libro: Calibre e altri programmi lo leggono.')}</small></p></section>`);

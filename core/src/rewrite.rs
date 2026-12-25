@@ -10,7 +10,7 @@ const FIELDS: [&str; 11] = ["titolo", "sottotitolo", "autori", "editori", "anno_
 const PARTS: [(&str, &str); 4] = [("principale", "aut"), ("traduttore", "trl"), ("illustratore", "ill"), ("curatore", "edt")];
 
 fn odd() -> Error { Error::new(422, "Il file è illeggibile o danneggiato.") }
-fn old() -> Error { Error::new(422, "Questo EPUB ha una struttura che non può essere modificata.") }
+pub fn old() -> Error { Error::new(422, "Questo EPUB ha una struttura che non può essere modificata.") }
 
 // ---- a new file ------------------------------------------------------------------
 
@@ -198,6 +198,13 @@ fn put(opf: &mut El, b: &Value, on: &[&str]) -> Res<()> {
         m.kids.push(Node::El(made("meta", &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(), &[("property", "dcterms:modified")])));
     }
     Ok(())
+}
+/// The description of a book that has been corrected: EPUB 3 wants to know when.
+pub fn dated(e: &Epub) -> Option<Vec<u8>> {
+    if !e.opf.find("package")?.attr("version")?.starts_with('3') { return None; }
+    let mut opf = whole(&e.opf.inside(), false).ok()?;
+    put(&mut opf, &Value::Null, &[]).ok()?;
+    Some(written(&opf))
 }
 /// Puts a picture on the cover: in the place of the one there is, or as a new part.
 pub fn cover(e: &mut Epub, opf: &mut El, img: &[u8]) -> Res<(String, Vec<u8>)> {

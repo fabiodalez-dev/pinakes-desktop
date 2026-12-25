@@ -10,6 +10,19 @@ const stored = (k, v) => { try { if (v === undefined) return JSON.parse(localSto
 const BLANK = /[\s\u0085]/;
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
 
+/** A chapter in a frame of its own, where nothing can run: a new one each time, since an old one that changes page would become a step of the way back. */
+export async function frameOf(box, id, d, style, title, lang = '') {
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-same-origin'); f.title = title; f.tabIndex = -1;
+  f.srcdoc = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style id="c"></style><style id="s">${style || 'body{margin:24px;font:16px/1.6 Georgia,serif}img{max-width:100%;height:auto}.vai>input{position:absolute;opacity:0}'}</style></head><body>${d.html.replaceAll('src="libro-dentro:', `src="${inBook(`digital/${id}/asset?p=`)}`)}</body></html>`;
+  const ready = new Promise(ok => { f.onload = ok; });
+  box.replaceChildren(f);
+  await ready;
+  // as words, never as a piece of the page
+  if (f.contentDocument) $('#c', f.contentDocument).textContent = d.css;
+  return f;
+}
+
 // ---- the chapters of an EPUB -------------------------------------------------------
 /** Places are counted in letters, spaces apart, from the beginning of a chapter: as the library counts them. */
 function chapters(box, id, B, look, tell) {
@@ -78,17 +91,9 @@ mark{color:#1b1720}${Object.entries(COLOURS).map(([k, c]) => `mark.${k}{backgrou
   const load = async n => {
     const me = ++turn, d = await get(`/digital/${id}/part/${n}`);
     if (me !== turn) return false;
-    // a new frame for each chapter: an old one that changes page would become a step of the way back
-    const f = document.createElement('iframe');
-    f.setAttribute('sandbox', 'allow-same-origin'); f.title = t('Testo del libro'); f.tabIndex = -1;
-    f.srcdoc = `<!doctype html><html lang="${B.codice ?? ''}"><head><meta charset="utf-8"><style id="c"></style><style id="s">${style()}</style></head><body>${d.html.replaceAll('src="libro-dentro:', `src="${inBook(`digital/${id}/asset?p=`)}`)}</body></html>`;
-    const ready = new Promise(ok => { f.onload = ok; });
-    box.replaceChildren(f);
-    await ready;
+    const f = await frameOf(box, id, d, style(), t('Testo del libro'), B.codice);
     if (me !== turn) return false;
-    frame = f; doc = f.contentDocument; part = n;
-    // as words, never as a piece of the page
-    $('#c', doc).textContent = d.css; links = d.vai; paint();
+    frame = f; doc = f.contentDocument; part = n; links = d.vai; paint();
     return true;
   };
   const show = async (p, lit) => {

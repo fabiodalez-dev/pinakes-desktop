@@ -31,7 +31,7 @@ test('the title of the item is written into its file, and the original can come 
   await app.getByRole('button', { name: 'Scegli tutti i dati del file' }).click();
   await app.getByRole('button', { name: 'Applica' }).click();
   await expect(app.locator('#confronto')).toContainText('Il file e la scheda contengono gli stessi dati.');
-  await expect(app.locator('.testa a')).toHaveText('Le avventure di Pinocchio');
+  await expect(app.locator('.testa p')).toContainText('Le avventure di Pinocchio');
   const got = app.waitForEvent('download');
   await app.getByRole('button', { name: 'Salva i dati della scheda in un file OPF' }).click();
   const to = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'opf-')), 'x.opf');

@@ -387,6 +387,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
         ("POST", [id, "data"]) => { let f = one(&app.db(), num(id)?)?; ok(rewrite::settle(app, &f, &r.json()?)?) }
         ("GET", [id, "opf"]) => { let f = one(&app.db(), num(id)?)?; rewrite::beside(app, &f) }
         ("POST" | "DELETE", [id, "original"]) => { let f = one(&app.db(), num(id)?)?; rewrite::original(app, &f, m == "POST")?; ok(json!({})) }
+        (_, [id, "source" | "check" | "preview"]) => ok(crate::edit::route(app, m, num(id)?, p[1], r)?),
         ("GET", [id, "file"]) => { let f = one(&app.db(), num(id)?)?; Ok(Reply::Disk { name: nice(&f), mime: ebook::mime(f["formato"].as_str().unwrap_or("")).into(), path: there(app, &f)? }) }
         (_, [id, rest @ ..]) => crate::reader::route(app, m, num(id)?, rest, r),
         _ => Err(gone()),

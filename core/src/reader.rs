@@ -10,7 +10,7 @@ use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::System
 const FOUND: usize = 200;
 const SEARCHED: u64 = 64 << 20;
 
-fn locked() -> Error { Error::new(422, "Protetto da DRM: si apre solo con il programma del venditore.") }
+pub fn locked() -> Error { Error::new(422, "Protetto da DRM: si apre solo con il programma del venditore.") }
 
 // ---- a page made harmless --------------------------------------------------------
 
@@ -102,7 +102,7 @@ fn sheet(s: &str, out: &mut String) {
     }
 }
 
-fn spine(e: &Epub) -> HashMap<String, usize> { let mut m = HashMap::new(); for (n, i) in e.spine.iter().enumerate() { m.entry(e.parts[*i].path.clone()).or_insert(n); } m }
+pub fn spine(e: &Epub) -> HashMap<String, usize> { let mut m = HashMap::new(); for (n, i) in e.spine.iter().enumerate() { m.entry(e.parts[*i].path.clone()).or_insert(n); } m }
 /// The chapter `n`, as it may be shown.
 fn chapter(e: &mut Epub, at: &HashMap<String, usize>, n: usize, styled: bool) -> Res<(El, String, Vec<Value>)> {
     let path = e.parts[*e.spine.get(n).ok_or_else(gone)?].path.clone();
@@ -128,23 +128,26 @@ fn made(e: &mut Epub, at: &HashMap<String, usize>, path: &str, doc: &El, styled:
 }
 fn html(e: El) -> String { let mut o = El::default(); o.kids.push(Node::El(e)); o.inside() }
 
+/// One entry of the contents: where it leads, and how deep it is. One that leads nowhere has no path.
+pub struct Entry { pub title: String, pub path: String, pub anchor: String, pub deep: usize }
 /// The contents a book gives of itself: the ones of EPUB 3, or the older ones. Nothing when it has none.
-fn contents(e: &mut Epub, at: &HashMap<String, usize>) -> Vec<Value> {
-    fn add(v: &mut Vec<Value>, at: &HashMap<String, usize>, base: &str, name: String, href: &str, deep: usize) {
+pub fn outline(e: &mut Epub) -> Vec<Entry> {
+    fn add(v: &mut Vec<Entry>, base: &str, name: String, href: &str, deep: usize) {
         let (f, a) = href.split_once('#').unwrap_or((href, ""));
-        let Some(n) = ebook::joined(base, f).and_then(|p| at.get(&p).copied()) else { return };
-        if !name.is_empty() && v.len() < 5000 { v.push(json!({ "titolo": name.chars().take(300).collect::<String>(), "parte": n, "ancora": if a.is_empty() { Value::Null } else { json!(mark(&ebook::url_plain(a))) }, "livello": deep })); }
+        let path = if f.is_empty() && !a.is_empty() { base.into() } else { ebook::joined(base, f).filter(|_| !f.is_empty()).unwrap_or_default() };
+        if !name.is_empty() && v.len() < 5000 { v.push(Entry { title: name.chars().take(300).collect(), path, anchor: ebook::url_plain(a), deep }); }
     }
-    fn list(l: &El, v: &mut Vec<Value>, at: &HashMap<String, usize>, base: &str, deep: usize) {
+    fn list(l: &El, v: &mut Vec<Entry>, base: &str, deep: usize) {
         for li in l.els().filter(|x| x.is("li")) {
-            if let Some(a) = li.els().find(|x| x.is("a")).or(li.find("a").filter(|_| li.find("ol").is_none())) { add(v, at, base, a.said(), a.attr("href").unwrap_or(""), deep); }
-            for ol in li.els().filter(|x| x.is("ol")) { list(ol, v, at, base, deep + 1); }
+            if let Some(a) = li.els().find(|x| x.is("a")).or(li.find("a").filter(|_| li.find("ol").is_none())) { add(v, base, a.said(), a.attr("href").unwrap_or(""), deep); }
+            else if let Some(s) = li.els().find(|x| x.is("span")) { add(v, base, s.said(), "", deep); }
+            for ol in li.els().filter(|x| x.is("ol")) { list(ol, v, base, deep + 1); }
         }
     }
-    fn points(p: &El, v: &mut Vec<Value>, at: &HashMap<String, usize>, base: &str, deep: usize) {
+    fn points(p: &El, v: &mut Vec<Entry>, base: &str, deep: usize) {
         for n in p.els().filter(|x| x.is("navPoint")) {
-            add(v, at, base, n.els().find(|x| x.is("navLabel")).map(El::said).unwrap_or_default(), n.els().find(|x| x.is("content")).and_then(|c| c.attr("src")).unwrap_or(""), deep);
-            points(n, v, at, base, deep + 1);
+            add(v, base, n.els().find(|x| x.is("navLabel")).map(El::said).unwrap_or_default(), n.els().find(|x| x.is("content")).and_then(|c| c.attr("src")).unwrap_or(""), deep);
+            points(n, v, base, deep + 1);
         }
     }
     let mut v = vec![];
@@ -152,15 +155,30 @@ fn contents(e: &mut Epub, at: &HashMap<String, usize>) -> Vec<Value> {
         if let Ok(s) = e.pack.words(&p) {
             let d = markup::parse(&s, true);
             let navs = d.all("nav");
-            if let Some(ol) = navs.iter().find(|n| n.attr("type").is_some_and(|t| t.split_whitespace().any(|x| x == "toc"))).or(navs.first()).and_then(|n| n.find("ol")) { list(ol, &mut v, at, &p, 0); }
+            if let Some(ol) = navs.iter().find(|n| n.attr("type").is_some_and(|t| t.split_whitespace().any(|x| x == "toc"))).or(navs.first()).and_then(|n| n.find("ol")) { list(ol, &mut v, &p, 0); }
         }
     }
     if v.is_empty() {
         if let Some(p) = e.parts.iter().find(|p| p.mime == "application/x-dtbncx+xml").map(|p| p.path.clone()) {
-            if let Ok(s) = e.pack.words(&p) { if let Some(m) = markup::parse(&s, false).find("navMap") { points(m, &mut v, at, &p, 0); } }
+            if let Ok(s) = e.pack.words(&p) { if let Some(m) = markup::parse(&s, false).find("navMap") { points(m, &mut v, &p, 0); } }
         }
     }
     v
+}
+fn contents(e: &mut Epub, at: &HashMap<String, usize>) -> Vec<Value> {
+    outline(e).iter().filter_map(|x| Some(json!({ "titolo": x.title, "parte": at.get(&x.path)?, "ancora": if x.anchor.is_empty() { Value::Null } else { json!(mark(&x.anchor)) }, "livello": x.deep }))).collect()
+}
+/// A chapter as it would be read, for who is correcting it.
+pub fn show(e: &mut Epub, path: &str) -> Res<Value> {
+    if !e.parts.iter().any(|p| p.path == path) { return Err(gone()); }
+    let (at, doc) = (spine(e), markup::parse(&e.pack.words(path)?, true));
+    let (body, css, links) = made(e, &at, path, &doc, true);
+    Ok(json!({ "html": html(body), "css": css, "vai": links }))
+}
+/// The letters of a chapter, as places in it are counted.
+pub fn letters(e: &mut Epub, path: &str) -> Option<Vec<char>> {
+    let (at, doc) = (spine(e), markup::parse(&e.pack.words(path).ok()?, true));
+    Some(made(e, &at, path, &doc, false).0.text().chars().filter(|c| !blank(*c)).collect())
 }
 
 // ---- the pages of a PDF -----------------------------------------------------------
@@ -217,7 +235,7 @@ fn flat(s: &str, spaces: bool) -> Vec<(char, char, usize)> {
     v
 }
 /// The same letters the page leaves out when it counts.
-fn blank(c: char) -> bool { c.is_whitespace() || c == '\u{feff}' }
+pub fn blank(c: char) -> bool { c.is_whitespace() || c == '\u{feff}' }
 fn seek(v: &[(char, char, usize)], want: &[char], mut hit: impl FnMut(Value) -> bool) -> bool {
     let mut i = 0;
     while i + want.len() <= v.len() {
