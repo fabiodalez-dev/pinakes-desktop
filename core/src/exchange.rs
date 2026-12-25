@@ -584,7 +584,7 @@ fn table(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
 /// rolled back, so the preview says exactly what the import will do.
 pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Value> {
     let (raw, lines) = table(bytes)?;
-    let raw: Vec<String> = raw.iter().map(|s| s.trim().to_string()).collect();
+    let raw: Vec<String> = raw.iter().map(|s| unescape_formula(s.trim()).to_string()).collect();
     let lt = is_librarything(&raw);
     let has_series = raw.iter().any(|h| h.eq_ignore_ascii_case("series"));
     let shelf = Shelf::of(&raw);
@@ -657,7 +657,8 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
 fn write(delim: u8, head: &[&str], rows: Vec<Vec<String>>) -> Res<Vec<u8>> {
     let mut w = csv::WriterBuilder::new().delimiter(delim).terminator(csv::Terminator::Any(b'\n')).from_writer(b"\xef\xbb\xbf".to_vec());
     let io = |e: csv::Error| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string()));
-    w.write_record(head).map_err(io)?;
+    // the name of a field made at home is as free as what is in it
+    w.write_record(head.iter().map(|c| escape_formula(c))).map_err(io)?;
     for r in rows { w.write_record(r.iter().map(|c| escape_formula(c))).map_err(io)?; }
     w.into_inner().map_err(|e| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string())))
 }

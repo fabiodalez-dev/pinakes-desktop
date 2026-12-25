@@ -198,3 +198,31 @@ fn a_page_of_the_network_is_not_told_what_is_private() {
     assert_eq!((n(String::new()), n("&q=segreto".into()), n("&q=tantissimo".into()), n("&q=%22segreto%22".into())), (1, 0, 0, 0));
     assert_eq!((n("&tag=99".into()), n(format!("&campo_{f}=niente"))), (1, 1), "nor can it ask, and read the answer in how many there are");
 }
+
+#[test]
+fn a_name_that_looks_like_a_formula_is_text_in_a_spreadsheet() {
+    let l = lib();
+    let names = ["=1+1", "@x", "-meno", "+più", "Spessore"];
+    let ids: Vec<String> = names.iter().map(|n| field(&l, json!({ "nome": n, "tipo": "testo" }))).collect();
+    let k = l.post("/api/types", json!({ "nome": "=Tipo()" }))["codice"].clone();
+    l.book(json!({ "titolo": "A", "tipo_media": k, "tag": ["=Tag()"], "campi": ids.iter().map(|i| (i.clone(), json!(format!("=v{i}")))).collect::<serde_json::Map<_, _>>() }));
+    let csv = l.file("/api/export?formato=completo");
+    let text = String::from_utf8(csv.clone()).unwrap();
+    let head: Vec<&str> = text.trim_start_matches('\u{feff}').lines().next().unwrap().split(';').collect();
+    assert_eq!(head[head.len() - 5..], ["'=1+1", "'@x", "'-meno", "'+più", "Spessore"]);
+    assert!(head[..head.len() - 5].iter().all(|h| !h.starts_with('\'')), "the columns of the program are as they were: {head:?}");
+    assert!(text.lines().flat_map(|r| r.split(';')).all(|c| !c.starts_with(['=', '@'])), "{text}");
+    // what was written is read back, in the field it came from
+    let new = lib();
+    let back: Vec<String> = names.iter().rev().map(|n| field(&new, json!({ "nome": n, "tipo": "testo" }))).collect();
+    new.post("/api/types", json!({ "nome": "=Tipo()" }));
+    let (_, v) = new.send("/api/import?esegui=1", &csv);
+    assert_eq!((&v["nuovi"], &v["tipi_ignoti"]), (&json!(1), &json!([])), "{v}");
+    let b = new.get("/api/books/1");
+    let want: serde_json::Map<_, _> = back.iter().rev().zip(&ids).map(|(to, from)| (to.clone(), json!(format!("=v{from}")))).collect();
+    assert_eq!((&b["campi"], &b["tag"][0]["nome"], &b["tipo_media"]), (&json!(want), &json!("=Tag()"), &k), "{b}");
+    // a header somebody wrote by hand, without the apostrophe, is the same field
+    let (_, v) = new.send("/api/import?esegui=1", "titolo;=1+1\nB;ciao\n".as_bytes());
+    assert_eq!(v["nuovi"], 1, "{v}");
+    assert_eq!(new.get("/api/books/2")["campi"], json!({ &back[4]: "ciao" }));
+}
