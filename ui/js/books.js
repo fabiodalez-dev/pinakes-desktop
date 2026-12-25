@@ -1,6 +1,6 @@
-import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, kindName, kindOptions, locale, MAKER, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, shows, stars, state, STATES, statesOf, suggest, sure, t, toast, today, TYPES, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, inside, kindName, kindOptions, locale, MAKER, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, shows, stars, state, STATES, statesOf, suggest, sure, t, toast, today, TYPES, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
-import { lendDialog, loanTable, wireLoans } from './rest.js';
+import { historyDialog, lendDialog, loanTable, wireLoans } from './rest.js';
 import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere } from './services.js';
 import { dropPhotos, waiting } from './camera.js';
 import { copySection, wireCopies } from './exemplars.js';
@@ -155,24 +155,25 @@ export async function complete(ids, stay) {
   document.body.append(w); w.showModal(); w.addEventListener('close', () => w.remove());
   $$('a,button', w).forEach(x => x.addEventListener('click', () => w.close()));
 }
-/** Labels to print: `ids` of books, or `scaffali` true with the ids of the shelves (none: all). */
-export async function labelDialog({ ids = [], scaffali = false, posizione, copia }) {
+/** Labels to print: `ids` of books, or `scaffali` true with the ids of the shelves (none: all), or `tessere` true with the ids of the people. */
+export async function labelDialog({ ids = [], scaffali = false, tessere = false, posizione, copia }) {
   const [shapes, s] = await Promise.all([get('/labels/shapes'), get('/settings')]);
   const mm = n => new Intl.NumberFormat(locale).format(n);
-  const KEEP = 'pinakes-etichette', old = JSON.parse(localStorage.getItem(KEEP) || '{}'), on = k => !old.mostra || old.mostra.includes(k);
+  const items = !scaffali && !tessere, KEEP = 'pinakes-etichette', old = JSON.parse(localStorage.getItem(KEEP) || '{}'), on = k => !old.mostra || old.mostra.includes(k);
   const SHOW = [['nome', t('Nome della biblioteca')], ['titolo', t('Titolo')], ['sottotitolo', t('Sottotitolo')], ['autore', t('Autore ed editore')], ['codice', t('Codice a barre')], ['dewey', 'Dewey'], ['posizione', t('Posizione')]];
   const sheets = new Set(shapes.items.filter(x => x.foglio).map(x => x.misura));
   await ask({
-    title: scaffali ? t('Etichette per gli scaffali') : t('Stampa etichette'), ok: t('Crea il PDF'),
-    body: h`${field('misura', t('Misura'), old.misura || (scaffali ? '70x36' : '25x38'), { options: [...shapes.items.map(x => [x.misura, x.foglio ? t('Foglio A4 da {n}: {l} × {a} mm', { n: x.foglio, l: mm(x.larghezza), a: mm(x.altezza) }) : `${mm(x.larghezza)} × ${mm(x.altezza)} mm`]), ['altra', t('Altra misura')]] })}
+    title: tessere ? t('Stampa le tessere') : scaffali ? t('Etichette per gli scaffali') : t('Stampa etichette'), ok: t('Crea il PDF'),
+    body: h`${field('misura', t('Misura'), old.misura || (!items ? '70x36' : '25x38'), { options: [...shapes.items.map(x => [x.misura, x.foglio ? t('Foglio A4 da {n}: {l} × {a} mm', { n: x.foglio, l: mm(x.larghezza), a: mm(x.altezza) }) : `${mm(x.larghezza)} × ${mm(x.altezza)} mm`]), ['altra', t('Altra misura')]] })}
       <div class="griglia" data-altra>${field('larghezza', t('Larghezza (mm)'), old.larghezza || 40, { attrs: 'inputmode="decimal"' })}${field('altezza', t('Altezza (mm)'), old.altezza || 30, { attrs: 'inputmode="decimal"' })}</div>
       <div data-foglio>${field('salta', t('Etichette già usate sul foglio'), 0, { type: 'number', attrs: 'min="0" max="64"' })}</div>
-      ${scaffali ? '' : h`<div class="spunte">${SHOW.map(([k, l]) => checkbox('m_' + k, l, on(k) && (k !== 'nome' || s.nome)))}</div>${copia ? '' : checkbox('copie', t('Una per ogni copia'), old.copie)}`}<p>${t('Stampa al 100%, senza adattare alla pagina.')}</p>`,
+      ${field('codice', t('Tipo di codice'), old.tipo || 'barre', { options: [...(scaffali ? [['', t('Nessun codice')]] : []), ['barre', t('Barre')], ['qr', 'QR']], help: t('Il QR apre la pagina sui dispositivi di casa, se quando lo stampi la rete di casa è accesa. Letto da qui, vale quanto le barre.') })}
+      ${!items ? '' : h`<div class="spunte">${SHOW.map(([k, l]) => checkbox('m_' + k, l, on(k) && (k !== 'nome' || s.nome)))}</div>${copia ? '' : checkbox('copie', t('Una per ogni copia'), old.copie)}`}<p>${t('Stampa al 100%, senza adattare alla pagina.')}</p>`,
     ready: d => { const f = $('form', d), see = () => { $('[data-altra]', d).hidden = f.misura.value !== 'altra'; $('[data-foglio]', d).hidden = !sheets.has(f.misura.value); }; f.misura.onchange = see; see(); },
     submit: async v => {
       const mostra = SHOW.map(x => x[0]).filter(k => v['m_' + k]);
-      const q = { misura: v.misura, ...(v.misura === 'altra' ? { larghezza: v.larghezza, altezza: v.altezza } : {}), ...(sheets.has(v.misura) ? { salta: v.salta || 0 } : {}), ...(ids.length ? { ids: ids.join(',') } : {}), ...(posizione ? { posizione, sort: 'posizione' } : {}), ...(scaffali ? { cosa: 'scaffali' } : { mostra: mostra.join(','), ...(copia ? { copia } : { copie: v.copie }) }) };
-      if (await save('/labels?' + new URLSearchParams(q))) { localStorage.setItem(KEEP, JSON.stringify({ misura: v.misura, larghezza: v.larghezza, altezza: v.altezza, ...(scaffali || copia ? { mostra: old.mostra, copie: old.copie } : { mostra, copie: v.copie }) })); toast(t('Etichette pronte.')); }
+      const q = { misura: v.misura, codice: v.codice, ...(v.misura === 'altra' ? { larghezza: v.larghezza, altezza: v.altezza } : {}), ...(sheets.has(v.misura) ? { salta: v.salta || 0 } : {}), ...(ids.length ? { ids: ids.join(',') } : {}), ...(posizione ? { posizione, sort: 'posizione' } : {}), ...(!items ? { cosa: tessere ? 'tessere' : 'scaffali' } : { mostra: mostra.join(','), ...(copia ? { copia } : { copie: v.copie }) }) };
+      if (await save('/labels?' + new URLSearchParams(q))) { localStorage.setItem(KEEP, JSON.stringify({ misura: v.misura, tipo: v.codice || old.tipo, larghezza: v.larghezza, altezza: v.altezza, ...(!items || copia ? { mostra: old.mostra, copie: old.copie } : { mostra, copie: v.copie }) })); toast(t('Etichette pronte.')); }
     },
   });
 }
@@ -213,7 +214,7 @@ export async function show(el, m) {
         ${b.parole_chiave ? h`<br><div class="chips">${b.parole_chiave.split(',').map(k => k.trim()).filter(Boolean).map(k => h`<a class="chip" href="#/libri?q=${encodeURIComponent(`"${k}"`)}">${k}</a>`)}</div>` : ''}</section>
       ${elsewhere(b, set)}
       ${mine.length ? h`<section class="blocco"><h2>${t('La mia copia')}</h2><dl>${mine.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></section>` : ''}
-      ${loans.length ? h`<section class="blocco"><h2>${t('Prestiti')}</h2>${loanTable(loans)}</section>` : ''}</div></div>`);
+      ${loans.length ? h`<section class="blocco"><div class="testa"><h2>${t('Prestiti')}</h2>${inside.is ? '' : h`<button type="button" class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}</div>${loanTable(loans)}</section>` : ''}</div></div>`);
   const patch = async (x, msg) => { try { await api('PUT', `/books/${id}`, x); if (msg) toast(msg); render(); } catch (e) { fail(e); render(); } };
   $$('[name=stato_lettura],[name=date_started],[name=date_read],[name=pagina_corrente]', el).forEach(i => i.onchange = () => { if (i.type === 'date' && !i.validity.valid) return; patch({ [i.name]: i.value }, t('Salvato.')); });
   $$('[data-voto]', el).forEach(s => s.onclick = () => patch({ rating: +s.dataset.voto === b.rating ? null : +s.dataset.voto }));
@@ -231,6 +232,7 @@ export async function show(el, m) {
   $('#pref', el).onclick = () => patch({ preferito: b.preferito ? 0 : 1 });
   $('#preso', el)?.addEventListener('click', () => patch({ is_desiderata: 0, data_acquisizione: today() }, t('Ora è nella tua collezione.')));
   $('#presta', el)?.addEventListener('click', async () => { if (await lendDialog(b)) render(); });
+  $('#storico', el)?.addEventListener('click', () => historyDialog({ libro: id }));
   $('#etic', el)?.addEventListener('click', () => labelDialog({ ids: [id] }));
   $('#compl', el)?.addEventListener('click', async e => {
     const btn = e.currentTarget; btn.disabled = true;
@@ -439,14 +441,32 @@ async function editor(el, b) {
     }
   };
 }
-export async function shelfDialog(s) {
-  const [{ items: all }, genres] = await Promise.all([get('/shelves'), get('/genres')]), uniq = k => async q => [...new Set(all.map(x => x[k]).filter(Boolean))].filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x }));
-  const genre = genreSearch(genres.items);
+/** A place told by its name, what it is and what it stands in: for a house, a box, or a shelf that is moved. */
+async function placeDialog(s, up) {
+  const [{ items: all }, genres] = await Promise.all([get('/shelves'), get('/genres')]), genre = genreSearch(genres.items);
+  const below = new Set(s ? [s.id] : []); all.forEach(x => { if (below.has(x.parent_id)) below.add(x.id); });
   return ask({
     title: s ? t('Modifica posizione') : t('Nuova posizione'),
-    body: h`${field('stanza', t('Stanza'), s?.stanza, { sugg: 1, ph: t('Soggiorno') })}${field('scaffale', t('Scaffale'), s?.scaffale, { sugg: 1, attrs: 'required', ph: t('Libreria grande') })}${field('mensola', t('Mensola'), s?.mensola, { ph: t('Terza dall’alto') })}${field('genere', t('Riservato al genere'), genre.label(s?.genere_id), { sugg: 1, cls: 'su', ph: t('Scrivi per cercare'), help: t('Lo propongo quando aggiungi un libro di quel genere.') })}`,
-    ready: d => { suggest(d.querySelector('[name=stanza]'), uniq('stanza')); suggest(d.querySelector('[name=scaffale]'), uniq('scaffale')); genre.wire(d.querySelector('[name=genere]')); },
+    body: h`${field('nome', t('Nome'), s?.nome, { attrs: 'required' })}${field('tipo', t('Tipo'), s?.tipo ?? (up ? { casa: 'stanza', stanza: 'scaffale', scaffale: 'mensola' }[up.tipo] ?? 'scatola' : 'stanza'), { options: Object.entries(PLACES()) })}${field('parent_id', t('Dentro'), s ? s.parent_id : up?.id, { options: [['', t('Da nessuna parte: sta da sé')], ...all.filter(x => !below.has(x.id)).map(x => [x.id, shelf(x)])], help: s ? t('Se cambi, si sposta con tutto quello che contiene.') : '' })}${field('genere', t('Riservato al genere'), genre.label(s?.genere_id), { sugg: 1, cls: 'su', ph: t('Scrivi per cercare'), help: t('Lo propongo quando aggiungi un libro di quel genere.') })}`,
+    ready: d => genre.wire(d.querySelector('[name=genere]')),
+    submit: async ({ genere, ...v }) => api(s ? 'PUT' : 'POST', s ? `/shelves/${s.id}` : '/shelves', { ...v, parent_id: v.parent_id ? +v.parent_id : null, genere_id: genre.id(genere) }),
+  });
+}
+/** What a place can be. */
+export const PLACES = () => ({ casa: t('Casa'), stanza: t('Stanza'), scaffale: t('Scaffale'), mensola: t('Mensola'), scatola: t('Scatola') });
+/** Room, bookcase and shelf are asked together, as long as that is all there is; `up` is the place the new one stands in. */
+export async function shelfDialog(s, up) {
+  // three names tell it whole only when each of them is one place
+  if (up || (s && (!['scaffale', 'mensola'].includes(s.tipo) || !s.scaffale || [s.stanza, s.scaffale, s.mensola].filter(Boolean).join(' · ') !== shelf(s) || shelf(s).includes(' › ')))) return placeDialog(s, up);
+  const [{ items: all }, genres] = await Promise.all([get('/shelves'), get('/genres')]), uniq = k => async q => [...new Set(all.map(x => x[k]).filter(Boolean))].filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x }));
+  const genre = genreSearch(genres.items);
+  let other = false;
+  const r = await ask({
+    title: s ? t('Modifica posizione') : t('Nuova posizione'),
+    body: h`${field('stanza', t('Stanza'), s?.stanza, { sugg: 1, ph: t('Soggiorno') })}${field('scaffale', t('Scaffale'), s?.scaffale, { sugg: 1, attrs: 'required', ph: t('Libreria grande') })}${field('mensola', t('Mensola'), s?.mensola, { ph: t('Terza dall’alto') })}${field('genere', t('Riservato al genere'), genre.label(s?.genere_id), { sugg: 1, cls: 'su', ph: t('Scrivi per cercare'), help: t('Lo propongo quando aggiungi un libro di quel genere.') })}<p><button type="button" class="link" data-altro>${s ? t('Mettila dentro un altro posto') : t('Una casa, una scatola o un posto dentro un altro')}</button></p>`,
+    ready: d => { d.querySelector('[data-altro]').onclick = () => { other = true; d.close(); }; suggest(d.querySelector('[name=stanza]'), uniq('stanza')); suggest(d.querySelector('[name=scaffale]'), uniq('scaffale')); genre.wire(d.querySelector('[name=genere]')); },
     submit: async ({ genere, ...v }) => api(s ? 'PUT' : 'POST', s ? `/shelves/${s.id}` : '/shelves', { ...v, genere_id: genre.id(genere) }),
   });
+  return other ? placeDialog(s) : r;
 }
 export { openLink, locale, remoteCover };

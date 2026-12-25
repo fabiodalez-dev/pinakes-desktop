@@ -129,7 +129,9 @@ fn a_spreadsheet_kept_by_hand() {
         assert_eq!(p["posizione"], one("9788806219352")["posizione"], "{f}");
         assert_eq!(one("prejudice")["isbn10"], "0141439513", "{f}: the zero the sheet lost");
         assert!(one("blue")["tipo_media"] == "disco" && one("vita")["tipo_media"] == "dvd", "{f}");
-        assert_eq!(l.get("/api/shelves")["items"].as_array().unwrap().len(), 4, "{f}");
+        // the four places of the sheet; their rooms and bookcases hold nothing by themselves
+        let shelves = l.get("/api/shelves")["items"].as_array().unwrap().clone();
+        assert_eq!(shelves.iter().filter(|s| !shelves.iter().any(|x| x["parent_id"] == s["id"])).count(), 4, "{f}");
         // twice the same file, and nothing twice
         let (_, v) = l.send("/api/import?esegui=1", &sheet(f));
         assert_eq!(l.get("/api/books?q=pascal")["total"], 1, "{f}: {v}");

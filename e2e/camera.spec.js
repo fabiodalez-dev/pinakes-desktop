@@ -97,3 +97,14 @@ test('the code written on a copy, or on a record, is filled in by the camera but
   await app.locator('dialog.lettore [type=file]').setInputFiles({ name: 'c.jpg', mimeType: 'image/jpeg', buffer: pic });
   await expect(app.locator('dialog [name=etichetta]')).toHaveValue('5099749534728');
 });
+test('at the desk the codes of a photograph are lent, and the camera says so', async ({ app, lib }) => {
+  const isbn = '9788804668237', b = (await lib.api('POST', '/books', { titolo: 'Letto da una foto', isbn13: isbn })).id, p = (await lib.api('POST', '/people', { nome: 'Ada' })).id;
+  await app.open('/banco?persona=' + p);
+  await app.getByRole('button', { name: 'Fotocamera' }).click();
+  const d = app.locator('dialog.lettore');
+  // there is no camera here: said first, then the photograph is chosen
+  await expect(d).toContainText('Puoi scegliere una foto del codice.');
+  await d.locator('input[type=file]').setInputFiles({ name: 'codice.jpg', mimeType: 'image/jpeg', buffer: await picture(app, [isbn]) });
+  await expect(d).toContainText('Prestato a Ada');
+  expect((await lib.api('GET', '/loans?stato=aperti&libro=' + b)).items).toHaveLength(1);
+});

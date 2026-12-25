@@ -17,6 +17,11 @@ fn all(f: &Path) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
         (t, rows)
     }).collect()
 }
+/// The rows that were there before: the rooms and the bookcases that became places of their own are new ones.
+fn kept(was: &BTreeMap<String, Vec<BTreeMap<String, String>>>, mut is: BTreeMap<String, Vec<BTreeMap<String, String>>>) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
+    for (t, k) in [("posizioni", "id"), ("sqlite_sequence", "name")] { is.get_mut(t).unwrap().retain(|r| was[t].iter().any(|w| w[k] == r[k])); }
+    is
+}
 fn shape(f: &Path) -> Vec<String> {
     let c = Connection::open_with_flags(f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let v = c.prepare("SELECT type || name || tbl_name || coalesce(sql, '') FROM sqlite_master ORDER BY 1").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
@@ -39,6 +44,7 @@ fn a_library_of_0_1_7_becomes_letter_by_letter_a_new_one() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")), "an updated library and a new one cannot be told apart");
     let (was, is) = (all(&old()), all(&live));
+    let is = kept(&was, is);
     for (t, rows) in &was {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) {
@@ -109,6 +115,7 @@ fn a_library_of_0_1_8_keeps_its_loans_and_begins_its_diary() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
     let (was, is) = (all(&f), all(&live));
+    let is = kept(&was, is);
     for (t, rows) in &was {
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
         assert_eq!(rows.len() + usize::from(t == "letture"), is[t].len(), "{t}");
@@ -127,6 +134,7 @@ fn a_library_of_0_2_0_has_room_for_numbers_and_votes() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
     let (was, is) = (all(&f), all(&live));
+    let is = kept(&was, is);
     for (t, rows) in &was {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
@@ -142,6 +150,7 @@ fn a_library_of_0_3_0_has_a_row_for_each_copy() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
     let (was, is) = (all(&f), all(&live));
+    let is = kept(&was, is);
     for (t, rows) in &was {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
@@ -167,9 +176,30 @@ fn a_library_of_0_4_0_loses_nothing() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
     let (was, is) = (all(&f), all(&live));
+    let is = kept(&was, is);
     for (t, rows) in &was {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+    }
+    // every place answers with the same number and the same words, and stands inside the ones it named
+    let shelves = l.get("/api/shelves")["items"].as_array().unwrap().clone();
+    let word = |r: &BTreeMap<String, String>, k: &str| r[k].strip_prefix("Text(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or("").to_string();
+    assert!(!was["posizioni"].is_empty());
+    for p in &was["posizioni"] {
+        let now = shelves.iter().find(|s| p["id"] == format!("Integer({})", s["id"])).unwrap();
+        let names: Vec<String> = ["stanza", "scaffale", "mensola"].iter().map(|k| word(p, k)).filter(|s| !s.is_empty()).collect();
+        assert_eq!(now["percorso"], names.join(" · "));
+        let mut up = vec![];
+        let mut at = Some(now);
+        while let Some(x) = at { up.insert(0, x["nome"].as_str().unwrap().to_string()); at = shelves.iter().find(|s| !x["parent_id"].is_null() && s["id"] == x["parent_id"]); }
+        assert_eq!(up, names);
+    }
+    // whoever had something is somebody now, with every contact that was written
+    assert!(!was["prestiti"].is_empty());
+    for x in l.get("/api/loans")["items"].as_array().unwrap() {
+        let p = l.get(&format!("/api/people/{}", x["persona_id"]));
+        assert_eq!(p["nome"].as_str().unwrap().to_lowercase(), x["persona"].as_str().unwrap().to_lowercase());
+        if let Some(c) = x["contatto"].as_str() { assert!(p["contatti"].as_str().unwrap().contains(c), "{p}"); }
     }
 }
 /// What was fixed in the program is a table now: every item keeps its kind, and the kinds are all there.

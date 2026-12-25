@@ -47,6 +47,21 @@ test('a phone reads the code, comes in and only looks', async ({ app, lib }) => 
   expect(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
+test('the square codes of the labels open the item and the shelf, never the card of a person', async ({ lib }) => {
+  const s = await lib.api('POST', '/shelves', { nome: 'Soffitta', tipo: 'stanza' }), b = await lib.api('POST', '/books', { titolo: 'In soffitta', posizione_id: s.id }), p = await lib.api('POST', '/people', { nome: 'Zoe Privata', contatti: '333 999' });
+  const read = async c => { await phone.goto('about:blank'); await phone.goto(door + '#/c/' + c); };
+  await read('LIB-' + b.id);
+  await expect(phone.locator('main h1')).toHaveText('In soffitta');
+  await read('POS-' + s.id);
+  await expect(phone).toHaveURL(new RegExp('#/catalogo\\?posizione=' + s.id + '$'));
+  await expect(phone.locator('main')).toContainText('In soffitta');
+  await expect(phone.locator('main')).not.toContainText('Il nome della rosa');
+  await read(p.codice);
+  await expect(phone.locator('main')).toContainText('Nessuna scheda ha questo codice.');
+  for (const to of ['/persone', '/persone/' + p.id, '/banco']) { await phone.goto('about:blank'); await phone.goto(door + '#' + to); await expect(phone).toHaveURL(door + '#/catalogo'); }
+  await lib.api('DELETE', '/books/' + b.id);
+});
+
 test('from the computer it is allowed to change things, then taken off', async ({ app, lib }) => {
   await app.open('/impostazioni');
   await app.getByLabel('iPhone può modificare').check();

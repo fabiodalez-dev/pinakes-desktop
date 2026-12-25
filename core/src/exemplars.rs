@@ -15,15 +15,15 @@ pub fn list(c: &Connection, book: i64) -> Res<Vec<Value>> {
     let mut v = rows(c, &format!("SELECT k.id, k.numero, k.etichetta, k.stato, k.nota, {first} AS prima, \
         CASE WHEN {first} THEN l.condition_lt ELSE k.condizione END AS condizione, CASE WHEN {first} THEN l.proprietario ELSE k.proprietario END AS proprietario, \
         CASE WHEN {first} THEN l.prezzo ELSE k.prezzo END AS prezzo, CASE WHEN {first} THEN l.data_acquisizione ELSE k.data_acquisizione END AS data_acquisizione, \
-        k.posizione_id AS propria, coalesce(k.posizione_id, l.posizione_id) AS posizione_id, p.stanza, p.scaffale, p.mensola, \
-        x.id AS prestito, x.persona, x.data_scadenza FROM copie k JOIN libri l ON l.id = k.libro_id LEFT JOIN posizioni p ON p.id = coalesce(k.posizione_id, l.posizione_id) \
-        LEFT JOIN prestiti x ON x.copia_id = k.id AND x.data_restituzione IS NULL WHERE l.id = ? ORDER BY k.numero"), &[Sql::Integer(book)])?;
+        k.posizione_id AS propria, coalesce(k.posizione_id, l.posizione_id) AS posizione_id, p.stanza, p.scaffale, p.mensola, p.percorso, \
+        x.id AS prestito, coalesce(pe.nome, x.persona) AS persona, x.data_scadenza FROM copie k JOIN libri l ON l.id = k.libro_id LEFT JOIN posizioni p ON p.id = coalesce(k.posizione_id, l.posizione_id) \
+        LEFT JOIN prestiti x ON x.copia_id = k.id AND x.data_restituzione IS NULL LEFT JOIN persone pe ON pe.id = x.persona_id WHERE l.id = ? ORDER BY k.numero"), &[Sql::Integer(book)])?;
     for k in &mut v {
         k["codice"] = json!(code(book, k["numero"].as_i64().unwrap_or(1)));
         let s = |f: &str| k[f].as_str().unwrap_or("").to_string();
-        let place = if k["posizione_id"].is_null() { Value::Null } else { json!({ "stanza": s("stanza"), "scaffale": s("scaffale"), "mensola": s("mensola") }) };
+        let place = if k["posizione_id"].is_null() { Value::Null } else { json!({ "stanza": s("stanza"), "scaffale": s("scaffale"), "mensola": s("mensola"), "percorso": s("percorso") }) };
         k["scaffale_"] = place;
-        for f in ["stanza", "scaffale", "mensola"] { k.as_object_mut().unwrap().remove(f); }
+        for f in ["stanza", "scaffale", "mensola", "percorso"] { k.as_object_mut().unwrap().remove(f); }
     }
     Ok(v)
 }
@@ -91,7 +91,7 @@ pub fn edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
     if let Some(e) = s("etichetta").map(|e| text::collapse(&e)) {
         if e.chars().count() > 40 { return Err(bad("Il codice può avere al massimo 40 caratteri.", "etichetta")); }
         // the codes printed here are never given to something else
-        if re!(r"(?i)\Alib-\d+(-\d+)?\z").is_match(&e) { return Err(bad("I codici che iniziano con LIB- li assegno io.", "etichetta")); }
+        if crate::desk::ours(&e) { return Err(bad("I codici che iniziano con LIB-, POS- e TES- li assegno io.", "etichetta")); }
         if let Some(t) = c.query_row("SELECT l.titolo FROM copie k JOIN libri l ON l.id = k.libro_id WHERE k.etichetta = ? AND k.id <> ?", params![e, id], |r| r.get::<_, String>(0)).optional()? {
             return Err(Error::new(409, "Questo codice è già di un’altra copia.").with(json!({ "field": "etichetta", "titolo": t })));
         }

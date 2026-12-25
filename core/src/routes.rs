@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, catalog, collections, comicvine, copies, db, dewey, diary, discogs, exchange, exemplars, fields, isbn, items, labels, lang, pictures, scan, scrape, services, tags, tidy, tmdb, types, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, exchange, exemplars, fields, history, isbn, items, labels, lang, people, pictures, scan, scrape, services, tags, tidy, tmdb, types, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -498,7 +498,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
 
         // ---- loans
         ("GET", ["loans"]) => ok(catalog::loans(&app.db(), r)?),
-        ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT persona, max(contatto) AS contatto FROM prestiti GROUP BY lower(persona) ORDER BY max(id) DESC", &[])? })),
+        ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT p.id, p.nome AS persona, CASE WHEN instr(p.contatti, char(10)) > 0 THEN substr(p.contatti, 1, instr(p.contatti, char(10)) - 1) ELSE p.contatti END AS contatto FROM persone p ORDER BY (SELECT max(id) FROM prestiti WHERE persona_id = p.id) DESC, in_ordine(p.nome)", &[])? })),
         ("POST", ["loans"]) => {
             let b = r.json()?;
             Ok(Reply::Json(201, json!({ "id": tx(app, |c| catalog::lend(c, &b))? })))
@@ -513,10 +513,44 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| catalog::give_back(c, num(id)?, &b))?;
             ok(json!({}))
         }
+        ("POST", ["loans", id, "reopen"]) => { let id = num(id)?; tx(app, |c| desk::reopen(c, id))?; ok(json!({})) }
         ("DELETE", ["loans", id]) => {
             let n = tx(app, |c| Ok(c.execute("DELETE FROM prestiti WHERE id = ?", [num(id)?])?))?;
             if n == 0 { Err(not_found()) } else { ok(json!({})) }
         }
+        // ---- people
+        ("GET", ["people"]) => ok(people::list(&app.db(), r)?),
+        ("POST", ["people"]) => { let b = r.json()?; let id = tx(app, |c| people::save(c, None, &b))?; Ok(Reply::Json(201, people::get(&app.db(), id)?)) }
+        ("POST", ["people", "merge"]) => {
+            let b = r.json()?;
+            copies::make(app, &app.db(), "unione")?;
+            let keep = b["tieni"].as_i64().ok_or_else(not_found)?;
+            let gone = tx(app, |c| people::merge(c, keep, &list_of(&b, "altri")))?;
+            drop_covers(app, &gone.iter().collect::<Vec<_>>());
+            ok(people::get(&app.db(), keep)?)
+        }
+        ("GET", ["people", id]) => ok(people::get(&app.db(), num(id)?)?),
+        ("PUT", ["people", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| people::save(c, Some(id), &b))?; ok(people::get(&app.db(), id)?) }
+        ("DELETE", ["people", id]) => {
+            let id = num(id)?;
+            copies::make(app, &app.db(), "eliminazione")?;
+            let gone = tx(app, |c| people::delete(c, id))?;
+            drop_covers(app, &[&gone]);
+            ok(json!({}))
+        }
+        ("POST", ["people", id, "photo"]) => { let id = num(id)?; let old = people::face(app, id, &r.body)?; drop_covers(app, &[&old]); ok(people::get(&app.db(), id)?) }
+        ("DELETE", ["people", id, "photo"]) => {
+            let id = num(id)?;
+            let old = people::get(&app.db(), id)?["foto"].clone();
+            app.db().execute("UPDATE persone SET foto = NULL WHERE id = ?", [id])?;
+            drop_covers(app, &[&old]);
+            ok(json!({}))
+        }
+        // ---- by scanning
+        ("GET", ["codes"]) => ok(desk::leads(&app.db(), r.q("c"))?),
+        ("POST", ["desk"]) => { let b = r.json()?; ok(tx(app, |c| desk::desk(c, &b))?) }
+        ("POST", ["moves"]) => { let b = r.json()?; ok(tx(app, |c| desk::shelve(c, &b))?) }
+        ("POST", ["moves", "undo"]) => { let b = r.json()?; ok(tx(app, |c| desk::back(c, b["mosse"].as_array().map(Vec::as_slice).unwrap_or_default()))?) }
         // ---- figures, files, settings
         ("GET", ["stats"]) => {
             use chrono::Datelike;
@@ -563,6 +597,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["overview", kind]) => ok(catalog::facet(&app.db(), kind, r)?),
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
+        ("GET", ["export", "loans"]) => history::export(&app.db(), r),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
         ("POST", ["import"]) => {
             let (c, really) = (app.db(), r.q("esegui") == "1");

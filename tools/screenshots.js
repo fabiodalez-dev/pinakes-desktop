@@ -9,7 +9,7 @@ const D = process.argv[2], S = process.argv[3] || 'http://127.0.0.1:8460', U = S
   await go('01-panoramica', '/'); await go('02-collezione', '/libri'); await go('03-libro', '/libro/' + id('signore degli'));
   await go('04-disco', '/libro/' + id('Abbey')); await go('05-film', '/libro/' + id('dolce vita'));
   await go('06-cerca-un-disco', '/aggiungi?tipo=disco', async () => { await p.locator('input[name=q]').fill('Rumours Fleetwood Mac'); await p.keyboard.press('Enter'); await p.locator('#ris img, #ris li, #ris tr').first().waitFor({ timeout: 20000 }); });
-  await go('07-prestiti', '/prestiti'); await go('08-mensola', '/scaffali/1');
+  await go('07-prestiti', '/prestiti'); await go('08-mensola', '/scaffali/' + (await (await fetch(S + '/api/shelves')).json()).items.find(s => s.tipo === 'mensola').id);
   await go('09-importa-esporta', '/scambio');
   await go('10-impostazioni-token', '/impostazioni', () => p.locator('[name=discogs_token]').scrollIntoViewIfNeeded());
   console.log('errors', wrong); await b.close();

@@ -208,6 +208,54 @@ fn who_is_allowed_manages_the_items_and_nothing_else() {
 }
 
 #[test]
+fn who_looks_never_meets_the_people() {
+    let (app, _dir) = library(18483);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Prestato" }))["id"].clone();
+    let s = ask(&app, "POST", "/api/shelves", json!({ "scaffale": "A" }))["id"].clone();
+    let p = ask(&app, "POST", "/api/people", json!({ "nome": "Zenobia", "contatti": "333 777", "nota": "Riservata" }))["id"].clone();
+    ask(&app, "POST", "/api/loans", json!({ "libro_id": b, "persona_id": p }));
+    let mut png = vec![];
+    image::DynamicImage::new_rgb8(4, 4).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let Reply::Json(200, v) = app.handle(Req::new("POST", &format!("/api/people/{p}/photo"), png)) else { panic!("the photograph") };
+    let face = format!("/api/covers/p{p}?v={}", v["foto"].as_str().unwrap());
+    let (looks, manages) = (invited(&app, 18483, false), invited(&app, 18483, true));
+    // the address, the card, the face: as if nobody were there
+    for a in ["/api/people".to_string(), format!("/api/people/{p}"), "/api/loans/people".into(), format!("/api/codes?c=TES-{p}"), face.clone(), format!("{face}&mini=1"), "/api/export/loans?formato=csv".into(), "/api/labels?cosa=tessere&ids=1".into()] {
+        let (s, v) = looks.get(&a);
+        assert!(s == 403 || s == 404, "{a}: {s} {v}");
+    }
+    for (m, a) in [("POST", "/api/desk"), ("POST", "/api/moves"), ("POST", "/api/moves/undo"), ("POST", "/api/people")] { assert_eq!(looks.send(m, a, json!({ "codice": "TES-1", "nome": "x" })).0, 403, "{a}"); }
+    for a in ["/api/loans".to_string(), format!("/api/loans?persona={p}"), format!("/api/books/{b}"), "/api/books".into(), "/api/overview".into(), format!("/api/shelves/{s}"), format!("/api/books/{b}/diary")] {
+        let (s, v) = looks.get(&a);
+        let v = v.to_string();
+        assert!(s == 200 && !["Zenobia", "333 777", "Riservata", "\"persona\"", "persona_id"].iter().any(|w| v.contains(w)), "{a}: {v}");
+    }
+    // a label opens its page, for who looks too
+    assert_eq!(looks.get(&format!("/api/codes?c=LIB-{b}")).1["id"], b);
+    assert_eq!(looks.get(&format!("/api/codes?c=POS-{s}")).1["id"], s);
+    // who manages the library has them, but takes no file of the history away
+    assert_eq!(manages.get(&format!("/api/people/{p}")).1["contatti"], "333 777");
+    assert_eq!(manages.get(&format!("/api/codes?c=TES-{p}")).1["tipo"], "persona");
+    assert_eq!(manages.get("/api/export/loans").0, 403);
+}
+
+#[test]
+fn a_square_code_opens_the_page_from_home() {
+    let (app, _dir) = library(18484);
+    let s = ask(&app, "POST", "/api/shelves", json!({ "scaffale": "A" }))["id"].clone();
+    let of = |app: &App| match app.handle(Req::new("GET", "/api/labels?cosa=scaffali&misura=50x25&codice=qr", vec![])) { Reply::File { bytes, .. } => bytes.len(), _ => panic!("no label") };
+    let shut = of(&app);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    assert!(of(&app) > shut, "with the network on there is an address in it");
+    // what is in it opens here too
+    let url = format!("{}#/c/POS-{s}", ask(&app, "GET", "/api/net", Value::Null)["indirizzi"][0].as_str().unwrap());
+    assert_eq!(ask(&app, "GET", &format!("/api/codes?c={}", url.replace(':', "%3A").replace('/', "%2F").replace('#', "%23")), Value::Null)["id"], s);
+}
+
+#[test]
 fn the_same_phone_does_not_become_two() {
     let (app, _dir) = library(18479);
     ask(&app, "PUT", "/api/net", json!({ "accesa": true, "password": "lunga abbastanza" }));
@@ -309,14 +357,14 @@ fn a_byte_now_and_then_does_not_hold_the_place() {
 
 #[test]
 fn tags_fields_and_attachments_are_for_the_owner() {
-    let (app, _dir) = library(18483);
+    let (app, _dir) = library(18499);
     ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
     if alone(&app) { return; }
     let f = ask(&app, "POST", "/api/fields", json!({ "nome": "Pagato", "tipo": "testo" }))["id"].clone();
     let k = ask(&app, "POST", "/api/types", json!({ "nome": "Francobollo" }))["codice"].clone();
     for (t, v) in [("Alfa", "tantissimo"), ("Beta", "poco")] { ask(&app, "POST", "/api/books", json!({ "titolo": t, "tipo_media": k, "tag": [format!("Segreto di {t}")], "campi": { f.to_string(): v } })); }
     let Reply::Json(201, a) = app.handle(Req::new("POST", "/api/books/1/attachments?nome=scontrino.txt", b"ciao".to_vec())) else { panic!() };
-    let p = invited(&app, 18483, false);
+    let p = invited(&app, 18499, false);
     for g in ["/api/books", "/api/books/1", "/api/overview", "/api/options", "/api/types"] {
         let (s, v) = p.get(g);
         let said = v.to_string();

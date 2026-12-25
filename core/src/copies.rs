@@ -99,10 +99,10 @@ fn rotate(app: &App, c: &Connection) {
 fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     let mut st = c.prepare("SELECT copertina FROM libri WHERE copertina IS NOT NULL")?;
     for n in st.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
-    // the copies of the first versions have neither photographs nor archives nor attachments
-    for t in ["foto", "archivio_file", "allegati"] {
+    // the copies of the first versions have neither photographs, nor archives, nor attachments, nor people
+    for (t, k) in [("foto", "file"), ("archivio_file", "file"), ("allegati", "file"), ("persone", "foto")] {
         if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?", [t], |r| r.get::<_, i64>(0))? == 0 { continue; }
-        for n in c.prepare(&format!("SELECT file FROM {t}"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+        for n in c.prepare(&format!("SELECT {k} FROM {t} WHERE {k} IS NOT NULL"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     }
     Ok(())
 }

@@ -68,6 +68,8 @@ fn update(c: &Connection, from: i64) -> Res<()> {
     for t in &had { tx.execute_batch(&format!("ALTER TABLE \"{t}\" RENAME TO \"prima_{t}\""))?; }
     tx.execute_batch(include_str!("schema.sql"))?;
     for t in texts(&tx, tables)?.iter().filter(|t| had.contains(t)) {
+        // the places become a tree: their names alone would not say who stands inside whom
+        if from < 6 && t == "posizioni" { crate::places::convert(&tx)?; continue; }
         let cols = |t: &str| texts(&tx, &format!("SELECT name FROM pragma_table_info('{t}')"));
         let before = cols(&format!("prima_{t}"))?;
         let both = cols(t)?.into_iter().filter(|x| before.contains(x)).collect::<Vec<_>>().join(", ");
@@ -90,6 +92,7 @@ fn update(c: &Connection, from: i64) -> Res<()> {
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
     crate::types::seed(&tx)?;
+    if from < 6 { crate::people::convert(&tx)?; }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;

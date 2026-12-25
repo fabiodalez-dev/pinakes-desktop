@@ -145,7 +145,9 @@ fn a_publisher_is_found_or_created_once() {
     let alone = new(&l, "publishers", json!({ "nome": "Sola" }));
     l.del(&format!("/api/publishers/{alone}"));
     let shelf = new(&l, "shelves", json!({ "scaffale": "A", "mensola": "1" }));
+    let case = l.get(&format!("/api/shelves/{shelf}"))["parent_id"].clone();
     l.del(&format!("/api/shelves/{shelf}"));
+    l.del(&format!("/api/shelves/{case}"));
     assert!(named(&l, "shelves", "").is_empty() && named(&l, "publishers", "sola").is_empty());
 }
 
