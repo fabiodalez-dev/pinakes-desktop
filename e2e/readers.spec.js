@@ -15,7 +15,7 @@ const link = async app => { const u = app.locator('dialog .indirizzo'); await ex
 
 test('who lives alone finds nothing to choose', async ({ app }) => {
   await app.open(`/libro/${dune}`);
-  await expect(app.locator('#chi select')).toHaveCount(0);
+  await expect(app.locator('#lettore select')).toHaveCount(0);
   await expect(app.getByRole('button', { name: 'Chi lo vede' })).toHaveCount(0);
 });
 
@@ -65,7 +65,7 @@ test('invited by name: some titles are not there, the rest is read and voted for
   await app.locator('#lettori').getByRole('button', { name: 'Invita' }).click();
   const url = await link(app), p = await phone(browser);
   await p.goto(url);
-  await expect(p.locator('#chi')).toHaveText('Anna');
+  await expect(p.locator('#lettore')).toHaveText('Anna');
   await app.toast('È entrato: iPhone');
   await expect(p.locator('.volume')).toHaveCount(1);
   await p.locator('.volume a').click();
@@ -108,7 +108,7 @@ test('invited by name: some titles are not there, the rest is read and voted for
   await app.locator('#lettori').getByRole('button', { name: 'Elimina Anna' }).click();
   await app.locator('dialog').getByRole('button', { name: 'Elimina' }).click();
   await expect(app.locator('#lettori')).toHaveCount(0);
-  await expect(app.locator('#chi select')).toHaveCount(0);
+  await expect(app.locator('#lettore select')).toHaveCount(0);
   await p.goto('about:blank'); await p.goto(door);
   await expect(p.locator('main')).toContainText('inquadra il codice');
   await p.context().close();

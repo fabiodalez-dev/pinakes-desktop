@@ -375,8 +375,8 @@ fn shown(app: &App, g: &Guest, p: &[&str], v: &str) -> bool {
 
 /// The only door from the network to the library.
 fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
-    let path = r.path.clone();
-    let p: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    let asked = Req { method: String::new(), path: r.path.clone(), query: HashMap::new(), body: vec![] };
+    let Some(p) = asked.parts() else { return Reply::Json(404, json!({ "error": gone().msg })) };
     let no = || Reply::Json(403, json!({ "error": Error::new(403, "Questo si fa solo dal computer della biblioteca.").msg }));
     match (r.method.as_str(), &p[..]) {
         ("GET", ["settings"]) => return Reply::Json(200, settings(app, g)),
@@ -387,7 +387,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
-        (_, ["readers", ..] | ["books", _, "hidden"]) => return no(),
+        (_, ["readers", ..] | ["books", _, "hidden", ..]) => return no(),
         _ => {}
     }
     // from here on the library is as this person sees it
@@ -429,9 +429,11 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     };
     let lends = g.lends() && match (r.method.as_str(), &p[..]) {
         ("GET", ["loans"] | ["loans", "people"] | ["people"] | ["owned"]) | ("POST", ["loans"] | ["desk"] | ["people"]) => true,
-        // a mistake of today is taken back; the history is of who keeps the library
-        ("DELETE", ["loans", id]) => app.db().query_row("SELECT data_restituzione IS NULL AND data_prestito >= date('now', '-1 day') FROM prestiti WHERE id = ?", [id], |r| r.get(0)).unwrap_or(false),
-        ("GET" | "PUT", ["people", id]) | ("PUT", ["loans", id]) | ("POST", ["loans", id, "return" | "reopen"]) => id.parse::<i64>().is_ok(),
+        // a mistake of their own of a moment ago is taken back; the history is of who keeps the library. The hour and the
+        // hand are written by the library, never by who asks
+        ("DELETE", ["loans", id]) => app.db().query_row("SELECT data_restituzione IS NULL AND created_at >= datetime('now', '-1 day') FROM prestiti WHERE id = ? AND lettore_id = ?", rusqlite::params![id, g.who().id], |r| r.get(0)).unwrap_or(false),
+        ("POST", ["loans", id, "reopen"]) => app.db().query_row("SELECT data_restituzione IS NULL OR chiuso_il >= datetime('now', '-1 day') FROM prestiti WHERE id = ?", [id], |r| r.get(0)).unwrap_or(false),
+        ("GET" | "PUT", ["people", id]) | ("PUT", ["loans", id]) | ("POST", ["loans", id, "return"]) => id.parse::<i64>().is_ok(),
         _ => false,
     };
     if !(looks || own || lends) || r.q("cestino") == "1" { return no(); }

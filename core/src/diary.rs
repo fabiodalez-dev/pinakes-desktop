@@ -151,7 +151,7 @@ pub fn photo(app: &App, book: i64, loan: Option<i64>, when: &str, words: &str, b
     std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?, &img)?;
     let c = app.db();
     let words = Some(text::trim(words)).filter(|s| !s.is_empty());
-    if let Err(e) = c.execute("INSERT INTO foto (libro_id, prestito_id, momento, file, didascalia) VALUES (?,?,?,?,?)", params![book, loan, when, name, words]) {
+    if let Err(e) = c.execute("INSERT INTO main.foto (libro_id, prestito_id, momento, file, didascalia) VALUES (?,?,?,?,?)", params![book, loan, when, name, words]) {
         let _ = std::fs::remove_file(&file);
         return Err(e.into());
     }

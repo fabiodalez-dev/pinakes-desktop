@@ -67,7 +67,7 @@ pub fn one(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Result<Option<Bo
     // the age of the country of the reader; that of another one would mean something else
     let ages = list(&d["release_dates"]["results"]).filter(|r| r["iso_3166_1"] == land).flat_map(|r| list(&r["release_dates"])).map(|r| s(&r["certification"]));
     let ages = ages.chain(list(&d["content_ratings"]["results"]).filter(|r| r["iso_3166_1"] == land).map(|r| s(&r["rating"])));
-    put(&mut b, "classificazione_eta", ages.filter(|a| !a.is_empty()).take(1).collect::<String>());
+    put(&mut b, "classificazione_eta", ages.filter(|a| !a.is_empty()).take(1).map(|a| if land == "IT" && a == "T" { "T (per tutti)" } else { a }).collect::<String>());
     let mut plot = s(&d["overview"]).to_string();
     if plot.is_empty() && say != "en-US" {
         plot = ask(web, &format!("/{which}?language=en-US"), key).ok().flatten().map(|d| s(&d["overview"]).to_string()).unwrap_or_default();

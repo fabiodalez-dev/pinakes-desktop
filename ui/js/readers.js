@@ -51,7 +51,7 @@ export async function chooser(el) {
   if (!items.length) return put(el, '');
   put(el, h`<label><span class="sr">${t('Chi usa la biblioteca adesso')}</span><select>${[[0, keeper(await get('/settings'))], ...items.map(p => [p.id, p.nome])].map(([k, l]) => h`<option value="${k}" ${k === (ora ?? 0) ? h`selected` : ''}>${l}</option>`)}</select></label>`);
   $('select', el).onchange = async e => {
-    try { await api('PUT', '/readers/now', { id: +e.target.value || null }); await restart(); $('#chi select')?.focus(); } catch (x) { fail(x); render(); }
+    try { await api('PUT', '/readers/now', { id: +e.target.value || null }); await restart(); $('#lettore select')?.focus(); } catch (x) { fail(x); render(); }
   };
 }
 
@@ -60,7 +60,7 @@ export async function whoSees(b) {
   const { items } = await get(`/books/${b.id}/hidden`), limited = items.filter(p => p.livello !== 'gestisce');
   const r = await ask({
     title: t('Chi lo vede'),
-    body: h`<p>${t('Il titolo non compare sui telefoni delle persone non selezionate: né nelle ricerche, né nei totali, né nei prestiti.')}</p>${items.map(p => p.livello === 'gestisce' ? h`<p>${t('{p}: nessun limite.', { p: p.nome })}</p>` : h`${checkbox('p' + p.id, p.nome, !p.nascosto)}${p.per_eta ? h`<small>${t('Nascosto per l’età consigliata.')}</small>` : p.per_tag ? h`<small>${t('Nascosto dal tag «{t}».', { t: p.per_tag })}</small>` : ''}`)}`,
+    body: h`<p>${t('Il titolo non compare sui telefoni delle persone non selezionate: né nelle ricerche, né nei totali, né nei prestiti.')}</p>${items.map(p => p.livello === 'gestisce' ? h`<p>${t('{p}: nessun limite.', { p: p.nome })}</p>` : h`${checkbox('p' + p.id, p.nome, !p.nascosto)}${p.per_eta ? h`<small>${(p.eta_ignota ? t('Nascosto: la classificazione d’età non è riconosciuta.') : t('Nascosto per l’età consigliata.'))}</small>` : p.per_tag ? h`<small>${t('Nascosto dal tag «{t}».', { t: p.per_tag })}</small>` : ''}`)}`,
     submit: v => api('PUT', `/books/${b.id}/hidden`, { lettori: limited.filter(p => !v['p' + p.id]).map(p => p.id) }),
   });
   if (r) toast(t('Salvato.'));

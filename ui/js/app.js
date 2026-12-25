@@ -145,11 +145,11 @@ const looks = p => p === '/catalogo' || p.startsWith('/catalogo/') || p.startsWi
 const allowed = p => !inside.looks || looks(p) || inside.lends && /^\/(prestiti|persone|banco)(\/|$)/.test(p);
 function area() {
   put($('#area'), h`<button type="button" class="b" id="indietro" hidden aria-label="${t('Indietro')}" title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
-    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form><div id="chi"></div>
+    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form><div id="lettore"></div>
     <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>${inside.is ? h`<button type="button" class="b ico" id="esci" aria-label="${t('Esci dalla biblioteca')}" title="${t('Esci dalla biblioteca')}">${icon('esci')}</button>` : ''}`);
   $('#indietro').onclick = back;
   $('#aree').hidden = inside.looks && !inside.lends;
-  chooser($('#chi')).catch(fail);
+  chooser($('#lettore')).catch(fail);
   $('#esci')?.addEventListener('click', () => api('POST', '/net/leave').then(() => location.reload(), fail));
   $$('#aree a').forEach(a => a.addEventListener('click', () => api('PUT', '/settings', { area: a.dataset.area }).catch(fail)));
   const form = $('#trova');

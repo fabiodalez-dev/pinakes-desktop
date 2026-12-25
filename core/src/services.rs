@@ -111,11 +111,11 @@ pub fn save_numbers(c: &Connection, id: i64, all: &Value) -> Res<()> {
         let new = match v.as_str().map(str::trim).unwrap_or("") { "" => None, t => Some(number(k, t).ok_or_else(wrong)?) };
         if was == new { continue; }
         match &new {
-            Some(n) => c.execute("INSERT INTO identificatori (libro_id, schema, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![id, k, n])?,
-            None => c.execute("DELETE FROM identificatori WHERE libro_id = ? AND schema = ?", params![id, k])?,
+            Some(n) => c.execute("INSERT INTO main.identificatori (libro_id, schema, valore) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET valore = excluded.valore", params![id, k, n])?,
+            None => c.execute("DELETE FROM main.identificatori WHERE libro_id = ? AND schema = ?", params![id, k])?,
         };
         // the votes were those of another film
-        if k == "imdb" && was.is_some() { c.execute("DELETE FROM valutazioni WHERE libro_id = ?", [id])?; }
+        if k == "imdb" && was.is_some() { c.execute("DELETE FROM main.valutazioni WHERE libro_id = ?", [id])?; }
     }
     Ok(())
 }
@@ -153,9 +153,9 @@ pub fn votes(c: &Connection, id: i64) -> Res<Vec<Value>> {
 }
 /// The votes read today take the place of those of before.
 pub fn save_votes(c: &Connection, id: i64, all: &[Vote]) -> Res<()> {
-    c.execute("DELETE FROM valutazioni WHERE libro_id = ?", [id])?;
+    c.execute("DELETE FROM main.valutazioni WHERE libro_id = ?", [id])?;
     for v in all {
-        c.execute("INSERT INTO valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, ?, ?, ?, ?, ?)", params![id, v.from, v.value, v.scale, v.count, crate::catalog::today()])?;
+        c.execute("INSERT INTO main.valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, ?, ?, ?, ?, ?)", params![id, v.from, v.value, v.scale, v.count, crate::catalog::today()])?;
     }
     Ok(())
 }

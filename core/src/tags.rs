@@ -34,19 +34,19 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
     let colour = b.get("colore").map(|v| v.as_str().unwrap_or(""));
     if colour.is_some_and(|v| !COLOURS.contains(&v)) { return bad(422, "Valore non valido.", "colore"); }
     Ok(match id {
-        Some(i) => { c.execute("UPDATE tag SET nome = coalesce(?, nome), colore = coalesce(?, colore) WHERE id = ?", params![name, colour, i])?; i }
-        None => { c.execute("INSERT INTO tag (nome, colore) VALUES (?, ?)", params![name, colour.unwrap_or(COLOURS[0])])?; c.last_insert_rowid() }
+        Some(i) => { c.execute("UPDATE main.tag SET nome = coalesce(?, nome), colore = coalesce(?, colore) WHERE id = ?", params![name, colour, i])?; i }
+        None => { c.execute("INSERT INTO main.tag (nome, colore) VALUES (?, ?)", params![name, colour.unwrap_or(COLOURS[0])])?; c.last_insert_rowid() }
     })
 }
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
-    if c.execute("DELETE FROM tag WHERE id = ?", [id])? == 0 { Err(missing()) } else { Ok(()) }
+    if c.execute("DELETE FROM main.tag WHERE id = ?", [id])? == 0 { Err(missing()) } else { Ok(()) }
 }
 /// Makes one tag of several: the items of the others take the one kept.
 pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<()> {
     one(c, keep)?;
     if others.is_empty() || others.contains(&keep) { return Err(Error::new(422, "Scegli almeno due tag da unire.")); }
     for o in others {
-        c.execute("INSERT OR IGNORE INTO libri_tag SELECT libro_id, ? FROM libri_tag WHERE tag_id = ?", [keep, *o])?;
+        c.execute("INSERT OR IGNORE INTO main.libri_tag SELECT libro_id, ? FROM libri_tag WHERE tag_id = ?", [keep, *o])?;
         // from whom it kept things it still does
         c.execute("INSERT OR IGNORE INTO nascosti_tag SELECT lettore_id, ? FROM nascosti_tag WHERE tag_id = ?", [keep, *o])?;
         delete(c, *o)?;
@@ -65,17 +65,17 @@ pub fn put(c: &Connection, book: i64, all: &Value) -> Res<()> {
                 match called(c, &n)? { Some(i) => i, None => save(c, None, &json!({ "nome": n }))? }
             }
         };
-        c.execute("INSERT OR IGNORE INTO libri_tag (libro_id, tag_id) VALUES (?, ?)", [book, id])?;
+        c.execute("INSERT OR IGNORE INTO main.libri_tag (libro_id, tag_id) VALUES (?, ?)", [book, id])?;
     }
     Ok(())
 }
 pub fn take(c: &Connection, book: i64, ids: &[i64]) -> Res<()> {
-    for i in ids { c.execute("DELETE FROM libri_tag WHERE libro_id = ? AND tag_id = ?", [book, *i])?; }
+    for i in ids { c.execute("DELETE FROM main.libri_tag WHERE libro_id = ? AND tag_id = ?", [book, *i])?; }
     Ok(())
 }
 /// The tags of an item, all at once.
 pub fn set(c: &Connection, book: i64, all: &Value) -> Res<()> {
     catalog::get(c, book)?;
-    c.execute("DELETE FROM libri_tag WHERE libro_id = ?", [book])?;
+    c.execute("DELETE FROM main.libri_tag WHERE libro_id = ?", [book])?;
     put(c, book, all)
 }

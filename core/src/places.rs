@@ -35,7 +35,7 @@ pub fn down(c: &Connection, id: i64) -> Res<()> {
         let (kind, name): (String, String) = c.query_row("SELECT tipo, nome FROM posizioni WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let way = step(&above, &kind, &name);
         let [a, b, d] = &way.1;
-        c.execute("UPDATE posizioni SET percorso = ?, stanza = ?, scaffale = ?, mensola = ? WHERE id = ?", params![way.0, a, b, d, id])?;
+        c.execute("UPDATE main.posizioni SET percorso = ?, stanza = ?, scaffale = ?, mensola = ? WHERE id = ?", params![way.0, a, b, d, id])?;
         for k in c.prepare_cached("SELECT id FROM posizioni WHERE parent_id = ?")?.query_map([id], |r| r.get(0))? { left.push((k?, way.clone())); }
     }
     Ok(())
@@ -44,7 +44,7 @@ pub fn down(c: &Connection, id: i64) -> Res<()> {
 /// A file made by others: no ring, no bottomless well, and the ways are the ones the tree says.
 pub fn mend(c: &Connection) -> Res<()> {
     let lost = format!("id NOT IN (WITH RECURSIVE t(id, n) AS (SELECT id, 1 FROM posizioni WHERE parent_id IS NULL UNION ALL SELECT g.id, n + 1 FROM posizioni g JOIN t ON g.parent_id = t.id WHERE n < {DEEP}) SELECT id FROM t)");
-    c.execute_batch(&format!("UPDATE OR IGNORE posizioni SET parent_id = NULL WHERE {lost}; DELETE FROM posizioni WHERE {lost};"))?;
+    c.execute_batch(&format!("UPDATE OR IGNORE main.posizioni SET parent_id = NULL WHERE {lost}; DELETE FROM main.posizioni WHERE {lost};"))?;
     let tops: Vec<i64> = c.prepare("SELECT id FROM posizioni WHERE parent_id IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     tops.into_iter().try_for_each(|i| down(c, i))
 }
@@ -59,7 +59,7 @@ pub fn convert(c: &Connection) -> Res<()> {
     let (mut rooms, mut cases): (HashMap<String, i64>, HashMap<(String, String), i64>) = Default::default();
     let mut put = |id: i64, up: Option<i64>, kind: &str, name: &str, genre: Option<i64>, n: i64| -> Res<i64> {
         let id = if id > 0 { id } else { next += 1; next };
-        c.execute("INSERT INTO posizioni (id, parent_id, tipo, nome, genere_id, ordine) VALUES (?,?,?,?,?,?)", params![id, up, kind, name, genre, n])?;
+        c.execute("INSERT INTO main.posizioni (id, parent_id, tipo, nome, genere_id, ordine) VALUES (?,?,?,?,?,?)", params![id, up, kind, name, genre, n])?;
         Ok(id)
     };
     for p in &old {
@@ -109,7 +109,7 @@ fn clash<T>(r: rusqlite::Result<T>) -> Res<T> {
 }
 fn add(c: &Connection, up: Option<i64>, kind: &str, name: &str) -> Res<i64> {
     fits(c, up, 1)?;
-    clash(c.execute("INSERT INTO posizioni (parent_id, tipo, nome) VALUES (?, ?, ?)", params![up, kind, name]))?;
+    clash(c.execute("INSERT INTO main.posizioni (parent_id, tipo, nome) VALUES (?, ?, ?)", params![up, kind, name]))?;
     let id = c.last_insert_rowid();
     down(c, id)?;
     Ok(id)
@@ -148,7 +148,7 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
     let n = |k: &str| b[k].as_i64().or_else(|| b[k].as_str().and_then(|s| s.trim().parse().ok()));
     let id = if COLUMNS.iter().any(|k| b.get(*k).is_some()) || (old.is_none() && b.get("nome").is_none()) { by_columns(c, old.as_ref(), b)? } else { by_name(c, old.as_ref(), b, n("parent_id"))? };
     for k in ["genere_id", "ordine"] {
-        if b.get(k).is_some() { c.execute(&format!("UPDATE posizioni SET {k} = coalesce(?, CASE '{k}' WHEN 'ordine' THEN 0 END) WHERE id = ?"), params![n(k), id])?; }
+        if b.get(k).is_some() { c.execute(&format!("UPDATE main.posizioni SET {k} = coalesce(?, CASE '{k}' WHEN 'ordine' THEN 0 END) WHERE id = ?"), params![n(k), id])?; }
     }
     Ok(id)
 }
@@ -166,7 +166,7 @@ fn by_name(c: &Connection, old: Option<&Value>, b: &Value, up: Option<i64>) -> R
     }
     let Some(i) = own else { return add(c, up, kind, &name) };
     fits(c, up, height(c, i)?)?;
-    clash(c.execute("UPDATE posizioni SET parent_id = ?, tipo = ?, nome = ? WHERE id = ?", params![up, kind, name, i]))?;
+    clash(c.execute("UPDATE main.posizioni SET parent_id = ?, tipo = ?, nome = ? WHERE id = ?", params![up, kind, name, i]))?;
     down(c, i)?;
     Ok(i)
 }
@@ -186,29 +186,29 @@ fn by_columns(c: &Connection, old: Option<&Value>, b: &Value) -> Res<i64> {
     let own = std::mem::take(&mut n[k]);
     let up = o["parent_id"].as_i64();
     // out of the way while the new way is looked for, or it would be found as its own bookcase
-    c.execute("UPDATE posizioni SET nome = char(31) || id, percorso = '', stanza = char(31), scaffale = char(31) || id, mensola = char(31) WHERE id = ?", [id])?;
+    c.execute("UPDATE main.posizioni SET nome = char(31) || id, percorso = '', stanza = char(31), scaffale = char(31) || id, mensola = char(31) WHERE id = ?", [id])?;
     let to = find(c, &n)?;
     if let Some(t) = to { if within(c, id, t)? { return Err(bad("Un posto non può stare dentro sé stesso.", "stanza")); } }
     // a bookcase that becomes one of its own shelves leaves the others to the new one
-    if o["tipo"] == "scaffale" && k == 2 { clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![to, id]))?; }
+    if o["tipo"] == "scaffale" && k == 2 { clash(c.execute("UPDATE main.posizioni SET parent_id = ? WHERE parent_id = ?", params![to, id]))?; }
     let bare = "NOT EXISTS (SELECT 1 FROM libri WHERE posizione_id = p.id) AND NOT EXISTS (SELECT 1 FROM copie WHERE posizione_id = p.id) AND p.genere_id IS NULL";
     // a shelf that becomes the bookcase it stood in takes the place of one that only held its name
     if k == 1 {
         if let Some(t) = c.query_row(&format!("SELECT id FROM posizioni p WHERE parent_id IS ? AND tipo = 'scaffale' AND nome = ? AND id = ? AND {bare}"), params![to, own, up], |r| r.get::<_, i64>(0)).optional()? {
-            c.execute("UPDATE posizioni SET parent_id = ? WHERE id = ?", params![to, id])?;
-            clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![id, t]))?;
-            c.execute("DELETE FROM posizioni WHERE id = ?", [t])?;
+            c.execute("UPDATE main.posizioni SET parent_id = ? WHERE id = ?", params![to, id])?;
+            clash(c.execute("UPDATE main.posizioni SET parent_id = ? WHERE parent_id = ?", params![id, t]))?;
+            c.execute("DELETE FROM main.posizioni WHERE id = ?", [t])?;
         }
     }
     fits(c, to, height(c, id)?)?;
-    clash(c.execute("UPDATE posizioni SET parent_id = ?, tipo = ?, nome = ? WHERE id = ?", params![to, COLUMNS[k], own, id]))?;
+    clash(c.execute("UPDATE main.posizioni SET parent_id = ?, tipo = ?, nome = ? WHERE id = ?", params![to, COLUMNS[k], own, id]))?;
     down(c, id)?;
     if let Some(t) = to { down(c, t)?; }
     // a room or a bookcase that was there only for this one goes with its old name
     let mut at = up;
     while let Some(p) = at {
         at = c.query_row("SELECT parent_id FROM posizioni WHERE id = ?", [p], |r| r.get(0)).optional()?.flatten();
-        if c.execute(&format!("DELETE FROM posizioni AS p WHERE id = ? AND tipo IN ('stanza', 'scaffale') AND NOT EXISTS (SELECT 1 FROM posizioni x WHERE x.parent_id = p.id) AND {bare}"), [p])? == 0 { break; }
+        if c.execute(&format!("DELETE FROM main.posizioni AS p WHERE id = ? AND tipo IN ('stanza', 'scaffale') AND NOT EXISTS (SELECT 1 FROM posizioni x WHERE x.parent_id = p.id) AND {bare}"), [p])? == 0 { break; }
     }
     Ok(id)
 }
@@ -217,8 +217,8 @@ fn by_columns(c: &Connection, old: Option<&Value>, b: &Value) -> Res<i64> {
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
     let up = entity_get(c, "shelves", id)?["parent_id"].as_i64();
     let kids: Vec<i64> = c.prepare("SELECT id FROM posizioni WHERE parent_id = ?")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Qui dentro c’è un posto con lo stesso nome di uno accanto: cambiane uno, poi elimina."))?;
-    c.execute("DELETE FROM posizioni WHERE id = ?", [id])?;
+    clash(c.execute("UPDATE main.posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Qui dentro c’è un posto con lo stesso nome di uno accanto: cambiane uno, poi elimina."))?;
+    c.execute("DELETE FROM main.posizioni WHERE id = ?", [id])?;
     kids.into_iter().try_for_each(|k| down(c, k))
 }
 
@@ -228,7 +228,7 @@ pub fn merge(c: &Connection, keep: i64, o: i64) -> Res<()> {
     fits(c, Some(keep), height(c, o)? - 1)?;
     for k in rows(c, "SELECT a.id AS da, b.id AS a FROM posizioni a JOIN posizioni b ON b.nome = a.nome AND b.tipo = a.tipo AND b.parent_id = ?1 WHERE a.parent_id = ?2 AND b.id <> ?2", &[Sql::Integer(keep), Sql::Integer(o)])? { merge(c, k["a"].as_i64().unwrap_or(0), k["da"].as_i64().unwrap_or(0))?; }
     for t in ["libri", "copie"] { c.execute(&format!("UPDATE main.{t} SET posizione_id = ? WHERE posizione_id = ?"), [keep, o])?; }
-    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", [keep, o]))?;
-    c.execute("DELETE FROM posizioni WHERE id = ?", [o])?;
+    clash(c.execute("UPDATE main.posizioni SET parent_id = ? WHERE parent_id = ?", [keep, o]))?;
+    c.execute("DELETE FROM main.posizioni WHERE id = ?", [o])?;
     down(c, keep)
 }

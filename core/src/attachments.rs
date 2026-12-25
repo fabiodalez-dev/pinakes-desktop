@@ -28,7 +28,7 @@ pub fn add(app: &App, book: i64, name: &str, bytes: &[u8]) -> Res<Value> {
     let file = archives::keep(app, &format!("d{book}"), "dat", bytes)?;
     let c = app.db();
     let said = Some(archives::said(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "file".into());
-    match c.execute("INSERT INTO allegati (libro_id, file, nome, dimensione) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT count(*) FROM allegati WHERE libro_id = ?1) < ?5", params![book, file, said, bytes.len() as i64, MOST]) {
+    match c.execute("INSERT INTO main.allegati (libro_id, file, nome, dimensione) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT count(*) FROM allegati WHERE libro_id = ?1) < ?5", params![book, file, said, bytes.len() as i64, MOST]) {
         Ok(1) => one(&c, c.last_insert_rowid()),
         r => {
             let _ = std::fs::remove_file(app.dir.join("copertine").join(&file));
@@ -44,7 +44,7 @@ pub fn rename(c: &Connection, id: i64, name: &str) -> Res<()> {
     if let Some((_, e)) = old["nome"].as_str().and_then(|n| n.rsplit_once('.')) {
         if !new.to_lowercase().ends_with(&format!(".{}", e.to_lowercase())) { new = format!("{new}.{e}"); }
     }
-    c.execute("UPDATE allegati SET nome = ? WHERE id = ?", params![new, id])?;
+    c.execute("UPDATE main.allegati SET nome = ? WHERE id = ?", params![new, id])?;
     Ok(())
 }
 /// The file with the name it came with, for whoever saves it.

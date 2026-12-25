@@ -374,7 +374,7 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
 }
 
 pub fn route(app: &App, r: &Req) -> Res<Reply> {
-    let p: Vec<&str> = r.path.trim_matches('/').split('/').skip(1).collect();
+    let p = r.parts().ok_or_else(not_found)?;
     let m = r.method.as_str();
     match (m, p.as_slice()) {
         // ---- books
@@ -529,7 +529,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["books", id, "photos"]) => Ok(Reply::Json(201, diary::photo(app, num(id)?, r.q("prestito").parse().ok(), r.q("momento"), r.q("didascalia"), &r.body)?)),
         ("PUT", ["photos", id]) => {
             let (id, b) = (num(id)?, r.json()?);
-            tx(app, |c| { diary::one(c, "foto", id)?; Ok(c.execute("UPDATE foto SET didascalia = ? WHERE id = ?", params![b["didascalia"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty()), id])?) })?;
+            tx(app, |c| { diary::one(c, "foto", id)?; Ok(c.execute("UPDATE main.foto SET didascalia = ? WHERE id = ?", params![b["didascalia"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty()), id])?) })?;
             ok(json!({}))
         }
         ("DELETE", ["photos", id]) => {
@@ -614,7 +614,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("POST", ["loans", id, "reopen"]) => { let id = num(id)?; tx(app, |c| desk::reopen(c, id))?; ok(json!({})) }
         ("DELETE", ["loans", id]) => {
-            let n = tx(app, |c| Ok(c.execute("DELETE FROM prestiti WHERE id = ?", [num(id)?])?))?;
+            let n = tx(app, |c| Ok(c.execute("DELETE FROM main.prestiti WHERE id = ?", [num(id)?])?))?;
             if n == 0 { Err(not_found()) } else { ok(json!({})) }
         }
         // ---- people
@@ -814,7 +814,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let b = r.json()?;
             tx(app, |c| {
                 for (n, i) in b["ids"].as_array().into_iter().flatten().enumerate() {
-                    c.execute("UPDATE posizioni SET ordine = ? WHERE id = ?", params![n as i64 + 1, i.as_i64()])?;
+                    c.execute("UPDATE main.posizioni SET ordine = ? WHERE id = ?", params![n as i64 + 1, i.as_i64()])?;
                 }
                 Ok(())
             })?;

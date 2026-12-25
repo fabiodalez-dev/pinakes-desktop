@@ -95,7 +95,11 @@ fn update(c: &Connection, from: i64) -> Res<()> {
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
     crate::types::seed(&tx)?;
-    if from < 7 { crate::people::convert(&tx)?; }
+    if from < 7 {
+        // nobody wrote down when: today would be a lie
+        tx.execute_batch("UPDATE prestiti SET created_at = NULL")?;
+        crate::people::convert(&tx)?;
+    }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;

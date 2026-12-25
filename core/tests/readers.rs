@@ -83,9 +83,28 @@ fn a_person_has_a_name_a_level_and_an_age() {
 
 #[test]
 fn an_age_is_read_in_every_way_it_is_written() {
-    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("VM14", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("T", Some(0)), ("per tutti", Some(0)), ("R", Some(17)), ("PEGI 7", Some(7)), ("", None), ("boh", None)] {
+    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("PEGI 16", Some(16)), ("VM14", Some(14)), ("V.M. 14", Some(14)), ("14+", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("per tutti", Some(0)), ("T (per tutti)", Some(0)), ("Tous publics", Some(0)), ("R", Some(17)), ("Rated R for violence", Some(17)), ("PEGI 7", Some(7)),
+        ("T", Some(13)), ("ESRB: T", Some(13)), ("Teen", Some(13)), ("M", Some(17)), ("Mature 17+", Some(17)), ("AO", Some(18)), ("Adults only", Some(18)), ("TV-Y7", Some(7)), ("8-99", Some(8)), ("da 10 a 99 anni", Some(10)), ("U", Some(0)), ("E10+", Some(10)), ("", None), ("  ", None)] {
         assert_eq!(pinakes_core::readers::age(s), n, "{s}");
     }
+    // written, and not understood: nobody with an age may see it
+    for s in ["boh", "NR", "VM", "Unrated", "1980", "non adatto"] { assert_eq!(pinakes_core::readers::age(s), Some(pinakes_core::readers::UNREAD), "{s}"); }
+}
+
+#[test]
+fn a_classification_nobody_understands_hides_the_item_and_says_so() {
+    let l = lib();
+    let film = |t: &str, e: &str| l.book(json!({ "titolo": t, "tipo_media": "dvd", "classificazione_eta": e }));
+    let (odd, teen, none) = (film("Strano", "boh"), film("Ragazzi", "T"), film("Senza", ""));
+    let leo = person(&l, json!({ "nome": "Leo", "eta": 99 }));
+    let why = |b: i64| l.get(&format!("/api/books/{b}/hidden"))["items"][0].clone();
+    assert!(why(odd)["per_eta"] == 1 && why(odd)["eta_ignota"] == 1, "{}", why(odd));
+    assert!(why(teen)["per_eta"] == 0 && why(none)["per_eta"] == 0 && why(none)["eta_ignota"] == 0);
+    l.put(&format!("/api/readers/{leo}"), json!({ "eta": 12 }));
+    assert!(why(teen)["per_eta"] == 1 && why(teen)["eta_ignota"] == 0, "{}", why(teen));
+    // with no age written for the person, no classification hides anything
+    l.put(&format!("/api/readers/{leo}"), json!({ "eta": "" }));
+    assert!(why(odd)["per_eta"] == 0 && why(odd)["eta_ignota"] == 0);
 }
 
 #[test]
@@ -125,11 +144,11 @@ fn everybody_is_in_a_copy_and_comes_back() {
     assert_eq!(l.get(&format!("/api/books/{a}/diary"))["letture"].as_array().unwrap().len(), 1);
 }
 
-/// A view takes no changes: whoever writes in one of these four has to name the real table, or the first person of the
+/// A view takes no changes: whoever writes in one of these has to name the real table, or the first person of the
 /// house who is not its keeper finds an error.
 #[test]
 fn who_writes_names_the_real_table() {
-    let re = regex::Regex::new(r"(?i)\b(?:UPDATE(?: OR \w+)?|(?:INSERT|REPLACE)(?: OR \w+)? INTO|DELETE FROM) +(libri|letture|sedute|appunti)\b[ (]").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(?:UPDATE(?: OR \w+)?|(?:INSERT|REPLACE)(?: OR \w+)? INTO|DELETE FROM) +(libri|letture|sedute|appunti|autori|editori|generi|collane|posizioni|raccolte|tag|copie|prestiti|foto|allegati|campi_valori|identificatori|valutazioni|libri_autori|libri_editori|libri_collane|libri_tag|raccolte_libri)\b[ (]").unwrap();
     for f in std::fs::read_dir("src").unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs") && f.file_name() != "db.rs") {
         for (n, l) in std::fs::read_to_string(f.path()).unwrap().lines().enumerate() {
             assert!(!re.is_match(l), "{}:{}: write main.{}", f.path().display(), n + 1, &re.captures(l).unwrap()[1]);

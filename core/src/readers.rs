@@ -2,8 +2,9 @@
 //! Who keeps the library is not in the table: what was here before anybody else came is theirs, where it always was.
 //!
 //! Whoever asks is remembered for the length of the request, and the connection shows the library as that person sees
-//! it: `libri`, `letture`, `sedute` and `appunti` become views of their own data, without the items kept from them.
-//! So everything that reads needs to know nothing of this. What writes in those four names the real table, `main.libri`:
+//! it: `libri`, `letture`, `sedute` and `appunti` become views of their own data, without the items kept from them. For
+//! who does not see everything the same happens to all that hangs from an item, and to the names known only through it.
+//! So everything that reads needs to know nothing of this. What writes in any of them names the real table, `main.libri`:
 //! one that forgets fails at once, because a view takes no changes.
 use crate::{catalog, db, text, App, Error, Res};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
@@ -41,18 +42,41 @@ pub(crate) fn wanted(c: &Connection) -> rusqlite::Result<Who> {
     if w.id != 0 { return Ok(w); }
     Ok(if c.prepare_cached("SELECT EXISTS (SELECT 1 FROM main.lettori)")?.query_row([], |r| r.get(0))? { OWNER } else { ALL })
 }
+type Joined = &'static [(&'static str, &'static str)];
+/// What can only be known through an item: (table, where it is joined to an item, whether these stand one under another).
+/// For who does not see every item there are only those of an item they see, and what these are in.
+const THROUGH: [(&str, Joined, bool); 7] = [
+    ("autori", &[("libri_autori", "autore_id")], false), ("editori", &[("libri_editori", "editore_id")], false), ("raccolte", &[("raccolte_libri", "raccolta_id")], false), ("tag", &[("libri_tag", "tag_id")], false),
+    ("generi", &[("libri", "genere_id")], true), ("collane", &[("libri", "collana_id"), ("libri_collane", "collana_id")], true), ("posizioni", &[("libri", "posizione_id"), ("copie", "posizione_id")], true),
+];
+
 /// Gives the connection the eyes of a person.
 pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
-    let mut sql: String = ["libri", "letture", "sedute", "appunti"].iter().map(|t| format!("DROP VIEW IF EXISTS temp.{t};")).collect();
+    let had: Vec<String> = c.prepare("SELECT name FROM temp.sqlite_master WHERE type = 'view'")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut sql: String = had.iter().map(|t| format!("DROP VIEW temp.{t};")).collect();
+    let limited = w.id > 0 && w.limited;
     if w.id >= 0 {
         let i = if w.id == 0 { "NULL".into() } else { w.id.to_string() };
-        for t in ["letture", "sedute", "appunti"] { sql += &format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} WHERE lettore_id IS {i};"); }
+        for t in ["letture", "sedute", "appunti"] { sql += &format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} WHERE lettore_id IS {i}{};", if limited { " AND libro_id IN (SELECT id FROM libri)" } else { "" }); }
     }
     if w.id > 0 {
         let cols: Vec<String> = c.prepare("SELECT name FROM pragma_table_info('libri', 'main')")?.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?.into_iter()
             .map(|k| match OWN.iter().find(|x| x.0 == k) { None => format!("l.{k}"), Some((_, "")) => format!("p.{k}"), Some((_, d)) => format!("coalesce(p.{k}, {d}) AS {k}") }).collect();
         let hidden = if w.limited { format!("WHERE NOT EXISTS (SELECT 1 FROM main.nascosti n WHERE n.lettore_id = {0} AND n.libro_id = l.id) AND NOT EXISTS (SELECT 1 FROM main.nascosti_tag n JOIN main.libri_tag t ON t.tag_id = n.tag_id WHERE n.lettore_id = {0} AND t.libro_id = l.id) AND coalesce(eta(l.classificazione_eta) <= (SELECT eta FROM main.lettori WHERE id = {0}), 1)", w.id) } else { String::new() };
         sql += &format!("CREATE TEMP VIEW libri AS SELECT {} FROM main.libri l LEFT JOIN main.personali p ON p.lettore_id = {} AND p.libro_id = l.id {hidden};", cols.join(", "), w.id);
+    }
+    if limited {
+        // whatever is of an item goes with it, also in the tables of tomorrow; those of the people of the house are above
+        let of: Vec<String> = c.prepare("SELECT m.name FROM main.sqlite_master m JOIN pragma_table_info(m.name, 'main') t ON t.name = 'libro_id' WHERE m.type = 'table'")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        for t in of.iter().filter(|t| !["letture", "sedute", "appunti", "personali", "nascosti"].contains(&t.as_str())) { sql += &format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE x.libro_id IS NULL OR EXISTS (SELECT 1 FROM libri l WHERE l.id = x.libro_id);"); }
+        // asked of one row at a time, by its number: a page of items asks for a few names, and does not go through all of them
+        for (t, from, tree) in THROUGH {
+            let is = if tree { "IN (SELECT id FROM s)" } else { "= x.id" };
+            let any: Vec<String> = from.iter().map(|(j, k)| if *j == "libri" { format!("EXISTS (SELECT 1 FROM libri l WHERE l.{k} {is} AND l.deleted_at IS NULL)") } else { format!("EXISTS (SELECT 1 FROM main.{j} j JOIN libri l ON l.id = j.libro_id WHERE j.{k} {is} AND l.deleted_at IS NULL)") }).collect();
+            let any = any.join(" OR ");
+            sql += &if tree { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE (WITH RECURSIVE s(id) AS (SELECT x.id UNION SELECT g.id FROM main.{t} g JOIN s ON g.parent_id = s.id) SELECT {any});") }
+                else { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE {any};") };
+        }
     }
     c.execute_batch(&sql)
 }
@@ -62,17 +86,32 @@ pub(crate) fn views(c: &Connection) -> rusqlite::Result<Option<Who>> {
     if c.query_row("SELECT EXISTS (SELECT 1 FROM temp.sqlite_master WHERE type = 'view')", [], |r| r.get(0))? { wanted(c).map(Some) } else { Ok(None) }
 }
 
-/// The age a classification asks for: the number written in it, or the one its letters stand for. Nothing when it says none.
+/// What a classification that is written and cannot be read asks for: more than any person has.
+pub const UNREAD: i64 = 100;
+/// The age a classification asks for, also inside a longer text: the number written in it, or the one its letters stand
+/// for, the highest when there are more. Nothing when there is no classification.
 pub fn age(s: &str) -> Option<i64> {
-    let s = s.trim().to_uppercase();
-    if let Some(m) = re!(r"\d{1,2}").find(&s) { return m.as_str().parse().ok(); }
-    Some(match s.as_str() {
-        "G" | "U" | "T" | "E" | "TP" | "TV-G" | "TV-Y" | "EC" | "PER TUTTI" | "TOUS PUBLICS" => 0,
+    let s = text::fold(s).to_uppercase().replace("V.M.", "VM");
+    if s.trim().is_empty() { return None; }
+    let has = |w: &[&str]| w.iter().any(|w| s.contains(w));
+    // from 8 to 99: the first is the one that counts. A year or a number of minutes is not an age
+    let mut end = 0;
+    let numbers: Vec<i64> = re!(r"[0-9]+").find_iter(&s).filter_map(|m| {
+        let range = end > 0 && re!(r"\A[+]?\s*(?:-|–|A|TO|BIS|TIL|AL|ANS A)\s*\z").is_match(&s[end..m.start()]);
+        end = m.end();
+        m.as_str().parse().ok().filter(|n| *n <= 21 && !range)
+    }).collect();
+    if numbers.is_empty() && has(&["PER TUTTI", "TOUS PUBLICS", "EVERYONE", "ALL AGES", "OHNE ALTERSBESCHRANKUNG"]) { return Some(0); }
+    let words = s.split(|c: char| !c.is_alphanumeric() && c != '-').filter_map(|w| Some(match w {
+        "G" | "U" | "E" | "EC" | "TP" | "AL" | "TV-G" | "TV-Y" => 0,
         "PG" | "TV-PG" => 8,
-        "R" | "M" | "MA" | "TV-MA" => 17,
-        "AO" | "X" => 18,
+        // for a game it is thirteen, for an Italian film it is everybody: the one that shows less
+        "T" | "TEEN" => 13,
+        "R" | "M" | "MA" | "TV-MA" | "MATURE" => 17,
+        "AO" | "X" | "XXX" | "ADULTS" | "ADULTI" => 18,
         _ => return None,
-    })
+    }));
+    Some(numbers.into_iter().chain(words).max().unwrap_or(UNREAD))
 }
 
 fn bad(m: &str, field: &str) -> Error { Error::new(422, m).with(json!({ "field": field })) }
@@ -157,9 +196,9 @@ pub fn delete(c: &Connection, i: i64) -> Res<String> {
 /// For whom an item is not there: everybody with whether it is hidden, and why when it is not by hand.
 pub fn hidden(c: &Connection, book: i64) -> Res<Vec<Value>> {
     catalog::get(c, book)?;
-    catalog::rows(c, "SELECT r.id, r.nome, r.livello, EXISTS (SELECT 1 FROM nascosti n WHERE n.lettore_id = r.id AND n.libro_id = l.id) AS nascosto, \
+    catalog::rows(c, &format!("SELECT r.id, r.nome, r.livello, EXISTS (SELECT 1 FROM nascosti n WHERE n.lettore_id = r.id AND n.libro_id = l.id) AS nascosto, \
         (SELECT t.nome FROM nascosti_tag n JOIN libri_tag j ON j.tag_id = n.tag_id JOIN tag t ON t.id = j.tag_id WHERE n.lettore_id = r.id AND j.libro_id = l.id LIMIT 1) AS per_tag, \
-        coalesce(eta(l.classificazione_eta) > r.eta, 0) AS per_eta FROM lettori r JOIN main.libri l ON l.id = ? ORDER BY r.id", &[Sql::Integer(book)])
+        coalesce(eta(l.classificazione_eta) > r.eta, 0) AS per_eta, coalesce(eta(l.classificazione_eta) = {UNREAD} AND r.eta IS NOT NULL, 0) AS eta_ignota FROM lettori r JOIN main.libri l ON l.id = ? ORDER BY r.id"), &[Sql::Integer(book)])
 }
 /// The items of `ids` are not there for these people, and are for the others.
 pub fn hide(c: &Connection, ids: &[i64], people: &[i64]) -> Res<()> {

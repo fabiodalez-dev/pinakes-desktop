@@ -185,7 +185,9 @@ CREATE TABLE prestiti (
   data_prestito TEXT NOT NULL, data_scadenza TEXT CHECK (data_scadenza IS NULL OR data_scadenza >= data_prestito),
   data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT,
   -- how it was when it left and when it came back
-  stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT
+  stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT,
+  -- when it was written here and when it was closed, and by whom of the house: not to be changed by hand, unlike the days above
+  created_at TEXT DEFAULT (datetime('now')), chiuso_il TEXT, lettore_id INTEGER REFERENCES lettori(id) ON DELETE SET NULL
 );
 CREATE INDEX prestiti_libro ON prestiti(libro_id);
 CREATE INDEX prestiti_persona ON prestiti(persona_id);

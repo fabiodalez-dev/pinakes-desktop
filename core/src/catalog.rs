@@ -143,6 +143,7 @@ fn identifiers(b: &mut Map<String, Value>) -> Res<()> {
     Ok(())
 }
 
+/// Looked for among all of them: one this person does not see is still the same one, not a second with its name.
 pub fn author_id(c: &Connection, name: &str) -> Res<i64> {
     // A quoted name asks for that exact spelling, accents included.
     let exact = search::quoted_value(name);
@@ -151,13 +152,13 @@ pub fn author_id(c: &Connection, name: &str) -> Res<i64> {
         return Err(bad("Il nome dell'autore è obbligatorio.", "autori"));
     }
     let key = author_key(&n);
-    let mut st = c.prepare_cached("SELECT id, nome FROM autori WHERE chiave = ? ORDER BY nome = ? DESC, id")?;
+    let mut st = c.prepare_cached("SELECT id, nome FROM main.autori WHERE chiave = ? ORDER BY nome = ? DESC, id")?;
     let found: Vec<(i64, String)> = st.query_map([&key, &n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let hit = found.iter().find(|(_, f)| f.to_lowercase() == n.to_lowercase()).or(found.first().filter(|_| exact.is_none()));
     if let Some((id, _)) = hit {
         return Ok(*id);
     }
-    c.execute("INSERT INTO autori (nome, chiave) VALUES (?, ?)", [&n, &key])?;
+    c.execute("INSERT INTO main.autori (nome, chiave) VALUES (?, ?)", [&n, &key])?;
     Ok(c.last_insert_rowid())
 }
 
@@ -176,17 +177,17 @@ pub fn named_id(c: &Connection, table: &str, name: &str) -> Res<i64> {
     let tolerant = table == "editori" && quoted.is_none();
     let n = text::collapse(&quoted.unwrap_or(n));
     // the index finds the same name; only an unknown one is compared with all of them
-    if let Some(id) = c.prepare_cached(&format!("SELECT id FROM {table} WHERE nome = ?"))?.query_row([&n], |r| r.get(0)).optional()? {
+    if let Some(id) = c.prepare_cached(&format!("SELECT id FROM main.{table} WHERE nome = ?"))?.query_row([&n], |r| r.get(0)).optional()? {
         return Ok(id);
     }
     // NOCASE folds only ASCII; compare in Rust so "ÉDITIONS" finds "Éditions".
-    let mut st = c.prepare_cached(&format!("SELECT id, nome FROM {table}"))?;
+    let mut st = c.prepare_cached(&format!("SELECT id, nome FROM main.{table}"))?;
     let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let (low, plain) = (n.to_lowercase(), text::fold(&n));
     if let Some((id, _)) = rows.iter().find(|(_, x)| x.to_lowercase() == low).or_else(|| rows.iter().find(|(_, x)| tolerant && text::fold(x) == plain)) {
         return Ok(*id);
     }
-    c.execute(&format!("INSERT INTO {table} (nome) VALUES (?)"), [&n])?;
+    c.execute(&format!("INSERT INTO main.{table} (nome) VALUES (?)"), [&n])?;
     Ok(c.last_insert_rowid())
 }
 
@@ -239,6 +240,14 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         return Err(bad("Il titolo può avere al massimo 255 caratteri.", "titolo"));
     }
     identifiers(&mut b)?;
+    if crate::readers::who().limited {
+        // a code that is of an item kept from them is left out: a refusal would tell that the item is there
+        for k in ["isbn13", "isbn10", "ean"] {
+            if let Some(v) = b.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()) {
+                if c.query_row("SELECT EXISTS (SELECT 1 FROM main.libri m WHERE (m.isbn13 = ?1 OR m.isbn10 = ?1 OR m.ean = ?1) AND m.deleted_at IS NULL AND m.id NOT IN (SELECT id FROM libri))", [v], |r| r.get(0))? { b.insert(k.into(), Value::Null); }
+            }
+        }
+    }
     conflict(c, &b, id.unwrap_or(0))?;
     if let Some(l) = b.get("lingua").and_then(|v| v.as_str()) {
         let l = lang::normalize(l);
@@ -265,7 +274,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     if let Some(col) = b.remove("collana") {
         let i = id_or_name(c, &col, "collane")?;
         // a catalogue says how many issues a series has: that is what the missing ones are counted on
-        if let Some(n) = b.get("collana_volumi").and_then(Value::as_i64).filter(|n| (1..=9999).contains(n)) { c.execute("UPDATE collane SET volumi = ? WHERE id = ? AND volumi IS NULL", params![n, i])?; }
+        if let Some(n) = b.get("collana_volumi").and_then(Value::as_i64).filter(|n| (1..=9999).contains(n)) { c.execute("UPDATE main.collane SET volumi = ? WHERE id = ? AND volumi IS NULL", params![n, i])?; }
         b.insert("collana_id".into(), json!(i));
     }
     for (k, t) in [("genere_id", "generi"), ("posizione_id", "posizioni")] {
@@ -388,7 +397,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     };
     crate::readers::write(c, id, &own, own_vals)?;
     if let Some(a) = b.get("autori").and_then(|v| v.as_array()) {
-        c.execute("DELETE FROM libri_autori WHERE libro_id = ?", [id])?;
+        c.execute("DELETE FROM main.libri_autori WHERE libro_id = ?", [id])?;
         let mut seen: Vec<(i64, String)> = vec![];
         for (n, x) in a.iter().enumerate() {
             let role = x["ruolo"].as_str().unwrap_or("principale");
@@ -401,15 +410,15 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             if seen.iter().any(|(i, r)| *i == aid && (r == role || (creator(r) && creator(role)))) {
                 continue;
             }
-            c.execute("INSERT INTO libri_autori VALUES (?, ?, ?, ?)", params![id, aid, role, n as i64])?;
+            c.execute("INSERT INTO main.libri_autori VALUES (?, ?, ?, ?)", params![id, aid, role, n as i64])?;
             seen.push((aid, role.into()));
         }
     }
     if let Some(e) = b.get("editori").and_then(|v| v.as_array()) {
-        c.execute("DELETE FROM libri_editori WHERE libro_id = ?", [id])?;
+        c.execute("DELETE FROM main.libri_editori WHERE libro_id = ?", [id])?;
         for (n, x) in e.iter().enumerate() {
             if let Some(eid) = id_or_name(c, if x["id"].is_i64() { &x["id"] } else { x }, "editori")? {
-                c.execute("INSERT OR IGNORE INTO libri_editori VALUES (?, ?, ?)", params![id, eid, n as i64])?;
+                c.execute("INSERT OR IGNORE INTO main.libri_editori VALUES (?, ?, ?)", params![id, eid, n as i64])?;
             }
         }
     }
@@ -430,16 +439,16 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     if let Some(v) = b.get("campi").and_then(Value::as_object) { crate::fields::write(c, id, v)?; }
     if let Some(t) = b.get("tag").filter(|t| t.is_array()) { crate::tags::set(c, id, t)?; }
     if let Some(a) = b.get("altre_collane").and_then(|v| v.as_array()) {
-        c.execute("DELETE FROM libri_collane WHERE libro_id = ?", [id])?;
+        c.execute("DELETE FROM main.libri_collane WHERE libro_id = ?", [id])?;
         for x in a {
             let Some(s) = id_or_name(c, if x["id"].is_i64() { &x["id"] } else { x }, "collane")? else { continue };
-            c.execute("INSERT OR IGNORE INTO libri_collane VALUES (?, ?, ?)", params![id, s, x["numero_serie"].as_str().map(text::trim).filter(|s| !s.is_empty())])?;
+            c.execute("INSERT OR IGNORE INTO main.libri_collane VALUES (?, ?, ?)", params![id, s, x["numero_serie"].as_str().map(text::trim).filter(|s| !s.is_empty())])?;
         }
     }
     // the first series of an item is in the item: with none there, another takes its place
-    c.execute("DELETE FROM libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
+    c.execute("DELETE FROM main.libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
     if c.execute("UPDATE main.libri SET (collana_id, numero_serie) = (SELECT collana_id, numero_serie FROM libri_collane WHERE libro_id = ?1 ORDER BY collana_id LIMIT 1) WHERE id = ?1 AND collana_id IS NULL AND EXISTS (SELECT 1 FROM libri_collane WHERE libro_id = ?1)", [id])? > 0 {
-        c.execute("DELETE FROM libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
+        c.execute("DELETE FROM main.libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
     }
     crate::exemplars::fit(c, id, copies)?;
     reindex(c, id)?;
@@ -737,7 +746,7 @@ pub fn lend(c: &Connection, b: &Value) -> Res<i64> {
     }
     let person = match &known { Some(p) => p["id"].as_i64().unwrap_or(0), None => crate::people::named(c, who)? };
     crate::people::reach(c, person, s("contatto"))?;
-    c.execute("INSERT INTO prestiti (libro_id, copia_id, persona_id, persona, contatto, data_prestito, data_scadenza, note, stato_uscita) VALUES (?,?,?,?,?,?,?,?,?)", params![book, copy, person, who, s("contatto"), from, due, s("note"), s("stato_uscita")])?;
+    c.execute("INSERT INTO main.prestiti (libro_id, copia_id, persona_id, persona, contatto, data_prestito, data_scadenza, note, stato_uscita, lettore_id) VALUES (?,?,?,?,?,?,?,?,?,?)", params![book, copy, person, who, s("contatto"), from, due, s("note"), s("stato_uscita"), crate::readers::id()])?;
     Ok(c.last_insert_rowid())
 }
 
@@ -751,7 +760,7 @@ pub fn give_back(c: &Connection, id: i64, b: &Value) -> Res<()> {
         return Err(bad("Data non valida.", "data"));
     }
     let s = |k: &str| b[k].as_str().map(text::trim).filter(|s| !s.is_empty());
-    c.execute("UPDATE prestiti SET data_restituzione = ?, stato_rientro = ?, nota_rientro = ? WHERE id = ?", params![d, s("stato_rientro"), s("nota_rientro"), id])?;
+    c.execute("UPDATE main.prestiti SET data_restituzione = ?, stato_rientro = ?, nota_rientro = ?, chiuso_il = datetime('now') WHERE id = ?", params![d, s("stato_rientro"), s("nota_rientro"), id])?;
     Ok(())
 }
 
@@ -775,13 +784,13 @@ pub fn loan_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
     }
     if let Some(k) = b["copia_id"].as_i64().or_else(|| s("copia_id").and_then(|s| s.parse().ok())).filter(|k| !closed && old["copia_id"] != *k) {
         let copy = crate::exemplars::free(c, old["libro_id"].as_i64().unwrap_or(0), Some(k))?;
-        c.execute("UPDATE prestiti SET copia_id = ? WHERE id = ?", [copy, id])?;
+        c.execute("UPDATE main.prestiti SET copia_id = ? WHERE id = ?", [copy, id])?;
     }
     // another name is another person; the same one written in another way is not
     let same = old["persona"].as_str().is_some_and(|o| crate::people::key(o) == crate::people::key(&who));
     let person = match old["persona_id"].as_i64() { p if same && (closed || p.is_some()) => p, _ => Some(crate::people::named(c, &who)?) };
     if let Some(p) = person { crate::people::reach(c, p, s("contatto").as_deref())?; }
-    c.execute("UPDATE prestiti SET persona_id = ?, persona = ?, contatto = ?, data_prestito = ?, data_scadenza = ?, note = ?, stato_uscita = ?, stato_rientro = ?, nota_rientro = ? WHERE id = ?",
+    c.execute("UPDATE main.prestiti SET persona_id = ?, persona = ?, contatto = ?, data_prestito = ?, data_scadenza = ?, note = ?, stato_uscita = ?, stato_rientro = ?, nota_rientro = ? WHERE id = ?",
         params![person, who, now("contatto"), from, due, now("note"), now("stato_uscita"), now("stato_rientro"), now("nota_rientro"), id])?;
     Ok(())
 }
@@ -977,11 +986,11 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
         }
     }
     let r = match id {
-        None => c.execute(&format!("INSERT INTO {t} ({}) VALUES ({})", k.join(","), vec!["?"; k.len()].join(",")), params_from_iter(v)),
+        None => c.execute(&format!("INSERT INTO main.{t} ({}) VALUES ({})", k.join(","), vec!["?"; k.len()].join(",")), params_from_iter(v)),
         Some(i) if k.is_empty() => return Ok(i),
         Some(i) => {
             v.push(Sql::Integer(i));
-            c.execute(&format!("UPDATE {t} SET {} WHERE id = ?", k.iter().map(|x| format!("{x} = ?")).collect::<Vec<_>>().join(",")), params_from_iter(v))
+            c.execute(&format!("UPDATE main.{t} SET {} WHERE id = ?", k.iter().map(|x| format!("{x} = ?")).collect::<Vec<_>>().join(",")), params_from_iter(v))
         }
     };
     match r {
@@ -1007,7 +1016,7 @@ pub fn entity_delete(c: &Connection, kind: &str, id: i64) -> Res<()> {
         return Err(Error::new(409, "Il genere contiene sottogeneri: elimina o sposta prima quelli."));
     }
     let ids: Vec<i64> = c.prepare(books_of(kind))?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    c.execute(&format!("DELETE FROM {t} WHERE id = ?"), [id])?;
+    c.execute(&format!("DELETE FROM main.{t} WHERE id = ?"), [id])?;
     ids.into_iter().try_for_each(|i| reindex(c, i))
 }
 
@@ -1017,8 +1026,8 @@ pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
     let below = "WITH RECURSIVE t(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id)";
     let ids: Vec<i64> = c.prepare(&format!("{below} SELECT id FROM libri WHERE genere_id IN (SELECT id FROM t)"))?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     c.execute(&format!("{below} UPDATE main.libri SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
-    c.execute(&format!("{below} UPDATE posizioni SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
-    c.execute(&format!("{below} DELETE FROM generi WHERE id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} UPDATE main.posizioni SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} DELETE FROM main.generi WHERE id IN (SELECT id FROM t)"), [id])?;
     ids.into_iter().try_for_each(|i| reindex(c, i))
 }
 
@@ -1074,20 +1083,20 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
         if entity_get(c, kind, o).is_err_and(|e| e.status == 404) { continue; }
         match kind {
             "authors" => {
-                c.execute("UPDATE OR IGNORE libri_autori SET autore_id = ? WHERE autore_id = ?", [keep, o])?;
+                c.execute("UPDATE OR IGNORE main.libri_autori SET autore_id = ? WHERE autore_id = ?", [keep, o])?;
                 c.execute("UPDATE archivio_soggetti SET autore_id = ? WHERE autore_id = ?", [keep, o])?;
                 // principal and co-author of the same book collapse into principal
-                c.execute("DELETE FROM libri_autori WHERE autore_id = ?1 AND ruolo = 'co-autore' AND libro_id IN (SELECT libro_id FROM libri_autori WHERE autore_id = ?1 AND ruolo = 'principale')", [keep])?;
+                c.execute("DELETE FROM main.libri_autori WHERE autore_id = ?1 AND ruolo = 'co-autore' AND libro_id IN (SELECT libro_id FROM libri_autori WHERE autore_id = ?1 AND ruolo = 'principale')", [keep])?;
             }
-            "publishers" => { c.execute("UPDATE OR IGNORE libri_editori SET editore_id = ? WHERE editore_id = ?", [keep, o])?; }
+            "publishers" => { c.execute("UPDATE OR IGNORE main.libri_editori SET editore_id = ? WHERE editore_id = ?", [keep, o])?; }
             "series" => {
                 c.execute("UPDATE main.libri SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
-                c.execute("UPDATE OR IGNORE libri_collane SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
-                c.execute("DELETE FROM libri_collane WHERE collana_id = ?1 AND libro_id IN (SELECT id FROM libri WHERE collana_id = ?1)", [keep])?;
+                c.execute("UPDATE OR IGNORE main.libri_collane SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
+                c.execute("DELETE FROM main.libri_collane WHERE collana_id = ?1 AND libro_id IN (SELECT id FROM libri WHERE collana_id = ?1)", [keep])?;
                 // what stood in the one that goes stands in the one that stays, which never ends up inside itself
                 let above: Option<i64> = c.query_row("SELECT parent_id FROM collane WHERE id = ?", [o], |r| r.get(0))?;
-                if above.is_none_or(|a| !under(c, keep, a).unwrap_or(true)) { c.execute("UPDATE collane SET parent_id = ?1 WHERE id = ?2 AND (parent_id IS NULL OR parent_id = ?3)", params![above, keep, o])?; }
-                c.execute("UPDATE collane SET parent_id = ?1 WHERE parent_id = ?2 AND id <> ?1", [keep, o])?;
+                if above.is_none_or(|a| !under(c, keep, a).unwrap_or(true)) { c.execute("UPDATE main.collane SET parent_id = ?1 WHERE id = ?2 AND (parent_id IS NULL OR parent_id = ?3)", params![above, keep, o])?; }
+                c.execute("UPDATE main.collane SET parent_id = ?1 WHERE parent_id = ?2 AND id <> ?1", [keep, o])?;
             }
             "shelves" => { crate::places::merge(c, keep, o)?; continue; }
             _ => {
@@ -1097,24 +1106,24 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
                 // same-named children are merged too, or the tree would hold twins
                 let kids = rows(c, "SELECT a.id AS da, b.id AS a FROM generi a JOIN generi b ON lower(b.nome) = lower(a.nome) AND b.parent_id = ?1 WHERE a.parent_id = ?2", &[Sql::Integer(keep), Sql::Integer(o)])?;
                 for k in kids { entity_merge(c, kind, k["a"].as_i64().unwrap(), &[k["da"].as_i64().unwrap()])?; }
-                c.execute("UPDATE generi SET parent_id = ? WHERE parent_id = ?", [keep, o])?;
+                c.execute("UPDATE main.generi SET parent_id = ? WHERE parent_id = ?", [keep, o])?;
                 c.execute("UPDATE main.libri SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
-                c.execute("UPDATE posizioni SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
+                c.execute("UPDATE main.posizioni SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
             }
         }
         // where a text or a picture came from goes with it, never to another one
         if kind == "authors" {
             for (part, more) in [("biografia", "biografia_fonte = NULL, biografia_licenza = NULL"), ("ritratto", "ritratto_fonte = NULL, ritratto_licenza = NULL, ritratto_autore = NULL")] {
-                c.execute(&format!("UPDATE autori SET {more} WHERE id = ?1 AND (SELECT coalesce({part}, '') <> '' FROM autori WHERE id = ?2)"), [o, keep])?;
+                c.execute(&format!("UPDATE main.autori SET {more} WHERE id = ?1 AND (SELECT coalesce({part}, '') <> '' FROM autori WHERE id = ?2)"), [o, keep])?;
             }
         }
         // what the kept record does not say is taken from the merged one
         if kind != "genres" {
             for col in cols.iter().filter(|x| !["nome", "tipo", "parent_id", "ordine"].contains(x)) {
-                c.execute(&format!("UPDATE {t} SET {col} = coalesce(nullif({col}, ''), (SELECT {col} FROM {t} WHERE id = ?1)) WHERE id = ?2"), [o, keep])?;
+                c.execute(&format!("UPDATE main.{t} SET {col} = coalesce(nullif({col}, ''), (SELECT {col} FROM {t} WHERE id = ?1)) WHERE id = ?2"), [o, keep])?;
             }
         }
-        c.execute(&format!("DELETE FROM {t} WHERE id = ?"), [o])?;
+        c.execute(&format!("DELETE FROM main.{t} WHERE id = ?"), [o])?;
     }
     reindex_where(c, books_of(kind), keep)
 }

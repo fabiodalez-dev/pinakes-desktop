@@ -261,6 +261,9 @@ fn an_old_library_is_of_its_owner_alone() {
     assert_eq!(l.get("/api/books?desiderata=1")["total"], l.get("/api/books?desiderata=casa")["total"]);
     let of_others: i64 = l.0.db().query_row("SELECT (SELECT count(*) FROM letture WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM sedute WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM appunti WHERE lettore_id IS NOT NULL) + (SELECT count(*) FROM libri WHERE desidera != 1)", [], |r| r.get(0)).unwrap();
     assert_eq!(of_others, 0);
+    // nor is a loan of then taken for one written today
+    let dated: i64 = l.0.db().query_row("SELECT count(*) FROM prestiti WHERE created_at IS NOT NULL OR chiuso_il IS NOT NULL OR lettore_id IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert!(dated == 0 && !l.get("/api/loans")["items"].as_array().unwrap().is_empty());
     // somebody else comes: what was read stays where it was
     let before = l.get("/api/stats");
     l.post("/api/readers", json!({ "nome": "Anna" }));

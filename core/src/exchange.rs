@@ -948,7 +948,7 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
     types::mend(c)?;
     // nor hold genres that stand under one another in a ring
     let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
-    c.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
+    c.execute_batch(&format!("UPDATE OR IGNORE main.generi SET parent_id = NULL WHERE {lost}; DELETE FROM main.generi WHERE {lost};"))?;
     crate::places::mend(c)
 }
 
