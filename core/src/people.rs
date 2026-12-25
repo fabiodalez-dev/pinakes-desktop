@@ -105,7 +105,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<Vec<Value>> {
     get(c, keep)?;
     for o in others.iter().filter(|o| **o != keep) {
         let (k, x) = (get(c, keep)?, get(c, *o)?);
-        c.execute("UPDATE prestiti SET persona_id = ? WHERE persona_id = ?", [keep, *o])?;
+        for t in ["prestiti", "presi", "OR IGNORE prenotazioni"] { c.execute(&format!("UPDATE {} SET persona_id = ? WHERE persona_id = ?", t), [keep, *o])?; }
         c.execute("INSERT OR IGNORE INTO persone_gruppi SELECT ?, gruppo_id FROM persone_gruppi WHERE persona_id = ?", [keep, *o])?;
         c.execute("DELETE FROM persone WHERE id = ?", [o])?;
         let both = |f: &str| joined(k[f].as_str(), x[f].as_str().unwrap_or(""));
@@ -120,7 +120,9 @@ pub fn delete(c: &Connection, id: i64) -> Res<Value> {
     let p = get(c, id)?;
     // in the bin too: an item put back would be with nobody
     if c.query_row("SELECT EXISTS (SELECT 1 FROM prestiti WHERE persona_id = ? AND data_restituzione IS NULL)", [id], |r| r.get(0))? { return Err(Error::new(409, "Ha ancora qualcosa in prestito: registra prima la restituzione.")); }
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM presi WHERE persona_id = ? AND reso IS NULL)", [id], |r| r.get(0))? { return Err(Error::new(409, "Hai ancora qualcosa di suo: segna prima che l’hai restituito.")); }
     c.execute("UPDATE prestiti SET persona = ?, contatto = NULL WHERE persona_id = ?", params![p["nome"].as_str(), id])?;
+    c.execute("UPDATE presi SET persona = ? WHERE persona_id = ?", params![p["nome"].as_str(), id])?;
     diary::drop_row(c, "persone", id)?;
     tidy(c)?;
     Ok(p["foto"].clone())

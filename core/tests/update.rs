@@ -187,6 +187,9 @@ fn a_library_of_0_4_0_loses_nothing() {
     let id = l.get("/api/books?desiderata=0")["items"][0]["id"].clone();
     assert_eq!(l.put(&format!("/api/books/{id}"), json!({ "rating": 4.5 }))["rating"], 4.5);
     l.post(&format!("/api/books/{id}/sessions"), json!({ "pagine": 12 }));
+    // the loans were never moved on, nobody waits, and no series is over until somebody says so
+    assert!(is["rinnovi"].is_empty() && is["prenotazioni"].is_empty() && is["presi"].is_empty());
+    assert!(is["prestiti"].iter().all(|x| x["sollecitato"] == "Null") && is["collane"].iter().all(|x| x["conclusa"] == "Integer(0)" && x["gruppo"] == "Null"));
     // every place answers with the same number and the same words, and stands inside the ones it named
     let shelves = l.get("/api/shelves")["items"].as_array().unwrap().clone();
     let word = |r: &BTreeMap<String, String>, k: &str| r[k].strip_prefix("Text(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or("").to_string();

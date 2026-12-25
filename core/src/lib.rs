@@ -19,6 +19,8 @@ pub mod isbn;
 pub mod items;
 pub mod labels;
 pub mod lang;
+pub mod loans;
+pub mod figures;
 pub mod media;
 pub mod names;
 pub mod people;
