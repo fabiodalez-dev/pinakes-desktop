@@ -17,6 +17,12 @@ const READ: usize = 1000;
 /// Letters of one article, and of a whole issue.
 const LONG: usize = 500_000;
 const ALL: usize = 20_000_000;
+/// As they come, before anything is read in them: one article, and all of them together.
+const RAW: usize = 2 * LONG;
+const RAWS: usize = 2 * ALL;
+/// What may be gone through to clean one article, and a whole issue: also what is then thrown away counts.
+const EFFORT: usize = 2 * LONG;
+const EFFORTS: usize = 3 * ALL;
 const PICTURES: usize = 80;
 const KEEP: [&str; 6] = ["1", "3", "7", "14", "30", "0"];
 
@@ -30,7 +36,7 @@ pub fn strip(c: &Connection) -> Res<()> {
 
 // ---- reading a feed ---------------------------------------------------------------
 
-struct Article { key: String, title: String, by: String, link: Option<url::Url>, when: Option<DateTime<Utc>>, body: El, base: url::Url }
+struct Article { key: String, title: String, by: String, link: Option<url::Url>, when: Option<DateTime<Utc>>, /** As it came: it is read only when the article is taken. */ body: String, base: url::Url }
 struct Feed { name: String, lang: String, items: Vec<Article> }
 
 /// The first of these names, as they are written: a `media:title` is not the title.
@@ -61,10 +67,10 @@ fn parse(s: &str, at: &url::Url) -> Option<Feed> {
         let link = if atom { e.els().filter(|l| l.is("link")).find(|l| l.attr("rel").is_none_or(|r| r == "alternate")).and_then(|l| l.attr("href")).map(String::from) } else { child(e, &["link"]).map(El::text).or_else(|| child(e, &["guid"]).filter(|g| g.attr("isPermaLink") != Some("false")).map(El::text)) }
             .filter(|l| !l.trim().is_empty()).and_then(|l| web_address(&l, at));
         let inside = child(e, &["content:encoded"]).or_else(|| child(e, &["content", "atom:content"]).filter(|c| atom && c.attr("src").is_none())).or_else(|| child(e, &["description", "summary"]));
-        let body = inside.map(|b| if b.attr("type") == Some("xhtml") { markup::parse(&b.inside(), true) } else { markup::parse(&b.text(), true) }).unwrap_or_default();
+        let body = inside.map(|b| if b.attr("type") == Some("xhtml") { b.inside() } else { b.text() }).filter(|b| b.len() <= RAW).unwrap_or_default();
         let mut title = line(child(e, &["title", "atom:title"]), 300);
         // some have only the words
-        if title.is_empty() { title = body.said().chars().take(80).collect(); }
+        if title.is_empty() { title = markup::parse(&body.chars().take(4000).collect::<String>(), true).said().chars().take(80).collect(); }
         if title.is_empty() { return None; }
         let id = child(e, &["guid", "id"]).map(El::said).filter(|s| !s.is_empty()).or_else(|| link.as_ref().map(|l| l.to_string())).unwrap_or_else(|| title.clone());
         let by = line(child(e, &["dc:creator"]).or_else(|| child(e, &["author"]).map(|a| child(a, &["name"]).unwrap_or(a))), 200);
@@ -88,26 +94,74 @@ fn read(web: &dyn scrape::Fetch, at: &str) -> Res<(url::Url, Feed)> {
 
 // ---- making an issue --------------------------------------------------------------
 
-/// What remains of an article: words, links to the web, and pictures by number.
-fn clean(from: &El, to: &mut El, base: &url::Url, seen: &mut Vec<url::Url>) {
-    for k in &from.kids {
-        let e = match k { Node::Text(t) => { to.kids.push(Node::Text(t.clone())); continue } Node::Raw(_) => continue, Node::El(e) => e };
-        let n = markup::local(&e.name).to_ascii_lowercase();
-        if reader::DROP.contains(&n.as_str()) || n == "svg" { continue; }
-        if n == "img" {
-            let Some(u) = e.attr("src").filter(|s| !s.starts_with("data:")).or(e.attr("data-src")).and_then(|s| web_address(s, base)) else { continue };
-            let i = seen.iter().position(|x| *x == u).unwrap_or_else(|| { seen.push(u); seen.len() - 1 });
-            if i < PICTURES { to.kids.push(Node::El(El::new("img").set("src", &format!("figure/{i}.jpg")).set("alt", e.attr("alt").unwrap_or("")))); }
-            continue;
-        }
-        if !reader::KEEP.contains(&n.as_str()) { clean(e, to, base, seen); continue; }
-        // the title of the article is the only one of its size
-        let mut o = El::new(if n == "h1" { "h2" } else { &n });
-        for (k, v) in &e.attrs { if ["colspan", "rowspan"].contains(&k.as_str()) && v.parse::<u8>().is_ok() || k == "dir" && ["ltr", "rtl"].contains(&v.as_str()) { o.put(k, v); } }
-        if n == "a" { match e.attr("href").and_then(|h| web_address(h, base)) { Some(u) => o.put("href", u.as_str()), None => { clean(e, to, base, seen); continue } } }
-        clean(e, &mut o, base, seen);
-        to.kids.push(Node::El(o));
+/// What is left to spend: letters written in this article, letters gone through for it, and for the whole issue.
+struct Broom { seen: Vec<url::Url>, left: usize, effort: usize, efforts: usize }
+/// An article that goes over what it may take: it is left where it is.
+struct Over;
+/// Never less than what it takes once written.
+fn weight(s: &str) -> usize { s.len() + 5 * s.bytes().filter(|b| b"&<>\"".contains(b)).count() }
+impl Broom {
+    fn work(&mut self, n: usize) -> Result<(), Over> {
+        if n > self.effort || n > self.efforts { return Err(Over); }
+        self.effort -= n; self.efforts -= n;
+        Ok(())
     }
+    /// Counted before it is copied, so that nothing grows past its measure.
+    fn write(&mut self, n: usize) -> Result<(), Over> { self.work(n)?; self.left = self.left.checked_sub(n).ok_or(Over)?; Ok(()) }
+    /// A short address may become long: also one that is then refused was put together.
+    fn address(&mut self, s: &str, base: &url::Url) -> Result<Option<url::Url>, Over> { self.work(s.len() + base.as_str().len())?; Ok(web_address(s, base)) }
+    /// What remains of an article: words, links to the web, and pictures by number.
+    fn clean(&mut self, from: &El, to: &mut El, base: &url::Url) -> Result<(), Over> {
+        for k in &from.kids {
+            self.work(1)?;
+            let e = match k { Node::Text(t) => { self.write(weight(t))?; to.kids.push(Node::Text(t.clone())); continue } Node::Raw(_) => continue, Node::El(e) => e };
+            let n = markup::local(&e.name).to_ascii_lowercase();
+            if reader::DROP.contains(&n.as_str()) || n == "svg" { continue; }
+            if n == "img" {
+                let Some(s) = e.attr("src").filter(|s| !s.starts_with("data:")).or(e.attr("data-src")) else { continue };
+                let Some(u) = self.address(s, base)? else { continue };
+                let i = match self.seen.iter().position(|x| *x == u) {
+                    Some(i) => i,
+                    // there is no room for another: it is not even remembered
+                    None if self.seen.len() >= PICTURES => continue,
+                    None => { self.seen.push(u); self.seen.len() - 1 }
+                };
+                let alt = e.attr("alt").unwrap_or("");
+                self.write(50 + weight(alt))?;
+                to.kids.push(Node::El(El::new("img").set("src", &format!("figure/{i}.jpg")).set("alt", alt)));
+                continue;
+            }
+            if !reader::KEEP.contains(&n.as_str()) { self.clean(e, to, base)?; continue; }
+            // the title of the article is the only one of its size
+            let mut o = El::new(if n == "h1" { "h2" } else { &n });
+            for (k, v) in &e.attrs { if ["colspan", "rowspan"].contains(&k.as_str()) && v.parse::<u8>().is_ok() || k == "dir" && ["ltr", "rtl"].contains(&v.as_str()) { self.write(k.len() + weight(v) + 4)?; o.put(k, v); } }
+            if n == "a" {
+                let u = match e.attr("href") { Some(h) => self.address(h, base)?, None => None };
+                let Some(u) = u else { self.clean(e, to, base)?; continue };
+                self.write(8 + weight(u.as_str()))?;
+                o.put("href", u.as_str());
+            }
+            self.write(2 * n.len() + 5)?;
+            self.clean(e, &mut o, base)?;
+            to.kids.push(Node::El(o));
+        }
+        Ok(())
+    }
+}
+type Group = (String, String, Vec<Article>);
+/// Every article cleaned, with the number of its group, and the pictures to ask for.
+fn sweep(groups: &[Group]) -> (Vec<(usize, &Article, &str, El)>, Broom) {
+    let (mut b, mut room, mut pages) = (Broom { seen: vec![], left: 0, effort: 0, efforts: EFFORTS }, ALL, vec![]);
+    for (g, (_, lang, items)) in groups.iter().enumerate() {
+        for a in items {
+            let (mut o, before, may) = (El::new("div"), b.seen.len(), LONG.min(room));
+            (b.left, b.effort) = (may, EFFORT);
+            // one that is too long stays with its title and its address, and takes no place from the others
+            match b.clean(&markup::parse(&a.body, true), &mut o, &a.base) { Ok(()) => room -= may - b.left, Err(Over) => { o = El::new("div"); b.seen.truncate(before); } }
+            pages.push((g, a, lang.as_str(), o));
+        }
+    }
+    (pages, b)
 }
 fn without(e: &mut El, there: &HashSet<String>) {
     e.kids.retain(|k| !matches!(k, Node::El(i) if i.is("img") && !i.attr("src").is_some_and(|s| there.contains(s))));
@@ -133,20 +187,8 @@ fn picture(web: &dyn scrape::Fetch, at: &url::Url) -> Option<Vec<u8>> {
 
 struct Source { id: i64, name: String, at: String }
 /// Writes an issue in a file. The articles are in groups, each with the name of its source.
-fn write(to: &Path, w: &Words, title: &str, groups: &[(String, String, Vec<Article>)], web: Option<&dyn scrape::Fetch>) -> Res<()> {
-    let (mut seen, mut room) = (vec![], ALL);
-    let mut pages: Vec<(usize, &Article, &str, El)> = vec![];
-    for (g, (_, lang, items)) in groups.iter().enumerate() {
-        for a in items {
-            let (mut o, before) = (El::new("div"), seen.len());
-            clean(&a.body, &mut o, &a.base, &mut seen);
-            let n = o.inside().len();
-            // one that is too long stays with its title and its address
-            if n > LONG.min(room) { o = El::new("div"); seen.truncate(before); } else { room -= n; }
-            pages.push((g, a, lang, o));
-        }
-    }
-    seen.truncate(PICTURES);
+fn write(to: &Path, w: &Words, title: &str, groups: &[Group], web: Option<&dyn scrape::Fetch>) -> Res<()> {
+    let (mut pages, Broom { seen, .. }) = sweep(groups);
     let got: Vec<(String, Vec<u8>)> = web.map(|web| together(&seen, |u| picture(web, u))).unwrap_or_default().into_iter().enumerate().filter_map(|(i, b)| Some((format!("figure/{i}.jpg"), b?))).collect();
     let there: HashSet<String> = got.iter().map(|x| x.0.clone()).collect();
     let lang = &w.lang;
@@ -208,9 +250,9 @@ fn make(app: &App) -> Res<Value> {
     };
     if sources.is_empty() { return Err(Error::new(422, "Aggiungi prima una fonte.")); }
     let web = routes::web(app)?;
-    let found = together(&sources, |s| read(&*web, &s.at));
-    let (mut groups, mut keys, mut wrong) = (vec![], vec![], 0);
-    for (s, f) in sources.iter().zip(found) {
+    let (mut groups, mut keys, mut wrong, mut raws) = (vec![], vec![], 0, RAWS);
+    // of each six only what is taken stays in memory
+    for (s, f) in sources.chunks(6).flat_map(|six| six.iter().zip(together(six, |s| read(&*web, &s.at)))) {
         let c = app.db();
         c.execute("UPDATE notizie_fonti SET esito = ?, quando = datetime('now', 'localtime') WHERE id = ?", params![f.as_ref().err().map(|e| e.msg.clone()), s.id])?;
         let Ok((_, f)) = f else { wrong += 1; continue };
@@ -222,6 +264,7 @@ fn make(app: &App) -> Res<Value> {
         // those without a day stay in the order of the source
         new.sort_by_key(|a| std::cmp::Reverse(a.when));
         new.truncate(TAKEN);
+        for a in &mut new { match raws.checked_sub(a.body.len()) { Some(n) => raws = n, None => a.body = String::new() } }
         if !new.is_empty() { groups.push((s.name.clone(), f.lang, new)); }
     }
     let n: usize = groups.iter().map(|g| g.2.len()).sum();
@@ -382,6 +425,48 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn article(body: String) -> Article { let at = url::Url::parse(&format!("https://a.example/{}/", "x".repeat(1500))).unwrap(); Article { key: String::new(), title: "t".into(), by: String::new(), link: None, when: None, body, base: at } }
+    fn group(l: Vec<Article>) -> Vec<Group> { vec![(String::new(), String::new(), l)] }
+    #[test]
+    fn pictures_past_the_limit_are_not_remembered() {
+        let many: String = (0..400).map(|i| format!("<img src=\"{i}.png\">")).collect();
+        // the first ones, met again at the end, are still found
+        let g = group(vec![article(many + "<p>fine</p><img src=\"3.png\"><img src=\"999.png\">")]);
+        let (pages, b) = sweep(&g);
+        assert_eq!((b.seen.len(), pages[0].3.all("img").len()), (PICTURES, PICTURES + 1));
+    }
+    #[test]
+    fn an_article_too_long_is_left_as_soon_as_it_is_known() {
+        let mut b = Broom { seen: vec![], left: LONG, effort: EFFORT, efforts: EFFORTS };
+        let mut o = El::new("div");
+        // short addresses that become long ones: ten times the measure, had it been written whole
+        assert!(b.clean(&markup::parse(&"<a href=x>y</a>".repeat(3000), true), &mut o, &article(String::new()).base).is_err());
+        assert!(o.inside().len() <= LONG, "{}", o.inside().len());
+        // what was written is never more than what was counted
+        let mut b = Broom { seen: vec![], left: LONG, effort: EFFORT, efforts: EFFORTS };
+        let mut o = El::new("div");
+        assert!(b.clean(&markup::parse("<h1 dir=ltr>a &amp; \"b\" &lt;</h1><p>c<br><a href=\"x?a=1&b=2\">d</a><img src=y alt='&quot;&amp;'></p><table><tr><td colspan=2>e</table>", true), &mut o, &article(String::new()).base).is_ok());
+        assert!(o.inside().len() <= LONG - b.left);
+    }
+    #[test]
+    fn what_is_thrown_away_takes_nothing_from_the_rest_but_counts() {
+        let bad = || article((0..100).map(|i| format!("<img src=\"cattiva{i}.png\">")).collect::<String>() + &"b".repeat(LONG));
+        let g = group(vec![bad(), article("<p>buono</p><img src=\"buona.png\">".into())]);
+        let (pages, b) = sweep(&g);
+        assert!(pages[0].3.kids.is_empty());
+        assert_eq!((b.seen.len(), pages[1].3.all("img").len(), pages[1].3.said()), (1, 1, "buono".into()));
+        // many of them, each just over: at some point nothing else is gone through
+        let g = group((0..200).map(|_| article("<a href=x>y</a>".repeat(3000))).collect());
+        assert!(sweep(&g).1.efforts < EFFORT);
+    }
+    #[test]
+    fn a_body_too_large_is_not_even_read() {
+        let feed = |n: usize| parse(&format!("<rss><channel><item><title>t</title><description>{}</description></item></channel></rss>", "a".repeat(n)), &article(String::new()).base).unwrap().items.remove(0).body.len();
+        assert_eq!((feed(RAW), feed(RAW + 1)), (RAW, 0));
+        // however deep, what comes out can be gone through
+        let g = group(vec![article("<b>".repeat(100_000) + "fondo")]);
+        assert_eq!(sweep(&g).0.len(), 1);
+    }
     #[test]
     fn the_days_chosen_come_once_and_are_made_up_for() {
         let d = |s: &str| s.parse::<NaiveDate>().unwrap();
