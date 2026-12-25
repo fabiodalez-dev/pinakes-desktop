@@ -7,6 +7,7 @@ There is no server, no account and no database to install. The application goes 
 ## What it does
 
 - **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
+- **A whole shelf from a photograph.** On macOS the titles are read from the spines on this computer, with what the system offers; elsewhere they are typed or pasted. Each line is matched with the catalogues, with how certain the match is, and a book is added only when you confirm it, on the shelf of the photograph.
 - **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
 - **More, with keys of your own.** Films and series from TMDB in your language; the votes of IMDb, Rotten Tomatoes and Metacritic through OMDb; your whole Discogs collection and wantlist, with the prices of each record. All these keys are free for personal use. Every service can be switched off in the settings.
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.

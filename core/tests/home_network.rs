@@ -171,7 +171,7 @@ fn who_looks_does_not_touch_and_does_not_see_what_is_private() {
     assert_eq!(p.get("/api/archives/units").1["total"], 1);
     assert_eq!(p.get(&format!("/api/archives/units/{shut}")).0, 404);
     assert_eq!(p.get(&format!("/api/archives/files/{}", f["id"])).0, 404);
-    for (m, u) in [("POST", "/api/books"), ("PUT", "/api/books/1"), ("DELETE", "/api/books/1"), ("DELETE", "/api/trash"), ("GET", "/api/books?cestino=1"), ("GET", "/api/export"), ("GET", "/api/backup"), ("POST", "/api/restore"), ("GET", "/api/copies"), ("GET", "/api/net"), ("POST", "/api/net/invite"), ("PUT", "/api/net"), ("GET", "/api/services"), ("GET", "/api/settings/discogs"), ("GET", "/api/update"), ("GET", "/api/covers/remote?url=http://127.0.0.1/"), ("GET", "/api/labels"), ("GET", "/api/archives/export"), ("GET", "/api/loans/people"), ("GET", "/api/import/discogs"), ("GET", "/api/books/1/market"), ("POST", "/api/books/1/ratings")] {
+    for (m, u) in [("GET", "/api/spines"), ("POST", "/api/spines"), ("GET", "/api/spines/match?q=eco"), ("POST", "/api/books"), ("PUT", "/api/books/1"), ("DELETE", "/api/books/1"), ("DELETE", "/api/trash"), ("GET", "/api/books?cestino=1"), ("GET", "/api/export"), ("GET", "/api/backup"), ("POST", "/api/restore"), ("GET", "/api/copies"), ("GET", "/api/net"), ("POST", "/api/net/invite"), ("PUT", "/api/net"), ("GET", "/api/services"), ("GET", "/api/settings/discogs"), ("GET", "/api/update"), ("GET", "/api/covers/remote?url=http://127.0.0.1/"), ("GET", "/api/labels"), ("GET", "/api/archives/export"), ("GET", "/api/loans/people"), ("GET", "/api/import/discogs"), ("GET", "/api/books/1/market"), ("POST", "/api/books/1/ratings")] {
         assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
     }
     // how the pages look on the computer is not decided from a phone
@@ -186,6 +186,7 @@ fn who_is_allowed_manages_the_items_and_nothing_else() {
     if alone(&app) { return; }
     let p = invited(&app, 18478, true);
     assert_eq!(p.get("/api/settings").1["rete"], "gestisce");
+    assert!(p.get("/api/spines").1["legge"].is_boolean());
     let (s, b, _) = p.send("POST", "/api/books", json!({ "titolo": "Dal telefono" }));
     assert!(s < 300, "{b}");
     assert_eq!(ask(&app, "GET", "/api/books", Value::Null)["total"], 1);

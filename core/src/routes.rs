@@ -506,6 +506,15 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["books", id, "wish"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::wish(c, id, b["desidera"] == true))?; ok(catalog::get(&app.db(), id)?) }
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
+        // a photograph of a shelf: the words on the spines, and which books they are
+        ("GET", ["spines"]) => ok(json!({ "legge": crate::spines::reads() })),
+        ("POST", ["spines"]) => { static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(()); let _one = ONE.lock().unwrap_or_else(|p| p.into_inner()); ok(json!({ "righe": crate::spines::read(&r.body)? })) }
+        ("GET", ["spines", "match"]) => {
+            let k = keys(app)?;
+            let mut v = crate::spines::find(app, r.q("q"), |q| scrape::by_text(&*web(app)?, q, &k))?;
+            for i in v["items"].as_array_mut().into_iter().flatten() { i["posseduto"] = owned(app, i["isbn"].as_str().unwrap_or(""))?; }
+            ok(v)
+        }
         // the library on the phones at home
         (m, ["periodicals", rest @ ..]) => crate::emeroteca::route(app, m, rest, r),
         ("GET", ["api", "openapi.json"]) => Ok(Reply::File { name: "pinakes-openapi.json".into(), mime: "application/json".into(), bytes: serde_json::to_vec_pretty(&crate::api::description(app))? }),

@@ -199,6 +199,15 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Statistics** (`figures.rs`, `ui/js/figures.js`). Every row carries `q`, the filter of `/books` or `/loans` that finds what it counted; the page only turns it into a link, and `e2e/figures.spec.js` clicks all of them. A new figure needs its filter first. An item comes in on its purchase date, or else on the day its record was made.
 - A looker on the home network sees the series with their gaps; loans, bookings, borrowed things and figures stay closed, and so do the filters on prices.
 
+## People of the house, sharing, extensions (library file 7)
+
+- **People of the house** (`readers.rs`). Each has a level: looks, lends, manages. What one person must not see is filtered by temporary views with the names of the tables, set by `see()` for the thread of the request: whoever reads needs nothing, whoever writes must name `main.<table>`. A new table with `libro_id` is filtered by itself; one that joins names to other things wants a line in `papers`. Settings of one person go through `readers::mine(c, key)`. At the computer nobody is limited.
+- **The network** (`home.rs`). `answer()` is the only door and the roles are decided there. An address that makes the computer call another machine (friends, Jellyfin, Mastodon, extensions) is closed to phones. `outside.rs` is the way to addresses chosen by the owner, which may be at home: with limits, and no redirect to another host.
+- **API** (`api.rs`). Off until turned on; the keys are kept as hashes, shown once, and act as somebody who is far away.
+- **Public page** (`site.rs`) and **the list on the phone** (`pocket.rs`) are files: a page in clear on the home network cannot run a service worker. The public page never touches a folder it did not make, and follows no links in it.
+- **Extensions** (`extensions.rs`, [EXTENSIONS.md](EXTENSIONS.md)) are descriptions, never programs. Everything is in the setting `estensioni`, which stays on this computer. A translation can come from one of them: escape `w.say()` as if it were written by a stranger, and use `w.file()` in the name of a file. The address of a cover carries `#solo=host,host`, and `scrape::walk` holds every redirect to it.
+- **Photograph of a shelf** (`spines.rs`). The words are read by Vision, on macOS only; elsewhere `eyes::ready()` says no and the page asks for the titles. Windows has an OCR of its own that I have not been able to try, so it is not there. The picture of the tests is drawn, not taken.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
