@@ -4,8 +4,8 @@ import { $, $$, coverUrl } from './lib.js';
 export const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const EASE = 'cubic-bezier(.16,1,.3,1)', known = new Map();
 
-/** A light colour taken from the cover, on which dark words are always readable; null when it has no colour to give. */
-function colourOf(b) {
+/** A colour taken from the cover, as light or as dark as the theme wants it (--lume), on which words are always readable; null when it has no colour to give. */
+export function colourOf(b) {
   const key = `${b.id}/${b.copertina}`;
   if (!b.copertina) return Promise.resolve(null);
   if (!known.has(key)) known.set(key, new Promise(done => {
@@ -25,7 +25,7 @@ function colourOf(b) {
           sin += Math.sin(hue) * w; cos += Math.cos(hue) * w; sum += w;
         }
         const s = Math.min(58, Math.round(sum / (N * N) * 420));
-        done(s < 5 ? null : `hsl(${Math.round(Math.atan2(sin, cos) * 180 / Math.PI + 360) % 360} ${s}% 89%)`);
+        done(s < 5 ? null : `hsl(${Math.round(Math.atan2(sin, cos) * 180 / Math.PI + 360) % 360} ${s}% var(--lume))`);
       } catch { done(null); }
     };
     img.src = coverUrl(b, true) + '&colori=1'; // not the copy kept without leave to be read
@@ -35,7 +35,7 @@ function colourOf(b) {
 let asked = 0;
 /** The top of the window takes the colour of this item, or goes back to white. */
 export async function paint(b) {
-  const mine = ++asked, c = b ? await colourOf(b) ?? 'hsl(300 8% 93%)' : null;
+  const mine = ++asked, c = b ? await colourOf(b) ?? 'hsl(300 8% calc(var(--lume) + 4%))' : null;
   if (mine !== asked) return;
   c ? document.body.style.setProperty('--tinta', c) : document.body.style.removeProperty('--tinta');
 }

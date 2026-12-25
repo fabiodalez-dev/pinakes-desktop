@@ -914,7 +914,7 @@ fn a_librarything_series() {
     assert_eq!(clean(&l, "", &data("librarything-aldebaran.tsv"))["nuovi"], 18);
     let b = l.get(&format!("/api/books?q={}", enc("La Catastrofe")))["items"][0]["id"].as_i64().unwrap();
     let b = at(&l, b);
-    assert!(b["collana"] == "I Mondi di Aldebarano - Aldebarano" && b["numero_serie"] == "1" && b["rating"] == 4 && role(&b, "principale") == ["Leo Aldebaran"], "{b}");
+    assert!(b["collana"] == "I Mondi di Aldebarano - Aldebarano" && b["numero_serie"] == "1" && b["rating"] == 4.5 && role(&b, "principale") == ["Leo Aldebaran"], "{b}");
 }
 // librarything-search-index-conflicts.unit.php
 #[test]

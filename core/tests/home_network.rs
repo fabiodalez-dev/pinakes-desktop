@@ -159,7 +159,7 @@ fn who_looks_does_not_touch_and_does_not_see_what_is_private() {
     let Reply::Json(201, f) = app.handle(Req::new("POST", &format!("/api/archives/units/{shut}/files?nome=riservato.png"), png)) else { panic!() };
 
     let p = invited(&app, 18477, false);
-    for g in ["/api/books", "/api/books?sort=titolo", &format!("/api/books/{b}"), &format!("/api/books/{b}/diary"), &format!("/api/loans?libro={b}"), "/api/overview", "/api/overview/autore", "/api/collections", "/api/series/tree", "/api/parts", "/api/archives/units", "/api/archives/units?tutti=1&pubblici=0", "/api/archives/agents", "/api/settings"] {
+    for g in ["/api/books", "/api/books?sort=titolo", "/api/books/near?q=il+nome+della+rossa", &format!("/api/books/{b}"), &format!("/api/books/{b}/diary"), &format!("/api/loans?libro={b}"), "/api/overview", "/api/overview/autore", "/api/collections", "/api/series/tree", "/api/parts", "/api/archives/units", "/api/archives/units?tutti=1&pubblici=0", "/api/archives/agents", "/api/settings"] {
         let (s, v) = p.get(g);
         assert!(s == 200 && !v.to_string().contains("NASCOSTO") && !v.to_string().contains("segreto") && !v.to_string().contains("12.5"), "{g}: {s} {v}");
     }
@@ -375,4 +375,26 @@ fn tags_fields_and_attachments_are_for_the_owner() {
     // nor by asking, and reading the answer in how many there are or in what order
     for (q, n) in [("q=Segreto", 0), ("q=tantissimo", 0), ("tag=1", 2), ("campo_1=poco", 2), ("q=tantissimo&pubblici=0", 0)] { assert_eq!(p.get(&format!("/api/books?{q}")).1["total"], n, "{q}"); }
     assert_eq!(p.get("/api/books?sort=campo_1").1["items"], p.get("/api/books").1["items"]);
+}
+#[test]
+fn how_somebody_reads_is_not_for_guests() {
+    let (app, _dir) = library(18541);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Lungo", "numero_pagine": 900 }))["id"].clone();
+    ask(&app, "POST", &format!("/api/books/{b}/sessions"), json!({ "minuti": 40, "pagine": 20, "nota": "NASCOSTO" }));
+    let p = invited(&app, 18541, false);
+    let d = p.get(&format!("/api/books/{b}/diary")).1;
+    assert!(d["sedute"] == json!([]) && d.get("tempo").is_none(), "{d}");
+    // the hours it takes would tell the pace
+    assert_eq!(p.get("/api/books?ore=1").1["total"], 1);
+    for (m, u) in [("GET", "/api/timer"), ("POST", "/api/timer"), ("POST", "/api/books/1/sessions"), ("PUT", "/api/sessions/1"), ("DELETE", "/api/sessions/1"), ("GET", "/api/stats/reading")] {
+        assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
+    }
+    // the colours of the library go to the phones; light or dark, and how large the text is, they know by themselves
+    ask(&app, "PUT", "/api/settings", json!({ "accento": "#1f5fc4", "tema": "scuro" }));
+    let s = p.get("/api/settings").1;
+    assert!(s["accento"] == "#1f5fc4" && s.get("tema").is_none(), "{s}");
+    let m = invited(&app, 18541, true);
+    assert_eq!(m.get(&format!("/api/books/{b}/diary")).1["sedute"][0]["pagine"], 20);
 }

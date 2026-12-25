@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, get, h, icon, inside, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
@@ -11,6 +11,7 @@ import { move, shelves, oneShelf } from './places.js';
 import { batch, tidy } from './tidy.js';
 import { entrance } from './home.js';
 import { kinds as kindsPage } from './kinds.js';
+import { point, timer } from './sessions.js';
 
 const MENU = () => [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
@@ -103,16 +104,17 @@ async function home(el, _m, q) {
       ${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}
       ${shows ? h`<label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['voto', t('Voto')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label><a class="link" href="#/${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</form>` : ''}
     ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
-      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
+      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}<div class="quasi"></div></section>`
     : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
     ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
-      ${b.numero_pagine ? h`<progress max="${b.numero_pagine}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
-      <form><input name="p" type="number" min="0" ${b.numero_pagine ? h`max="${b.numero_pagine}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${t('Pagina')}" placeholder="${t('Pagina')}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
+      ${point(b)[1] ? h`<progress max="${point(b)[1]}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
+      <form><input name="p" type="number" min="0" ${point(b)[1] ? h`max="${point(b)[1]}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${point(b)[0]}" placeholder="${point(b)[0]}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
     <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#${to({}, '/libri')}">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
     ${first.items.length ? h`<section class="sez" id="attesa"><div class="testa"><h2>${t('Ti aspettano da più tempo')}</h2><a class="link" href="#${to({ stato: 'da_leggere' })}">${t('Vedi tutti')}</a></div>${books.shelfGrid(first.items)}</section>` : ''}
     ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(rooms, 'posizione', shelf)}</section>` : ''}</div>` : ''}
     ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`}`);
   hide();
+  if (p.q) books.nearly($('.quasi', el), { ...p, desiderata: 0 }, to, books.shelfGrid);
   const bar = $('.scegli-casa', el);
   if (bar) {
     // the page is drawn again after a choice: whoever uses the keyboard stays where they were
@@ -127,7 +129,7 @@ async function home(el, _m, q) {
     e.preventDefault();
     const id = f.closest('article').dataset.id, b = reading.items.find(x => x.id == id), p = +f.p.value;
     try {
-      const end = b.numero_pagine && p >= b.numero_pagine;
+      const end = point(b)[1] && p >= point(b)[1];
       await api('PUT', `/books/${id}`, { pagina_corrente: f.p.value, ...(end ? { stato_lettura: 'letto' } : {}) });
       toast(end ? t('Libro finito.') : t('Segnalibro salvato.')); home(el, _m, q);
     } catch (x) { fail(x); }
@@ -274,6 +276,7 @@ async function start() {
   const s = await letIn();
   inside.is = !!s.rete; inside.looks = s.rete === 'guarda';
   document.documentElement.classList.toggle('fuori', inside.is);
+  window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {
     const guess = navigator.language.slice(0, 2);
     await setLocale(LANGS.some(l => l[0] === guess) ? guess : 'en');
@@ -292,6 +295,7 @@ async function start() {
   // the first thing seen is the library, unless one was working on it; an empty one starts from its first steps
   if (!location.hash && s.area !== 'gestione' && (await get('/books', { desiderata: 0, per: 1 })).total) history.replaceState(null, '', '#/catalogo');
   window.onhashchange = render;
+  timer();
   await render();
 }
 export const restart = start;

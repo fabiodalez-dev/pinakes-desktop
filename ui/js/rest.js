@@ -1,9 +1,10 @@
-import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, inside, kindName, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, genreTree, get, h, icon, inside, kindName, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { tagForm, tagName } from './mine.js';
 import { homeBox } from './home.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
-import { complete, exportDialog, shelfGrid } from './books.js';
+import { complete, exportDialog, length, shelfGrid, UNDER } from './books.js';
+import { bars, dots, wireCharts } from './charts.js';
 import { copyChoice } from './exemplars.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
@@ -149,10 +150,29 @@ export function sortable(body, done, next = (r, up) => up ? r.previousElementSib
 }
 export const arrows = n => h`<button class="b ico q" data-su aria-label="${t('Sposta su')} ${n}">${icon('sopra')}</button><button class="b ico q" data-giu aria-label="${t('Sposta giù')} ${n}">${icon('sotto')}</button>`;
 // ---- figures ---------------------------------------------------------------
+const monthName = (i, month) => new Date(2024, i, 15).toLocaleDateString(locale, { month });
+/** The months and the weeks of a year, and how one reads. */
+function yearCharts(f, y) {
+  const at = k => Array.from({ length: 12 }, (_, i) => f.storia.find(m => m.mese === `${y}-${String(i + 1).padStart(2, '0')}`)?.[k] ?? 0), W = f.settimane, R = f.ritmo, end = Math.max(0, ...W.map(w => w.n));
+  const unit = W.some(w => w.pagine) ? 'pagine' : 'minuti', weeks = Array.from({ length: Math.max(end, 8) }, (_, i) => W.find(w => w.n === i + 1));
+  const facts = [[R.mie && count(R.mie), t('pagine l’ora')], [R.giorni && R.pagine && count(Math.round(R.pagine / R.giorni)), t('pagine al giorno, quando leggi')], [R.minuti && length(R.minuti), t('di lettura')], [R.giorni && count(R.giorni), t('giorni con una sessione')], [R.giorni_libro && count(R.giorni_libro), t('giorni per finirne uno')]].filter(x => x[0]);
+  return h`${bars(t('Finiti e lasciati nel {y}, mese per mese', { y }), t('Mese'), Array.from({ length: 12 }, (_, i) => monthName(i, 'short')), [[t('Finiti'), at('finiti')], [t('Lasciati'), at('lasciati')]], Array.from({ length: 12 }, (_, i) => monthName(i, 'long')))}
+    ${facts.length ? h`<h3 class="sez" id="ritmo">${t('Il tuo ritmo')}</h3><br><ul class="cifre">${facts.map(([n, l]) => h`<li><b>${n}</b>${l}</li>`)}</ul>` : ''}
+    ${W.length ? h`<h3 class="sez">${unit === 'pagine' ? t('Pagine per settimana') : t('Minuti per settimana')}</h3>` : ''}${W.length ? bars(unit === 'pagine' ? t('Pagine lette nel {y}, settimana per settimana', { y }) : t('Minuti di lettura nel {y}, settimana per settimana', { y }), t('Settimana'), weeks.map((_, i) => i + 1), [[unit === 'pagine' ? t('Pagine') : t('Minuti'), weeks.map(w => w?.[unit] ?? 0)]], weeks.map((w, i) => w ? t('settimana {n}, dal {d}', { n: i + 1, d: day(w.dal) }) : t('settimana {n}', { n: i + 1 }))) : h`<p class="nota" style="margin-top:18px">${t('Le pagine per settimana e il tuo ritmo arrivano dalle sessioni che segni nella pagina di un titolo.')}</p>`}`;
+}
+/** All the years: which months, which authors, which genres. The drawing holds the last years, the figures of the others are in the list by year. */
+function longCharts(f) {
+  const all = [...new Set(f.storia.map(x => x.mese.slice(0, 4)))], years = all.slice(innerWidth < 500 ? -5 : -12);
+  if (!all.length) return '';
+  const letters = Array.from({ length: 12 }, (_, i) => monthName(i, innerWidth < 700 ? 'narrow' : 'short')), names = Array.from({ length: 12 }, (_, i) => monthName(i, 'long'));
+  const over = (name, first, l) => { const r = l.map(x => [x.nome, years.map(y => x.anni[y] ?? 0)]).filter(x => x[1].some(Boolean)); return r.length ? h`<section class="sez"><h2>${name}</h2>${dots(name, first, years, r)}</section>` : ''; };
+  return h`<div id="storia"><section class="sez"><h2>${t('Finiti, anno per anno')}</h2>${dots(t('Finiti, anno per anno'), t('Anno'), letters, [...years].reverse().map(y => [y, names.map((_, i) => f.storia.find(x => x.mese === `${y}-${String(i + 1).padStart(2, '0')}`)?.finiti ?? 0)]), names)}</section>
+    ${over(t('Autori negli anni'), t('Autore'), f.autori)}${over(t('Generi negli anni'), t('Genere'), f.generi)}</div>`;
+}
 export async function stats(el, _m, q) {
-  const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
+  const y = +(q.get('anno') || today().slice(0, 4)), [s, f] = await Promise.all([get('/stats', { anno: y }), get('/stats/reading', { anno: y })]), T = s.totali;
   const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
-  const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
+  const read = s.letti_mese.reduce((a, m) => a + m.n, 0);
   const goal = s.obiettivo, now = today(), left = goal - read;
   // how many a month are still needed, while the year lasts
   const months = +now.slice(0, 4) === y ? 13 - +now.slice(5, 7) : 0;
@@ -160,11 +180,12 @@ export async function stats(el, _m, q) {
   put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>
     <ul class="cifre"><li><b>${count(T.libri)}</b>${t('titoli')}</li><li><b>${count(T.copie)}</b>${t('copie')}</li><li><b>${count(T.letti)}</b>${t('letti')}</li><li><b>${count(T.pagine_lette)}</b>${t('pagine lette')}</li>${T.voto ? h`<li><b>${money(T.voto)}</b>${t('voto medio')}</li>` : ''}${T.valore ? h`<li><b>${money(T.valore)}</b>${t('valore stimato')}</li>` : ''}</ul>
     <section><div class="testa"><h2>${t('Letti nel {n}: {m}', { n: y, m: count(read) })}</h2><div class="azioni"><a class="b ico" href="#/statistiche?anno=${y - 1}" aria-label="${y - 1}">${icon('su')}</a><a class="b ico" href="#/statistiche?anno=${y + 1}" aria-label="${y + 1}">${icon('giu')}</a></div></div>
-      <div class="mesi">${month.map((n, i) => h`<div><b>${n || ''}</b><i style="height:${n / top * 75}%"></i>${new Date(2024, i, 15).toLocaleDateString(locale, { month: 'short' })}</div>`)}</div></section>
+      ${yearCharts(f, y)}</section>
     <section class="sez" id="anno"><div class="testa"><h2>${goal ? t('Obiettivo {y}: {n} su {m}', { y, n: count(read), m: count(goal) }) : t('Obiettivo dell’anno')}</h2><button type="button" class="b" id="meta">${goal ? t('Cambia l’obiettivo') : t('Scegli un obiettivo')}</button></div>
       ${goal ? h`<progress max="${goal}" value="${Math.min(read, goal)}" aria-label="${t('Avanzamento')}"></progress><p>${pace}</p>` : h`<p>${t('Quanti ne vuoi leggere? Tengo il conto io, riletture comprese.')}</p>`}
       ${s.diario.length ? h`<ul class="righe">${s.diario.map(r => h`<li><a href="#/libro/${r.id}">${cover({ ...r, autori: [] }, true)}</a><div><a href="#/libro/${r.id}"><b>${r.titolo}</b></a> ${rating(r.voto)}<br><small>${[r.autore, day(r.fine)].filter(Boolean).join(' · ')}</small>${r.nota ? h`<p class="testo">${r.nota}</p>` : ''}</div></li>`)}</ul>` : ''}</section>
-    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: kindName(x.nome) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>`);
+    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: kindName(x.nome) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>${longCharts(f)}`);
+  wireCharts(el);
   $('#meta', el).onclick = async () => { if (await ask({ title: t('Obiettivo {y}', { y }), body: field('n', t('Quanti in un anno'), goal || 12, { type: 'number', attrs: 'min="0" max="9999"', help: t('Zero lo toglie.') }), submit: v => api('PUT', `/goal/${y}`, { n: +v.n || 0 }) })) { toast(t('Salvato.')); render(); } };
 }
 
@@ -242,9 +263,29 @@ const service = (id, name, what, on, fields, make) => h`<article class="servizio
   <p class="esito" hidden></p><div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div></article>`;
 // what one's own server answered for the book it was tried with
 const SAID = { ok: 'Risponde, ma per {c} non ha dato titolo, descrizione né copertina.', sconosciuto: 'Risponde, ma non conosce {c}, il libro che ho usato per la prova.', strano: 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.' };
+const LOOK = () => ({
+  tema: [t('Tema'), [['', t('Come il sistema')], ['chiaro', t('Chiaro')], ['scuro', t('Scuro')]]], testo: [t('Grandezza del testo'), [['piccolo', t('Piccolo')], ['', t('Normale')], ['grande', t('Grande')], ['enorme', t('Molto grande')]]],
+  copertine: [t('Grandezza delle copertine'), [['piccole', t('Piccole')], ['', t('Normali')], ['grandi', t('Grandi')]]], densita: [t('Spazio negli elenchi'), [['fitta', t('Fitto')], ['', t('Normale')], ['larga', t('Largo')]]],
+});
+const ACCENTS = () => [['', t('Magenta di Pinakes')], ['#c62828', t('Rosso')], ['#b8560a', t('Arancio')], ['#8a6d00', t('Oro')], ['#1f7a3d', t('Verde')], ['#00747f', t('Petrolio')], ['#1f5fc4', t('Blu')], ['#7a3fc0', t('Viola')], ['#5f6368', t('Grigio')]];
+/** How the pages look: each choice is seen, and kept, at once. */
+function lookBox(el, s) {
+  const known = ACCENTS(), own = s.accento && !known.some(a => a[0] === s.accento);
+  put(el, h`<h2>${t('Aspetto')}</h2><p>${t('Ogni scelta vale subito, senza salvare.')}</p><br><div class="griglia">${Object.entries(LOOK()).map(([k, [name, options]]) => field(k, name, s[k], { options }))}
+    ${field('accento', t('Colore di accento'), own ? 'mio' : s.accento, { options: [...known, ['mio', t('Un colore mio')]], help: t('Lo schiarisco o lo scurisco quanto serve perché si legga sempre.') })}<div id="mio" ${own ? '' : h`hidden`}>${field('mio', t('Il tuo colore'), own ? s.accento : '#d70161', { type: 'color' })}</div></div>
+    <div role="group" aria-labelledby="sotto-cop"><h3 id="sotto-cop">${t('Sotto le copertine, oltre al titolo')}</h3><div class="spunte">${UNDER().map(([k, name]) => checkbox('sotto_' + k, name, window.aspetto.sotto(k)))}</div></div>`);
+  el.onchange = async () => {
+    const at = n => $(`[name=${n}]`, el), v = Object.fromEntries(['tema', 'testo', 'copertine', 'densita', 'accento'].map(k => [k, at(k).value]));
+    $('#mio', el).hidden = v.accento !== 'mio';
+    if (v.accento === 'mio') v.accento = at('mio').value;
+    // "nessuno" is a choice too: an empty one means that nobody has chosen yet
+    v.sotto_copertina = UNDER().map(u => u[0]).filter(k => at('sotto_' + k).checked).join(',') || 'nessuno';
+    try { await api('PUT', '/settings', v); window.aspetto(v); await frameTheme(v.tema); } catch (x) { fail(x); }
+  };
+}
 export async function settings(el) {
   const s = await get('/settings');
-  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><form novalidate>
+  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><section id="aspetto"></section><form class="blocco" novalidate>
     <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
@@ -261,6 +302,7 @@ export async function settings(el) {
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+  lookBox($('#aspetto', el), s);
   homeBox($('#rete', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself

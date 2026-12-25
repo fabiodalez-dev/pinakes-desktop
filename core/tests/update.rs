@@ -181,6 +181,12 @@ fn a_library_of_0_4_0_loses_nothing() {
         assert_eq!(rows.len(), is[t].len(), "{t}");
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
     }
+    // votes were whole, and stay the same whole numbers; the bookmark was a page; nobody had written a sitting
+    assert!(is["libri"].iter().all(|b| b["avanzamento_in"] == "Text(\"pagine\")") && is["sedute"].is_empty());
+    assert!(is["libri"].iter().any(|b| b["rating"].starts_with("Integer")), "the file has a vote in it");
+    let id = l.get("/api/books?desiderata=0")["items"][0]["id"].clone();
+    assert_eq!(l.put(&format!("/api/books/{id}"), json!({ "rating": 4.5 }))["rating"], 4.5);
+    l.post(&format!("/api/books/{id}/sessions"), json!({ "pagine": 12 }));
     // every place answers with the same number and the same words, and stands inside the ones it named
     let shelves = l.get("/api/shelves")["items"].as_array().unwrap().clone();
     let word = |r: &BTreeMap<String, String>, k: &str| r[k].strip_prefix("Text(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or("").to_string();

@@ -143,7 +143,7 @@ fn librarything_as_it_comes() {
     let b = |q: &str| { let id = l.get(&format!("/api/books?q={q}"))["items"][0]["id"].clone(); l.get(&format!("/api/books/{id}")) };
     let e = b("Emma");
     assert_eq!(people(&e), ["Jane Austen:principale", "Ada:principale", "Anna Rossi:traduttore", "Ugo Verdi:curatore"]);
-    assert!(e["editori"][0]["nome"] == "Penguin Books" && e["prezzo"] == 1234.56 && e["preferito"] == 1 && e["collana"].is_null() && e["rating"] == 4, "{e}");
+    assert!(e["editori"][0]["nome"] == "Penguin Books" && e["prezzo"] == 1234.56 && e["preferito"] == 1 && e["collana"].is_null() && e["rating"] == 4.5, "{e}");
     assert!(e["date_read"].is_null(), "a bare year is not a day");
     assert!(b("Due")["is_desiderata"] == 1 && b("Due")["editori"][0]["nome"] == "Mondadori");
     let t = b("Tre");

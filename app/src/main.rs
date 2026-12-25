@@ -4,7 +4,7 @@
 use pinakes_core::{copies, App, Error, Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use tauri::{ipc::{InvokeBody, Request}, http, Manager, State};
+use tauri::{ipc::{InvokeBody, Request}, http, window::Color, Manager, State, Theme};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
@@ -49,6 +49,30 @@ fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<Stri
     }
 }
 
+/// Writes a picture the page has drawn where the person chooses. Null when cancelled.
+#[tauri::command(async)]
+fn save_picture(app: tauri::AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("png".into()) };
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("png".into()); }
+    // the name comes in percent, because a header holds no accents; the window of the system asks where, and shows it
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_default();
+    let name: String = name.chars().filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c)).take(90).collect();
+    let Some(dest) = app.dialog().file().set_file_name(if name.is_empty() { "pinakes.png" } else { &name }).add_filter("PNG", &["png"]).blocking_save_file() else { return Ok(None) };
+    let dest = dest.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    Ok(Some(dest.display().to_string()))
+}
+fn percent_decode(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match (b[i], s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(n)) => { out.push(n); i += 3; }
+            (n, _) => { out.push(n); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Writes the whole library where the person chooses, straight to the disk. Null when cancelled.
 #[tauri::command(async)]
 fn backup(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<String>, Value> {
@@ -84,6 +108,15 @@ fn choose_folder(app: tauri::AppHandle) -> Option<String> {
 fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
     app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
+
+/// The frame of the window, and what is seen before the page is drawn, light or dark as chosen; with no choice, as the system.
+fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
+    let _ = w.set_theme(match tema { "chiaro" => Some(Theme::Light), "scuro" => Some(Theme::Dark), _ => None });
+    let dark = tema == "scuro" || tema != "chiaro" && w.theme().is_ok_and(|t| t == Theme::Dark);
+    let _ = w.set_background_color(Some(if dark { Color(0x17, 0x14, 0x1a, 255) } else { Color(255, 255, 255, 255) }));
+}
+#[tauri::command]
+fn set_theme<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, tema: String) { dress(&window, &tema); }
 
 /// Opens a web page in the system browser; nothing but http(s) is accepted.
 #[tauri::command]
@@ -158,7 +191,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -167,6 +200,7 @@ fn main() {
 fn ready(app: &tauri::AppHandle, lib: App) {
     let lib = Arc::new(lib);
     app.manage(lib.clone());
+    if let (Some(w), Reply::Json(_, s)) = (app.get_webview_window("main"), lib.handle(Req::new("GET", "/api/settings", vec![]))) { dress(&w, s["tema"].as_str().unwrap_or("")); }
     let pages = app.clone();
     pinakes_core::home::attach(&lib, Box::new(move |p| pages.asset_resolver().get(p.into()).map(|a| a.bytes)));
     std::thread::spawn(move || loop {
@@ -237,7 +271,7 @@ mod tests {
     /// The real commands on a window that nobody sees.
     fn window() -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        let app = mock_builder().invoke_handler(tauri::generate_handler![api, upload, open_link]).build(mock_context(noop_assets())).unwrap();
+        let app = mock_builder().invoke_handler(tauri::generate_handler![api, upload, open_link, set_theme]).build(mock_context(noop_assets())).unwrap();
         app.manage(Arc::new(App::open(dir.path()).unwrap()));
         let w = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
         (app, w, dir)
@@ -276,6 +310,19 @@ mod tests {
         let got = picture(&lib, &format!("cover://localhost/{id}?v=1").parse().unwrap());
         assert!(got.status() == 200 && got.headers()["cache-control"].to_str().unwrap().contains("immutable") && !got.body().is_empty());
         assert_eq!(picture(&lib, &"cover://localhost/999".parse().unwrap()).status(), 404);
+    }
+
+    #[test]
+    fn the_name_of_a_picture_keeps_its_accents() {
+        assert_eq!(percent_decode("Generi%20negli%20anni%2C%20%C3%A8.png"), "Generi negli anni, è.png");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz%E0"), "%zz\u{fffd}");
+    }
+
+    #[test]
+    fn the_window_takes_the_theme() {
+        let (_app, w, _dir) = window();
+        for tema in ["scuro", "chiaro", "", "?"] { assert!(ask(&w, "set_theme", InvokeBody::Json(json!({ "tema": tema })), None).is_ok(), "{tema}"); }
     }
 
     #[test]

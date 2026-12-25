@@ -159,6 +159,16 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Moving and lending by code** (`/scaffali/sposta`, `/banco`). Each code is done as it arrives, one after the other, and each answer carries what is needed to undo it.
 - **History of loans** (`history.rs`). A period means the loans that began in it.
 
+## Reading and looks (0.5.0)
+
+- **Votes** are REAL, by halves, from ½ to 5 (`catalog::vote`, `HALVES` in `lib.js`). Pinakes web takes whole stars: its export rounds down (never below 1), and the page says so.
+- **The point reached** is always `pagina_corrente`; `avanzamento_in` says whether it counts pages, percent or minutes. Changing the unit converts it.
+- **Sessions** are the table `sedute`. The pace is the item's own from half an hour of sessions on, then the reader's, then 40 pages an hour, and the page says which. Sound and film take their minutes. All of it is in `core/src/reading.rs`, the filter `ore` too. The timer is one, in the setting `cronometro`, which goes in no copy. Sessions are in copies, not in the spreadsheet; guests on the network see neither them nor the pace.
+- **Charts** (`ui/js/charts.js`) are SVG with a table of their numbers; the second series is striped, so that no colour is needed.
+- **The theme** is decided by `ui/js/theme.js`, a plain script in the head, before the first drawing; it keeps the last choice in `localStorage`. Every colour is a variable of `ui/app.css`: what is written on `--ink` takes `--page`, a lighter box `--card`, a veil on the colour of a cover `--velo`. The colour of a cover has the lightness `--lume`. A new page must pass `e2e/access.spec.js` in both themes.
+- **Sizes of text** are written `calc(14px*var(--t))`; `e2e/look.spec.js` fails on a bare one and has the command that puts them right.
+- **Near results** (`core/src/near.rs`) come only with five exact results or fewer and never with quotes: one letter wrong in words up to 6 letters, two in longer ones, none in a number; a word of 3 letters or fewer is near only to another small one, and looks for nothing by itself.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.

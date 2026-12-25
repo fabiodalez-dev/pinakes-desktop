@@ -6,19 +6,19 @@ use serde_json::{json, Map, Value};
 pub const ROLES: [&str; 10] = ["principale", "co-autore", "traduttore", "illustratore", "curatore", "sceneggiatore", "disegnatore", "inchiostratore", "colorista", "letterista"];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Text, Int, Real, Bool, Date }
+enum Kind { Text, Int, Real, Bool, Date, Vote }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 61] = [
+const FIELDS: [(&str, Kind); 62] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
     ("collana_id", Int), ("numero_serie", Text), ("descrizione", Text), ("parole_chiave", Text), ("posizione_id", Int),
     ("posizione_progressiva", Int), ("copie_totali", Int), ("is_desiderata", Bool), ("prezzo", Real), ("value", Real),
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
-    ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
-    ("rating", Int), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
+    ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int), ("avanzamento_in", Text),
+    ("rating", Vote), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
     ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
     ("piattaforma", Text), ("giocatori", Text), ("personaggi", Text), ("arco", Text),
     ("created_at", Text), ("updated_at", Text),
@@ -56,6 +56,24 @@ pub(crate) fn decimal(s: &str) -> Option<f64> {
     n.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
+/// A vote as somebody gives it: from half a star to five, by halves. Nothing, or zero, is no vote.
+pub fn vote(v: &Value, k: &str) -> Res<Option<f64>> {
+    let n = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if text::trim(s).is_empty() => return Ok(None),
+        Value::String(s) => text::trim(s).replace(',', ".").parse().unwrap_or(-1.0),
+        v => v.as_f64().unwrap_or(-1.0),
+    };
+    if n == 0.0 { return Ok(None); }
+    if !(0.5..=5.0).contains(&n) || (n * 2.0).fract() != 0.0 { return Err(bad("La valutazione va da mezza stella a 5, di mezza in mezza.", k)); }
+    Ok(Some(n))
+}
+/// The vote of a file made elsewhere: quarters go to the nearest half, what is no vote is left out.
+pub fn half(s: &str) -> Option<f64> {
+    let n = text::trim(s).replace(',', ".").parse::<f64>().ok().filter(|n| (0.25..=5.0).contains(n))?;
+    Some((n * 2.0).round() / 2.0)
+}
+
 fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
     let s = match v {
         Value::Null => return Ok(if kind == Bool { Sql::Integer(0) } else { Sql::Null }),
@@ -74,6 +92,7 @@ fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
         Text => Sql::Text(s),
         Int => Sql::Integer(s.parse().map_err(|_| bad("Deve essere un numero intero.", k))?),
         Real => Sql::Real(price(&s).map_err(|e| Error { data: json!({ "field": k }), ..e })?.unwrap_or(0.0)),
+        Vote => vote(v, k)?.map_or(Sql::Null, Sql::Real),
         Bool => Sql::Integer((s == "1" || s == "true") as i64),
         Date if is_date(&s) => Sql::Text(s),
         Date => return Err(bad("Data non valida.", k)),
@@ -236,14 +255,6 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         b.insert("tipo_media".into(), json!(crate::types::find(c, &s("tipo_media"))?.unwrap_or_else(|| media::resolve(&s("formato"), "").into())));
     }
-    if let Some(r) = b.get("rating").filter(|r| !r.is_null() && *r != "") {
-        let n = r.as_i64().or_else(|| r.as_str().and_then(|s| s.parse().ok())).unwrap_or(-1);
-        if n == 0 {
-            b.insert("rating".into(), Value::Null);
-        } else if !(1..=5).contains(&n) {
-            return Err(bad("La valutazione va da 1 a 5.", "rating"));
-        }
-    }
     if let Some(s) = b.get("stato_lettura").and_then(|v| v.as_str()) {
         if !["da_leggere", "in_lettura", "letto", "abbandonato"].contains(&s) {
             return Err(bad("Valore non valido.", "stato_lettura"));
@@ -315,6 +326,19 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         }
     }
 
+    // another way to say where one is: the point stays the same when both can be counted
+    if let Some(u) = b.get("avanzamento_in").map(|v| v.as_str().unwrap_or("").to_string()) {
+        if !["pagine", "percento", "minuti"].contains(&u.as_str()) { return Err(bad("Valore non valido.", "avanzamento_in")); }
+        let all = |u: &str| match u { "percento" => Some(100), "minuti" => int(&b, "durata_minuti").or(was("durata_minuti")), _ => int(&b, "numero_pagine").or(was("numero_pagine")) }.filter(|n| *n > 0);
+        let had = old.as_ref().and_then(|o| o["avanzamento_in"].as_str()).unwrap_or("pagine");
+        if u != had && !b.contains_key("pagina_corrente") {
+            let at = was("pagina_corrente").zip(all(had)).zip(all(&u)).map(|((n, a), z)| (n as f64 * z as f64 / a as f64).round() as i64);
+            b.insert("pagina_corrente".into(), json!(at));
+        }
+    }
+    // what is heard or seen has no pages
+    if old.is_none() && !b.contains_key("avanzamento_in") && !b.contains_key("pagina_corrente") && ["audiolibro", "dvd"].contains(&b.get("tipo_media").and_then(|v| v.as_str()).unwrap_or("")) { b.insert("avanzamento_in".into(), json!("minuti")); }
+    let percent = b.get("avanzamento_in").or(old.as_ref().map(|o| &o["avanzamento_in"])).is_some_and(|u| *u == "percento");
     let zero = |v: Option<&Value>| v.is_some_and(|v| *v == 0 || v.as_str().is_some_and(|s| s.trim() == "0"));
     if zero(b.get("numero_pagine")) { b.insert("numero_pagine".into(), Value::Null); }
     let (mut cols, mut vals) = (vec![], vec![]);
@@ -326,6 +350,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     if let Some(v) = vals.iter().zip(&cols).find_map(|(v, k)| match (*k, v) {
         ("numero_pagine" | "pagina_corrente", Sql::Integer(n)) if *n < 0 => Some(*k),
+        ("pagina_corrente", Sql::Integer(n)) if percent && *n > 100 => Some(*k),
         ("durata_minuti", Sql::Integer(n)) if !(1..=65535).contains(n) => Some(*k),
         ("anno_pubblicazione", Sql::Integer(n)) if !(-9999..=9999).contains(n) => Some(*k),
         _ => None,
@@ -495,7 +520,7 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
 }
 
 /// WHERE clause shared by the list, the export and the facets.
-fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
+pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     let mut w: Vec<String> = vec![if r.q("cestino") == "1" { "l.deleted_at IS NOT NULL" } else { "l.deleted_at IS NULL" }.into()];
     let mut p: Vec<Sql> = vec![];
     // what somebody wrote for themselves is not told to who only looks, not even by finding the item
@@ -534,7 +559,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
         ("posizione", "l.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM posizioni g JOIN t ON g.parent_id = t.id) SELECT x.id FROM libri x JOIN t ON t.id = x.posizione_id UNION SELECT k.libro_id FROM copie k JOIN t ON t.id = k.posizione_id)"),
         // what lies in a place itself, without the places inside it
         ("posto", "l.id IN (WITH x(p) AS (SELECT ?) SELECT id FROM libri, x WHERE posizione_id = p UNION SELECT libro_id FROM copie, x WHERE posizione_id = p)"),
-        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"), ("tag", "l.id IN (SELECT libro_id FROM libri_tag WHERE tag_id = ?)"), ("voto", "l.rating >= ?"),
+        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"), ("tag", "l.id IN (SELECT libro_id FROM libri_tag WHERE tag_id = ?)"),
         ("anno_da", "l.anno_pubblicazione >= ?"), ("anno_a", "l.anno_pubblicazione <= ?"),
         ("genere", "l.genere_id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)"),
     ] {
@@ -543,6 +568,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
             p.push(Sql::Integer(v));
         }
     }
+    if let Some(v) = vote(&json!(r.q("voto")), "voto")? { w.push("l.rating >= ?".into()); p.push(Sql::Real(v)); }
     for (k, sql) in [("stato", "l.stato_lettura = ?"), ("media", "l.tipo_media = ?")] {
         if !r.q(k).is_empty() {
             w.push(sql.into());
@@ -566,6 +592,12 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
     if r.q("senza_copertina") == "1" { w.push("l.copertina IS NULL".into()) }
     if r.q("senza_posizione") == "1" { w.push("l.posizione_id IS NULL AND l.is_desiderata = 0".into()) }
+    // read, heard or seen in so many hours, at the pace of who reads
+    if !r.q("ore").is_empty() {
+        let h = r.q("ore").replace(',', ".").parse::<f64>().ok().filter(|h| *h > 0.0 && *h <= 10_000.0).ok_or_else(|| bad("Valore non valido.", "ore"))?;
+        w.push(format!("{} <= ?", crate::reading::left()));
+        p.push(Sql::Real(h * 60.0 + 0.5));
+    }
     if r.query.contains_key("ids") {
         // An explicit selection with nothing valid in it selects nothing, never everything.
         let ids: Vec<String> = r.q("ids").split(',').filter_map(|s| s.trim().parse::<i64>().ok()).map(|i| i.to_string()).collect();

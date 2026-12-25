@@ -38,6 +38,8 @@ pub mod tags;
 pub mod attachments;
 mod comicvine;
 pub mod diary;
+pub mod reading;
+mod near;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};

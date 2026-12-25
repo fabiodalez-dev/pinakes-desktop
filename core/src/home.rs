@@ -302,9 +302,10 @@ fn hush(v: &mut Value) {
         _ => {}
     }
 }
+/// Light or dark, and how large the text is, each phone takes from itself.
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
-    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
+    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "copertine": get(app, "copertine"), "densita": get(app, "densita"), "accento": get(app, "accento"), "sotto_copertina": get(app, "sotto_copertina"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
         "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
 }
 
@@ -344,6 +345,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
         ["books"] | ["loans"] | ["parts"] | ["options"] | ["types"] | ["collections"] | ["series", "tree"] => true,
+        ["books", "near"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
@@ -361,6 +363,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     if !shown(app, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
     // the names of who has a book are not shown, so they cannot be searched for either
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
+    // how fast somebody reads is theirs to know
+    r.query.remove("ore");
     if ["archives", "books", "overview"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
     match app.handle(r) {
         // nor is it said that a card is of somebody
@@ -374,6 +378,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 ["publishers" | "collections", _] => { v.as_object_mut().map(|o| o.remove("note")); }
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
+                    v["sedute"] = json!([]);
+                    v.as_object_mut().map(|o| o.remove("tempo"));
                     if let Some(l) = v["appunti"].as_array_mut() { l.retain(|x| x["citazione"] == 1); }
                     if let Some(l) = v["foto"].as_array_mut() { l.retain(|x| x["prestito_id"].is_null()); }
                 }

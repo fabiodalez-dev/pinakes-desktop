@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 39] = [
+const HOME: [(&str, &[&str]); 41] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -52,6 +52,7 @@ const HOME: [(&str, &[&str]); 39] = [
     ("preferito", &["preferito", "preferiti", "favorite", "favourite"]), ("numero_catalogo", &["numero_catalogo", "numero di catalogo", "catalog number", "catno"]), ("interpreti", &["interpreti", "cast", "attori"]), ("tracce", &["tracce", "tracks", "tracklist"]),
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
     ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
+    ("pagina_corrente", &["pagina_corrente"]), ("avanzamento_in", &["avanzamento_in"]),
     ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
     ("sceneggiatore", &["sceneggiatore", "sceneggiatura", "scriptwriter", "scénariste"]), ("disegnatore", &["disegnatore", "disegni", "penciller", "penciler", "dessinateur"]), ("inchiostratore", &["inchiostratore", "chine", "inker", "encreur"]), ("letterista", &["letterista", "lettering", "letterer", "lettreur"]),
     ("piattaforma", &["piattaforma", "platform", "plateforme", "plattform"]), ("giocatori", &["giocatori", "players", "joueurs", "spieler", "spillere"]), ("personaggi", &["personaggi", "characters", "personnages", "figuren", "figurer"]), ("arco", &["arco", "arco narrativo", "story arc"]),
@@ -144,7 +145,7 @@ const FAMILIES: [(&str, &[&str]); 23] = [
     ("anno", &["anno_pubblicazione"]), ("lingua", &["lingua", "original_languages"]), ("edizione", &["edizione"]), ("pagine", &["numero_pagine"]), ("formato", &["formato", "tipo_media"]),
     ("prezzo", &["prezzo", "value"]), ("collana", &["collana", "numero_serie"]), ("dewey", &["classificazione_dewey"]),
     ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta"]), ("tag", &["tag"]), ("campi", &["campi"]),
-    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
+    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "pagina_corrente", "avanzamento_in", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
 ];
 
 impl Families {
@@ -221,7 +222,12 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     if let Some(p) = catalog::price(get("prezzo").unwrap_or(""))? { r.book.insert("prezzo".into(), json!(p)); }
     if c.get("is_desiderata").is_some_and(|s| yes(s)) { r.book.insert("is_desiderata".into(), json!(1)); }
     if let Some(n) = get("durata_minuti").and_then(|s| s.parse::<i64>().ok()).filter(|n| (1..10_000).contains(n)) { r.book.insert("durata_minuti".into(), json!(n)); }
-    if let Some(n) = get("rating").and_then(|s| s.replace(',', ".").parse::<f64>().ok()).filter(|n| (1.0..=5.0).contains(n)) { r.book.insert("rating".into(), json!(n as i64)); }
+    if let Some(n) = get("rating").and_then(catalog::half) { r.book.insert("rating".into(), json!(n)); }
+    // a number without its unit is a page
+    if let Some(n) = get("pagina_corrente").and_then(|s| s.parse::<i64>().ok()).filter(|n| *n > 0) {
+        let unit = get("avanzamento_in").filter(|u| ["percento", "minuti"].contains(u)).unwrap_or("pagine");
+        if unit != "percento" || n <= 100 { r.book.insert("pagina_corrente".into(), json!(n)); r.book.insert("avanzamento_in".into(), json!(unit)); }
+    }
     for k in ["date_read", "date_started", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
     for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
@@ -347,7 +353,7 @@ pub fn librarything_row(c: &Cells, has_series: bool) -> Res<Row> {
     set("classificazione_dewey", json!(get("Dewey Decimal").filter(|d| crate::dewey::is_valid(d))));
     set("prezzo", json!(get("List Price").or(get("Purchase Price")).and_then(|p| catalog::price(p).ok().flatten())));
     set("value", json!(get("Value").and_then(|p| catalog::price(p).ok().flatten())));
-    set("rating", json!(get("Rating").and_then(|s| s.parse::<f64>().ok()).map(|n| n as i64).filter(|n| (1..=5).contains(n))));
+    set("rating", json!(get("Rating").and_then(catalog::half)));
     set("peso", json!(get("Weight").and_then(|w| re!(r"\d+(?:[.,]\d+)?").find(w).and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok()))));
     let round = |s: &str| re!(r"\d+\.\d+").replace_all(s, |m: &regex::Captures| format!("{}", (m[0].parse::<f64>().unwrap_or(0.0) * 100.0).round() / 100.0)).into_owned();
     let dim: Vec<String> = [("Height", "H"), ("Thickness", "T"), ("Length", "L")].iter().filter_map(|(h, l)| get(h).map(|v| format!("{l}: {}", round(v)))).collect();
@@ -683,7 +689,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "pagina_corrente", "avanzamento_in", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
     let mut of: std::collections::HashMap<i64, String> = Default::default();
     // a kind made at home has a name that means something elsewhere, not a code
     let kinds: HashMap<String, String> = types::list(c)?.iter().filter(|t| t["di_serie"] == 0).map(|t| (cell(&t["codice"]), cell(&t["nome"]))).collect();
@@ -702,6 +708,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         let mut row: Vec<String> = head.iter().map(|k| match *k {
         // numbers of this computer mean nothing in another library
         "id" => String::new(),
+        "avanzamento_in" if b["pagina_corrente"].is_null() => String::new(),
         "stanza" | "scaffale" | "mensola" => b["scaffale_"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|p| cell(&p[*k])).unwrap_or_default(),
         "tipo_media" => match b["tipo_media"].as_str().unwrap_or("") {
             t if full => kinds.get(t).cloned().unwrap_or_else(|| t.into()),
@@ -753,6 +760,8 @@ fn web_bundle(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         let mut row = lt_out(c, b)?;
         // the number of a book on this computer is another book's number there
         row[0] = String::new();
+        // the web keeps whole stars and cuts what is left over: half a star alone would be lost
+        if let Some(n) = b["rating"].as_f64() { row[10] = format!("{}", n.floor().max(1.0)); }
         lt.push(row);
     }
     let q = r.query.iter().filter(|(k, _)| *k != "formato").map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -950,7 +959,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()
