@@ -199,6 +199,18 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Statistics** (`figures.rs`, `ui/js/figures.js`). Every row carries `q`, the filter of `/books` or `/loans` that finds what it counted; the page only turns it into a link, and `e2e/figures.spec.js` clicks all of them. A new figure needs its filter first. An item comes in on its purchase date, or else on the day its record was made.
 - A looker on the home network sees the series with their gaps; loans, bookings, borrowed things and figures stay closed, and so do the filters on prices.
 
+## Digital books (library file 7)
+
+- **Files** (`digital.rs`, `ui/js/digital.js`, folder `digitali/`). A row of `digitali` for each file of an item. `collegato` is 0 for a file copied here, 1 for one that stays where it is, 2 for one that was linked on another computer and has to be found again; `originale` names the copy kept before a file was changed, or where a linked one still is. A file with DRM is recognised, said and never opened. The full copy holds the copied files unless `copia_digitali` is `no`; the weekly one never does; linked files are in none, and a restore tells how many are missing.
+- **Reading a file** (`markup.rs`, `ebook.rs`). Every archive goes through `Pack`, which counts entries, bytes and paths. `markup` never fails and never follows anything. CBR is not read: there is no free reader of RAR.
+- **The reader** (`reader.rs`, `ui/js/reader.js`). The page of a book goes in a frame with `sandbox="allow-same-origin"` and no scripts; what reaches it is only what `KEEP` lists, and the style only what a list of names lets through. PDF pages are drawn by `hayro`. Highlights and position are in `segni`; what is written in a book is also a note of the diary, marked with `da_file`, that a looker on the network does not see.
+- **Audiobooks** (`audio.rs`, `ui/js/player.js`): sound goes by ranges, in the window through the scheme `libro`.
+- **From elsewhere**: `calibre.rs` reads the library of Calibre without writing in it; `followed.rs` looks at folders and never writes in them. The paths of this computer leave neither with a copy nor with an export.
+- **Changing a file** (`edit.rs`, `ui/js/edit.js`): only when asked, and with the first original kept beside. **Conversion** (`program.rs`) needs Calibre installed: its `ebook-convert` gets a copy, never a path chosen from outside.
+- **Readers** (`ereaders.rs`, `mail.rs`): by cable, or by mail with the server of the owner. **OPDS and Kobo** (`doors.rs`, `opds.rs`, `kobo.rs`): each device has its own access, revocable, told once; `lettori_accessi` keeps only fingerprints. They pass before the check on who is asking, in `home.rs`, and see only what `opds::HAS` and `kobo::wanted` give: **a new rule on who may see what must be added there too.**
+- **Whatever is written on a reader goes through `crate::anew`**, which never follows a link.
+- **News** (`news.rs`, `ui/js/news.js`, folder `notizie/`). Issues are EPUB with a negative number for the reader, in no copy and in no export; the sources are in both. Every letter is counted before it is copied (`Broom`), and what is thrown away counts too.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
@@ -224,6 +236,7 @@ Not finished or not verified:
 
 - **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. 0.2.0 is published. 0.3.0 has no release: its checks found a defect (the cursor taken away from who was already writing), corrected in 0.4.0, which holds all of it. For 0.4.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
 - **Discogs, TMDB and OMDb with a real key** were never tried: only the owner can enter theirs. A wrong one is refused correctly.
+- **Digital books outside the tests**: no real Kobo, Kindle or OPDS application was ever connected, no mail left through a real provider, and the real `ebook-convert` was never run. Sound through the scheme `libro` was not heard on Linux.
 - **The dialogs of the system** (choosing a file or a folder, saving a backup) were never pressed in the real window, nor were two restores at the same instant.
 - **The camera and the home network in the installed application**: the system asks for its permission the first time, and only the owner can give it. The reading of codes and the network itself are tested, the first with a made-up camera, the second with a browser as narrow as a phone. No real phone was used.
 - **StoryGraph**: its columns are written from what is published about them, and were never tried on a file somebody really exported.
