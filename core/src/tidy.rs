@@ -90,23 +90,24 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
         }
         for k in ["sottotitolo", "ean", "issn", "anno_pubblicazione", "lingua", "original_languages", "edizione", "luogo_pubblicazione", "numero_pagine", "genere_id", "classificazione_dewey", "formato",
             "descrizione", "parole_chiave", "posizione_id", "prezzo", "value", "data_acquisizione", "from_where", "tipo_acquisizione", "condition_lt", "peso", "dimensioni", "pagina_corrente", "rating", "review", "private_comment",
-            "durata_minuti", "interpreti", "sottotitoli", "classificazione_eta", "codice_regione", "tracce", "numero_catalogo", "paese", "autori", "editori"] {
+            "proprietario", "dedica", "durata_minuti", "interpreti", "sottotitoli", "classificazione_eta", "codice_regione", "tracce", "numero_catalogo", "paese", "autori", "editori"] {
             if !has(&set, k) && !empty(&o[k]) { set.insert(k.into(), o[k].clone()); }
         }
-        if o["preferito"] == 1 { set.insert("preferito".into(), json!(1)); }
+        for k in ["preferito", "firmata", "non_prestare"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
         if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
     }
     let all = || std::iter::once(&mine).chain(&others);
     let owned = all().any(|b| b["is_desiderata"] == 0);
     for o in &others {
         let id = o["id"].as_i64();
-        for t in ["prestiti", "letture"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        for t in ["prestiti", "letture", "appunti", "foto"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
         catalog::delete(c, id.unwrap_or(0))?;
     }
     set.insert("is_desiderata".into(), json!(!owned as i64));
     let most = all().filter_map(|b| b["copie_totali"].as_i64()).max().unwrap_or(1);
     set.insert("copie_totali".into(), json!(copies.unwrap_or(most).max(catalog::open_loans(c, keep)?).max(1)));
     catalog::save(c, Some(keep), &Value::Object(set))?;
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ?)", [keep], |r| r.get(0))? { crate::diary::show(c, keep)?; }
     let mut extra = Map::new();
     for b in others.iter().rev().chain([&mine]) { extra.extend(b["extra"].as_object().cloned().unwrap_or_default()); }
     if !extra.is_empty() { c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(extra).to_string(), keep])?; }

@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 22] = [
+const HOME: [(&str, &[&str]); 29] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -51,6 +51,8 @@ const HOME: [(&str, &[&str]); 22] = [
     ("review", &["review", "recensione"]), ("private_comment", &["private_comment", "note", "notes", "commento", "commenti", "notizen", "noter"]), ("data_acquisizione", &["data_acquisizione", "data acquisto", "acquistato il", "acquired", "purchase date"]), ("from_where", &["from_where", "provenienza"]),
     ("preferito", &["preferito", "preferiti", "favorite", "favourite"]), ("numero_catalogo", &["numero_catalogo", "numero di catalogo", "catalog number", "catno"]), ("interpreti", &["interpreti", "cast", "attori"]), ("tracce", &["tracce", "tracks", "tracklist"]),
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
+    ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
+    ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
 ];
 /// Role in the catalogue, CSV column, label LibraryThing readers understand.
 const ROLES: [(&str, &str, &str); 5] = [
@@ -126,7 +128,7 @@ const FAMILIES: [(&str, &[&str]); 21] = [
     ("anno", &["anno_pubblicazione"]), ("lingua", &["lingua", "original_languages"]), ("edizione", &["edizione"]), ("pagine", &["numero_pagine"]), ("formato", &["formato", "tipo_media"]),
     ("prezzo", &["prezzo", "value"]), ("collana", &["collana", "numero_serie"]), ("dewey", &["classificazione_dewey"]),
     ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese"]),
-    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito"]),
+    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
 ];
 
 impl Families {
@@ -178,7 +180,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
         return Err(Error::new(422, "La riga descrive un articolo, non un libro."));
     }
     let mut r = Row { id: get("id").and_then(|s| s.parse().ok()), external: get("external_id").and_then(|s| s.parse().ok()), ..Default::default() };
-    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "numero_catalogo", "interpreti", "tracce", "paese"] {
+    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "condition_lt", "proprietario", "dedica", "numero_catalogo", "interpreti", "tracce", "paese"] {
         if let Some(v) = get(k) { r.book.insert(k.into(), json!(v)); }
     }
     // an ISBN in the wrong column still names the same edition
@@ -203,9 +205,10 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     if c.get("is_desiderata").is_some_and(|s| yes(s)) { r.book.insert("is_desiderata".into(), json!(1)); }
     if let Some(n) = get("durata_minuti").and_then(|s| s.parse::<i64>().ok()).filter(|n| (1..10_000).contains(n)) { r.book.insert("durata_minuti".into(), json!(n)); }
     if let Some(n) = get("rating").and_then(|s| s.replace(',', ".").parse::<f64>().ok()).filter(|n| (1.0..=5.0).contains(n)) { r.book.insert("rating".into(), json!(n as i64)); }
-    for k in ["date_read", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
+    for k in ["date_read", "date_started", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
-    if get("preferito").is_some_and(yes) { r.book.insert("preferito".into(), json!(1)); }
+    for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
+    if let Some(p) = catalog::price(get("value").unwrap_or("")).ok().flatten() { r.book.insert("value".into(), json!(p)); }
     if let Some(s) = get("scaffale") { r.shelf = Some([get("stanza").unwrap_or(""), s, get("mensola").unwrap_or("")].map(text::collapse)); }
     for k in ["primary_author", "secondary_author", "autori"] { r.authors.extend(people(get(k).unwrap_or(""))); }
     for (role, col, _) in ROLES { r.roles.insert(role, people(get(col).unwrap_or(""))); }
@@ -600,7 +603,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare"].into_iter().filter(|k| *k != "tipo_supporto")); }
     let rows = books.into_iter().map(|b| head.iter().map(|k| match *k {
         // numbers of this computer mean nothing in another library
         "id" => String::new(),
@@ -710,8 +713,7 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
-    let names: Vec<String> = catalog::rows(&rusqlite::Connection::open(&db.0)?, "SELECT DISTINCT copertina FROM libri WHERE copertina IS NOT NULL", &[])?
-        .iter().filter_map(|b| b["copertina"].as_str().filter(|n| safe_name(n)).map(String::from)).collect();
+    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n)).collect();
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
@@ -768,6 +770,9 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         // a file made by others must not point outside the folder of the covers
         for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
             if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
+        }
+        for f in catalog::rows(&src, "SELECT id, file FROM foto", &[])? {
+            if !f["file"].as_str().is_some_and(safe_name) { src.execute("DELETE FROM foto WHERE id = ?", [f["id"].as_i64()])?; }
         }
         // nor hold genres that stand under one another in a ring
         let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";

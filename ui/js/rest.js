@@ -1,42 +1,77 @@
-import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render, restart } from './app.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
+import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
 // ---- loans -----------------------------------------------------------------
-export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a></td>` : ''}<td>${l.persona}${l.contatto ? h`<br>${l.contatto}` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button><button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button>`}<button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+const status = l => l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`;
+/** What was written about a loan, under the person. */
+const about = l => [l.note, l.stato_uscita && t('Uscito: {s}', { s: l.stato_uscita }), l.stato_rientro && t('Rientrato: {s}', { s: l.stato_rientro }), l.nota_rientro].filter(Boolean);
+export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a></td>` : ''}<td>${l.persona}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+const LATER = days => new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const loanDays = async () => +(await get('/settings')).giorni_prestito || 30;
+/** How it came back: after the fact, so that giving a book back stays one click. */
+async function backDialog(l) {
+  const r = await ask({
+    title: t('Com’è tornato?'), body: h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro ?? l.stato_uscita, { sugg: 1 })}${field('nota_rientro', t('Nota'), l.nota_rientro, { area: 1 })}${photoField(t('Foto al rientro'))}`,
+    ready: d => suggestCondition($('[name=stato_rientro]', d)),
+    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto.files], { prestito: l.id, momento: 'rientro' }); },
+  });
+  if (r) { toast(t('Salvato.')); render(); }
+}
+async function loanDialog(l) {
+  const open = !l.data_restituzione, days = await loanDays();
+  return !!await ask({
+    title: t('Modifica prestito'),
+    body: h`${open ? h`${field('persona', t('A chi'), l.persona, { attrs: 'required' })}<div class="griglia">${field('data_prestito', t('Dal'), l.data_prestito, { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), l.data_scadenza, { type: 'date', help: h`<button type="button" class="link" data-proroga>${t('Altri {n} giorni da oggi', { n: days })}</button>` })}</div>` : h`<p>${l.persona}, ${day(l.data_prestito)} – ${day(l.data_restituzione)}</p>`}
+      ${field('contatto', t('Contatto'), l.contatto)}${field('stato_uscita', t('Condizioni all’uscita'), l.stato_uscita, { sugg: 1 })}${open ? '' : h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro, { sugg: 1 })}${field('nota_rientro', t('Nota al rientro'), l.nota_rientro)}`}${field('note', t('Note'), l.note, { area: 1 })}${photoField(open ? t('Foto all’uscita') : t('Foto al rientro'))}`,
+    ready: d => { $$('[name=stato_uscita],[name=stato_rientro]', d).forEach(suggestCondition); $('[data-proroga]', d)?.addEventListener('click', () => { $('[name=data_scadenza]', d).value = LATER(days); }); },
+    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto.files], { prestito: l.id, momento: open ? 'uscita' : 'rientro' }); },
+  });
+}
 export function wireLoans(el) {
   const act = f => async e => { try { if (await f(e.currentTarget.dataset) !== false) render(); } catch (x) { fail(x); } };
-  $$('[data-rit]', el).forEach(b => b.onclick = act(async d => { await api('POST', `/loans/${d.rit}/return`, { data: '' }); toast(t('Restituzione registrata.')); }));
+  const one = async id => (await get('/loans')).items.find(x => x.id == id);
+  $$('[data-rit]', el).forEach(b => b.onclick = act(async d => { await api('POST', `/loans/${d.rit}/return`, { data: '' }); const l = await one(d.rit); toast(t('Restituzione registrata.'), false, [t('Com’è tornato?'), () => backDialog(l)]); }));
   $$('[data-del]', el).forEach(b => b.onclick = act(async d => await sure(t('Eliminare questo prestito?'), t('Sparisce anche dallo storico.'), t('Elimina')) ? api('DELETE', `/loans/${d.del}`) : false));
-  $$('[data-mod]', el).forEach(b => b.onclick = act(async d => {
-    const l = (await get('/loans')).items.find(x => x.id == d.mod);
-    return !!await ask({ title: t('Modifica prestito'), body: h`${field('data_scadenza', t('Rientro previsto'), l.data_scadenza, { type: 'date' })}${field('contatto', t('Contatto'), l.contatto)}${field('note', t('Note'), l.note, { area: 1 })}`, submit: v => api('PUT', `/loans/${d.mod}`, v) });
-  }));
+  $$('[data-mod]', el).forEach(b => b.onclick = act(async d => loanDialog(await one(d.mod))));
+  $$('[data-foto]', el).forEach(b => b.onclick = async () => { try { await loanPhotos(await one(b.dataset.foto)); } catch (x) { fail(x); } });
+  $$('[data-ric]', el).forEach(b => b.onclick = async () => {
+    const l = await one(b.dataset.ric);
+    // the text is only shown and copied: nothing is sent from here
+    await ask({ title: t('Promemoria per {p}', { p: l.persona }), ok: t('Copia'), body: h`${field('testo', t('Messaggio'), t('Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!', { p: l.persona, t: l.titolo, d: day(l.data_prestito), s: day(l.data_scadenza) }), { area: 1, help: l.contatto ? t('Contatto: {c}', { c: l.contatto }) : t('Copialo e invialo come preferisci.') })}`,
+      submit: async v => { try { await navigator.clipboard.writeText(v.testo); } catch { $('dialog [name=testo]').select(); document.execCommand('copy'); } toast(t('Messaggio copiato.')); } });
+  });
 }
 export async function lendDialog(b) {
-  const days = +(await get('/settings')).giorni_prestito || 30;
-  const due = new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  const due = LATER(await loanDays());
   return ask({
     title: b ? t('Presta «{t}»', { t: b.titolo }) : t('Nuovo prestito'), ok: t('Presta'),
-    body: h`${b ? '' : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('note', t('Note'), '')}`,
+    body: h`${b ? '' : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('stato_uscita', t('Condizioni all’uscita'), b?.condition_lt, { sugg: 1 })}${field('note', t('Note'), '', { area: 1 })}${photoField(t('Foto all’uscita'))}`,
     ready: d => {
       const f = $('form', d);
       if (!b) suggest(f.libro, async q => (await get('/books', { q, desiderata: 0, per: 12 })).items.map(x => ({ label: x.titolo + (x.sottotitolo ? `. ${x.sottotitolo}` : ''), note: by(x), id: x.id })), x => { f.libro.dataset.id = x.id; f.libro.dataset.v = f.libro.value; });
       suggest(f.persona, async q => (await get('/loans/people')).items.filter(x => x.persona.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x.persona, note: x.contatto, c: x.contatto })), x => { if (x.c && !f.contatto.value) f.contatto.value = x.c; });
+      suggestCondition(f.stato_uscita);
     },
-    submit: async (v, f) => {
+    submit: async ({ foto, ...v }, f) => {
       const id = b?.id ?? (f.libro.value === f.libro.dataset.v ? +f.libro.dataset.id : 0);
       if (!id) throw new Error(t('Scegli un libro.'));
-      await api('POST', '/loans', { ...v, libro_id: id }); toast(t('Prestito registrato.'));
+      const l = await api('POST', '/loans', { ...v, libro_id: id }); toast(t('Prestito registrato.'));
+      // the loan is made: a picture that does not arrive says so and does not ask for it again
+      await sendPhotos(id, [...f.foto.files], { prestito: l.id, momento: 'uscita' });
     },
   });
 }
 export async function loans(el, _m, q) {
-  const s = q.get('stato') || 'aperti', r = await get('/loans', { stato: s === 'tutti' ? '' : s });
+  const s = q.get('stato') || 'aperti', find = q.get('q') || '', r = await get('/loans', { stato: s === 'tutti' ? '' : s, q: find });
+  const to = (stato, q) => '/prestiti?' + new URLSearchParams({ stato, ...(q ? { q } : {}) });
   put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('I libri che hai dato ad amici e parenti.')}</p></div><button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div>
-    <div class="chips">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#/prestiti?stato=${k}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
-    ${r.items.length ? loanTable(r.items, true) : h`<div class="vuoto"><h2>${s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}`);
+    <div class="chips">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#${to(k, find)}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
+    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra i prestiti')}</span><input type="search" name="q" value="${find}" placeholder="${t('Persona, titolo o nota')}"></label></form>
+    ${r.items.length ? loanTable(r.items, true) : h`<div class="vuoto"><h2>${find ? t('Nessun prestito corrisponde') : s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}`);
   $('#n', el).onclick = async () => { if (await lendDialog()) render(); };
+  $('form', el).onsubmit = e => { e.preventDefault(); go(to(s, e.target.q.value.trim())); waitFocus('#main [type=search]'); };
   wireLoans(el);
 }
 

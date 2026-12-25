@@ -1,0 +1,150 @@
+//! What happens to an item over the years: every time it was read, the notes taken, the photographs.
+use crate::{catalog, pictures, text, App, Error, Res};
+use rusqlite::{params, types::Value as Sql, Connection, OptionalExtension};
+use serde_json::{json, Value};
+
+fn bad(m: &str, field: &str) -> Error { Error::new(422, m).with(json!({ "field": field })) }
+fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
+fn word(b: &Value, k: &str) -> Option<String> { b[k].as_str().map(text::trim).filter(|s| !s.is_empty()).map(String::from) }
+fn yes(v: &Value) -> bool { *v == 1 || *v == true || *v == "1" }
+
+fn date(b: &Value, k: &str) -> Res<Option<String>> {
+    match word(b, k) {
+        Some(d) if !catalog::is_date(&d) => Err(bad("Data non valida.", k)),
+        d => Ok(d),
+    }
+}
+
+/// The reading an item shows as its own: the one going on, else the last that ended.
+const LAST: &str = " ORDER BY (fine IS NULL AND abbandonata = 0) DESC, coalesce(fine, inizio) DESC, id DESC LIMIT 1";
+
+/// After an item was saved: its state and its dates are those of its last reading, or begin another one.
+pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<()> {
+    type Now = (String, Option<String>, Option<String>, Option<i64>);
+    let (state, from, to, vote): Now = c.query_row("SELECT stato_lettura, date_started, date_read, rating FROM libri WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let was = old.map(|o| o["stato_lettura"].as_str().unwrap_or("")).unwrap_or("da_leggere");
+    let same = old.is_some_and(|o| was == state && o["date_started"].as_str() == from.as_deref() && o["date_read"].as_str() == to.as_deref());
+    if same && !(voted && old.is_some_and(|o| o["rating"].as_i64() != vote)) { return Ok(()); }
+    let last: Option<(i64, bool)> = c.query_row(&format!("SELECT id, fine IS NULL AND abbandonata = 0 FROM letture WHERE libro_id = ? {LAST}"), [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    if state == "da_leggere" {
+        // begun by mistake: unless something was written about it, it never happened
+        if let Some((l, true)) = last { c.execute("DELETE FROM letture WHERE id = ? AND nota IS NULL", [l])?; }
+        return Ok(());
+    }
+    // an end that comes before the beginning is of an older file: it is not a reading
+    let to = to.filter(|t| state != "in_lettura" && from.as_ref().is_none_or(|f| t >= f));
+    // what ended stays as it was: this is another time
+    let again = was != state && (state == "in_lettura" || was == "da_leggere");
+    let known = |c: &Connection| -> Res<bool> { Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ? AND inizio IS ? AND fine IS ?)", params![id, from, to], |r| r.get(0))?) };
+    match last.filter(|(_, open)| !again || *open) {
+        Some((l, _)) => { c.execute("UPDATE letture SET inizio = ?, fine = ?, abbandonata = ?, voto = CASE WHEN ? THEN ? ELSE voto END WHERE id = ?", params![from, to, state == "abbandonato", voted, vote, l])?; }
+        None if (from.is_some() || to.is_some()) && !known(c)? => { c.execute("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) VALUES (?,?,?,?,?)", params![id, from, to, state == "abbandonato", if state == "in_lettura" { None } else { vote }])?; }
+        None => {}
+    }
+    Ok(())
+}
+
+/// After the diary changed: the item shows its last reading.
+pub fn show(c: &Connection, book: i64) -> Res<()> {
+    type Last = (Option<String>, Option<String>, bool, Option<i64>);
+    let last: Option<Last> = c.query_row(&format!("SELECT inizio, fine, abbandonata, voto FROM letture WHERE libro_id = ? {LAST}"), [book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+    match last {
+        Some((from, to, left, vote)) => {
+            let state = if left { "abbandonato" } else if to.is_some() { "letto" } else { "in_lettura" };
+            c.execute("UPDATE libri SET stato_lettura = ?, date_started = ?, date_read = ?, rating = coalesce(?, rating), updated_at = datetime('now') WHERE id = ?", params![state, from, to, vote, book])?;
+        }
+        // a book may be read without anybody knowing when
+        None => { c.execute("UPDATE libri SET stato_lettura = CASE stato_lettura WHEN 'in_lettura' THEN 'da_leggere' ELSE stato_lettura END, date_started = NULL, date_read = NULL, updated_at = datetime('now') WHERE id = ?", [book])?; }
+    }
+    Ok(())
+}
+
+pub fn of(c: &Connection, book: i64) -> Res<Value> {
+    catalog::get_any(c, book)?;
+    let id = [Sql::Integer(book)];
+    Ok(json!({
+        "letture": catalog::rows(c, "SELECT * FROM letture WHERE libro_id = ? ORDER BY (fine IS NULL AND abbandonata = 0) DESC, coalesce(fine, inizio) DESC, id DESC", &id)?,
+        "appunti": catalog::rows(c, "SELECT * FROM appunti WHERE libro_id = ? ORDER BY quando DESC, id DESC", &id)?,
+        "foto": catalog::rows(c, "SELECT f.*, p.persona FROM foto f LEFT JOIN prestiti p ON p.id = f.prestito_id WHERE f.libro_id = ? ORDER BY f.id", &id)?,
+    }))
+}
+
+/// Adds a reading to `book`, or changes the reading `id`: the fields that are not named stay.
+pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) -> Res<i64> {
+    let old = id.map(|i| one(c, "letture", i)).transpose()?;
+    let book = old.as_ref().and_then(|o| o["libro_id"].as_i64()).or(book).ok_or_else(gone)?;
+    let kept = |k: &str| old.as_ref().map(|o| &o[k]);
+    if catalog::get(c, book)?["is_desiderata"] == 1 { return Err(Error::new(409, "Un desiderio non ha ancora un diario di lettura.")); }
+    let when = |k: &str| if b.get(k).is_some() { date(b, k) } else { Ok(kept(k).and_then(|v| v.as_str()).map(String::from)) };
+    let (from, to) = (when("inizio")?, when("fine")?);
+    let left = if b.get("abbandonata").is_some() { yes(&b["abbandonata"]) } else { kept("abbandonata").is_some_and(yes) };
+    let vote = match b.get("voto") {
+        None => kept("voto").and_then(|v| v.as_i64()),
+        Some(v) => v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n != 0),
+    };
+    if vote.is_some_and(|n| !(1..=5).contains(&n)) { return Err(bad("La valutazione va da 1 a 5.", "voto")); }
+    let note = if b.get("nota").is_some() { word(b, "nota") } else { kept("nota").and_then(|v| v.as_str()).map(String::from) };
+    if from.is_none() && to.is_none() { return Err(bad("Scrivi quando l’hai iniziato o finito.", "fine")); }
+    if let (Some(a), Some(z)) = (&from, &to) { if z < a { return Err(bad("La data di fine lettura precede quella di inizio.", "fine")); } }
+    if to.is_none() && !left {
+        let other: i64 = c.query_row("SELECT count(*) FROM letture WHERE libro_id = ? AND fine IS NULL AND abbandonata = 0 AND id IS NOT ?", params![book, id], |r| r.get(0))?;
+        if other > 0 { return Err(bad("C’è già una lettura in corso: scrivi quando è finita questa.", "fine")); }
+    }
+    let id = match id {
+        Some(i) => { c.execute("UPDATE letture SET inizio = ?, fine = ?, abbandonata = ?, voto = ?, nota = ? WHERE id = ?", params![from, to, left, vote, note, i])?; i }
+        None => { c.execute("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto, nota) VALUES (?,?,?,?,?,?)", params![book, from, to, left, vote, note])?; c.last_insert_rowid() }
+    };
+    show(c, book)?;
+    Ok(id)
+}
+
+pub fn forget_reading(c: &Connection, id: i64) -> Res<()> {
+    let o = one(c, "letture", id)?;
+    c.execute("DELETE FROM letture WHERE id = ?", [id])?;
+    show(c, o["libro_id"].as_i64().unwrap_or(0))
+}
+
+/// Adds a note to `book`, or changes the note `id`.
+pub fn note(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) -> Res<i64> {
+    let old = id.map(|i| one(c, "appunti", i)).transpose()?;
+    if let Some(i) = book { catalog::get(c, i)?; }
+    let kept = |k: &str| if b.get(k).is_some() { word(b, k) } else { old.as_ref().and_then(|o| o[k].as_str().map(String::from)) };
+    let words = kept("testo").ok_or_else(|| bad("Scrivi la nota.", "testo"))?;
+    let page = kept("pagina").map(|p| p.chars().take(20).collect::<String>());
+    let when = if b.get("quando").is_some() { date(b, "quando")? } else { old.as_ref().and_then(|o| o["quando"].as_str().map(String::from)) }.unwrap_or_else(catalog::today);
+    let quote = b.get("citazione").or(old.as_ref().map(|o| &o["citazione"])).is_some_and(yes);
+    Ok(match id {
+        Some(i) => { c.execute("UPDATE appunti SET testo = ?, pagina = ?, quando = ?, citazione = ? WHERE id = ?", params![words, page, when, quote, i])?; i }
+        None => { c.execute("INSERT INTO appunti (libro_id, testo, pagina, quando, citazione) VALUES (?,?,?,?,?)", params![book.ok_or_else(gone)?, words, page, when, quote])?; c.last_insert_rowid() }
+    })
+}
+
+pub fn one(c: &Connection, table: &str, id: i64) -> Res<Value> {
+    catalog::rows(c, &format!("SELECT * FROM {table} WHERE id = ?"), &[Sql::Integer(id)])?.into_iter().next().ok_or_else(gone)
+}
+
+pub fn drop_row(c: &Connection, table: &str, id: i64) -> Res<()> {
+    if c.execute(&format!("DELETE FROM {table} WHERE id = ?"), [id])? == 0 { Err(gone()) } else { Ok(()) }
+}
+
+/// Keeps a photograph of an item, or of an item on the day it was lent or came back.
+pub fn photo(app: &App, book: i64, loan: Option<i64>, when: &str, words: &str, bytes: &[u8]) -> Res<Value> {
+    if !["", "uscita", "rientro"].contains(&when) { return Err(bad("Valore non valido.", "momento")); }
+    {
+        let c = app.db();
+        catalog::get(&c, book)?;
+        if let Some(l) = loan { if one(&c, "prestiti", l)?["libro_id"] != book { return Err(gone()); } }
+    }
+    let img = pictures::photo(bytes).ok_or_else(|| Error::new(422, "Il file non è un'immagine JPEG, PNG, GIF o WebP."))?;
+    let name = format!("f{book}-{}.jpg", chrono::Utc::now().timestamp_micros());
+    let file = app.dir.join("copertine").join(&name);
+    // two photographs in the same instant must not become one
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?, &img)?;
+    let c = app.db();
+    let words = Some(text::trim(words)).filter(|s| !s.is_empty());
+    if let Err(e) = c.execute("INSERT INTO foto (libro_id, prestito_id, momento, file, didascalia) VALUES (?,?,?,?,?)", params![book, loan, when, name, words]) {
+        let _ = std::fs::remove_file(&file);
+        return Err(e.into());
+    }
+    one(&c, "foto", c.last_insert_rowid())
+}

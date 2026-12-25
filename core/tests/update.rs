@@ -24,11 +24,12 @@ fn shape(f: &Path) -> Vec<String> {
 }
 fn old() -> std::path::PathBuf { fixtures().join("library-0.1.7.db") }
 /// A folder with the old library in it, opened by this version.
-fn opened() -> Lib {
+fn opened() -> Lib { opened_from(&old()) }
+fn opened_from(f: &Path) -> Lib {
     let l = lib();
     let dir = l.1.with_file_name(format!("{}-vecchia", l.1.file_name().unwrap().to_string_lossy()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(old(), dir.join("biblioteca.db")).unwrap();
+    std::fs::copy(f, dir.join("biblioteca.db")).unwrap();
     Lib(App::with(&dir, Box::new(Recorded(fixtures()))).unwrap(), dir)
 }
 
@@ -99,4 +100,22 @@ fn a_library_of_a_later_version_is_left_alone() {
     assert!(all(&f).contains_key("domani") && !dir.join("copie").exists());
     std::fs::remove_dir_all(dir).unwrap();
     let _: Reply = l.0.handle(Req::new("GET", "/api/books", vec![]));
+}
+
+#[test]
+fn a_library_of_0_1_8_keeps_its_loans_and_begins_its_diary() {
+    let f = fixtures().join("library-0.1.8.db");
+    let (l, new) = (opened_from(&f), lib());
+    let live = l.1.join("biblioteca.db");
+    assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
+    let (was, is) = (all(&f), all(&live));
+    for (t, rows) in &was {
+        for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+        assert_eq!(rows.len() + usize::from(t == "letture"), is[t].len(), "{t}");
+    }
+    let r = &is["letture"][0];
+    assert!(r["inizio"].contains("2025-01-02") && r["fine"].contains("2025-02-14") && r["voto"] == "Integer(5)", "{r:?}");
+    assert_eq!(l.get("/api/loans")["items"].as_array().unwrap().len(), 2);
+    let c = l.get("/api/copies")["items"][0].clone();
+    assert_eq!(shape(&l.1.join("copie").join(c["nome"].as_str().unwrap())), shape(&f));
 }

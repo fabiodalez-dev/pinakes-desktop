@@ -49,6 +49,8 @@ CREATE TABLE libri (
   -- LibraryThing columns the interface does not edit, kept so an import and an export lose nothing
   extra TEXT NOT NULL DEFAULT '{}',
   -- the day the catalogues last had nothing for it, and whether what they gave was only a guess
+  -- whose it is at home, whether it is signed and by whom, and whether it never leaves
+  proprietario TEXT, firmata INTEGER NOT NULL DEFAULT 0 CHECK (firmata IN (0,1)), dedica TEXT, non_prestare INTEGER NOT NULL DEFAULT 0 CHECK (non_prestare IN (0,1)),
   cercato_il TEXT, da_ricontrollare INTEGER NOT NULL DEFAULT 0 CHECK (da_ricontrollare IN (0,1)),
   cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '', ordine_autore TEXT NOT NULL DEFAULT '', ordine_titolo TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
@@ -78,7 +80,9 @@ CREATE TABLE prestiti (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   persona TEXT NOT NULL CHECK (trim(persona) <> ''), contatto TEXT,
   data_prestito TEXT NOT NULL, data_scadenza TEXT CHECK (data_scadenza IS NULL OR data_scadenza >= data_prestito),
-  data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT
+  data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT,
+  -- how it was when it left and when it came back
+  stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT
 );
 CREATE INDEX prestiti_libro ON prestiti(libro_id);
 -- Every time an item was read. The last one is also in the dates of the item itself.
@@ -90,4 +94,17 @@ CREATE TABLE letture (
 );
 CREATE INDEX letture_libro ON letture(libro_id);
 CREATE INDEX letture_fine ON letture(fine);
+CREATE TABLE appunti (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1))
+);
+CREATE INDEX appunti_libro ON appunti(libro_id);
+-- Photographs of the copy at home; some belong to a loan, taken as it left or as it came back.
+CREATE TABLE foto (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  prestito_id INTEGER REFERENCES prestiti(id) ON DELETE SET NULL, momento TEXT NOT NULL DEFAULT '' CHECK (momento IN ('','uscita','rientro')),
+  file TEXT NOT NULL UNIQUE, didascalia TEXT, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX foto_libro ON foto(libro_id);
+CREATE INDEX foto_prestito ON foto(prestito_id);
 CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL) WITHOUT ROWID;

@@ -17,6 +17,7 @@ mod routes;
 pub mod scrape;
 pub mod search;
 pub mod tidy;
+pub mod diary;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};

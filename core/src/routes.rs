@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{catalog, copies, db, dewey, exchange, isbn, items, labels, lang, media, pictures, scrape, tidy, App, Error, Reply, Req, Res};
+use crate::{catalog, copies, db, dewey, diary, exchange, isbn, items, labels, lang, media, pictures, scrape, tidy, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -289,13 +289,14 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let only = p.get(1).map(|i| num(i)).transpose()?;
             copies::make(app, &app.db(), "cestino")?;
             let gone = tx(app, |c| {
-                let x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
-                for b in &x {
+                let mut x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
+                for b in &mut x {
+                    b["foto"] = json!(catalog::rows(c, "SELECT file FROM foto WHERE libro_id = ?", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?);
                     c.execute("DELETE FROM libri WHERE id = ?", [b["id"].as_i64()])?;
                 }
                 Ok(x)
             })?;
-            drop_covers(app, &gone.iter().map(|b| &b["copertina"]).collect::<Vec<_>>());
+            drop_covers(app, &gone.iter().flat_map(|b| std::iter::once(&b["copertina"]).chain(b["foto"].as_array().into_iter().flatten().map(|f| &f["file"]))).collect::<Vec<_>>());
             ok(json!({ "eliminati": gone.len() }))
         }
         // ---- catalogues on the internet
@@ -315,7 +316,41 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             }
             ok(v)
         }
+        // so many a year; none, or zero, takes the goal away
+        ("PUT", ["goal", year]) => {
+            let (year, n) = (num(year)?, r.json()?["n"].as_i64().unwrap_or(0).clamp(0, 9999));
+            if !(1900..=2999).contains(&year) { return Err(not_found()); }
+            tx(app, |c| if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [format!("obiettivo_{year}")])?; Ok(()) } else { db::set_setting(c, &format!("obiettivo_{year}"), &n.to_string()) })?;
+            ok(json!({}))
+        }
         ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
+        // ---- the diary of an item: readings, notes, photographs
+        ("GET", ["books", id, "diary"]) => ok(diary::of(&app.db(), num(id)?)?),
+        ("POST", ["books", id, "readings"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::reading(c, Some(id), None, &b))? }))) }
+        ("PUT", ["readings", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::reading(c, None, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["readings", id]) => { let id = num(id)?; tx(app, |c| diary::forget_reading(c, id))?; ok(json!({})) }
+        ("POST", ["books", id, "notes"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::note(c, Some(id), None, &b))? }))) }
+        ("PUT", ["notes", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::note(c, None, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["notes", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "appunti", id))?; ok(json!({})) }
+        ("POST", ["books", id, "photos"]) => Ok(Reply::Json(201, diary::photo(app, num(id)?, r.q("prestito").parse().ok(), r.q("momento"), r.q("didascalia"), &r.body)?)),
+        ("PUT", ["photos", id]) => {
+            let (id, b) = (num(id)?, r.json()?);
+            tx(app, |c| { diary::one(c, "foto", id)?; Ok(c.execute("UPDATE foto SET didascalia = ? WHERE id = ?", params![b["didascalia"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty()), id])?) })?;
+            ok(json!({}))
+        }
+        ("DELETE", ["photos", id]) => {
+            let f = diary::one(&app.db(), "foto", num(id)?)?;
+            tx(app, |c| diary::drop_row(c, "foto", f["id"].as_i64().unwrap_or(0)))?;
+            drop_covers(app, &[&f["file"]]);
+            ok(json!({}))
+        }
+        // a photograph of one's own as the cover: a picture apart, each can go without the other
+        ("POST", ["photos", id, "cover"]) => {
+            let f = diary::one(&app.db(), "foto", num(id)?)?;
+            let name = f["file"].as_str().filter(|n| exchange::safe_name(n)).ok_or_else(not_found)?;
+            let img = std::fs::read(app.dir.join("copertine").join(name)).map_err(|_| not_found())?;
+            ok(set_cover(app, f["libro_id"].as_i64().unwrap_or(0), &img)?)
+        }
         // ---- loans
         ("GET", ["loans"]) => ok(catalog::loans(&app.db(), r)?),
         ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT persona, max(contatto) AS contatto FROM prestiti GROUP BY lower(persona) ORDER BY max(id) DESC", &[])? })),
@@ -325,21 +360,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("PUT", ["loans", id]) => {
             let (id, b) = (num(id)?, r.json()?);
-            let due = b["data_scadenza"].as_str().filter(|s| !s.is_empty());
-            if due.is_some_and(|d| !catalog::is_date(d)) {
-                return Err(Error::new(422, "Data non valida.").with(json!({ "field": "data_scadenza" })));
-            }
-            tx(app, |c| {
-                let (from, back): (String, Option<String>) = c.query_row("SELECT data_prestito, data_restituzione FROM prestiti WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                if back.is_some() { return Err(Error::new(409, "Il prestito è già chiuso.")); }
-                if due.is_some_and(|d| *d < *from) {
-                    return Err(Error::new(422, "La data di rientro precede quella del prestito.").with(json!({ "field": "data_scadenza" })));
-                }
-                for k in ["data_scadenza", "note", "contatto"] {
-                    if let Some(v) = b.get(k) { c.execute(&format!("UPDATE prestiti SET {k} = ? WHERE id = ?"), params![v.as_str().filter(|s| !s.is_empty()), id])?; }
-                }
-                Ok(())
-            })?;
+            tx(app, |c| catalog::loan_edit(c, id, &b))?;
             ok(json!({}))
         }
         ("POST", ["loans", id, "return"]) => {

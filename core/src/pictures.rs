@@ -18,27 +18,51 @@ pub fn small(app: &App, name: &str) -> Option<Vec<u8>> {
     if std::fs::metadata(&from).ok()?.len() <= LIGHT { return None; }
     let to = place(app, name);
     if let Ok(b) = std::fs::read(&to) { return Some(b); }
-    let mut r = image::ImageReader::open(&from).ok()?.with_guessed_format().ok()?;
-    // a small file may unfold into a picture larger than the memory
-    let mut most = image::Limits::default();
-    (most.max_image_width, most.max_image_height, most.max_alloc) = (Some(12_000), Some(12_000), Some(256 * 1024 * 1024));
-    r.limits(most);
-    let i = r.decode().ok()?;
+    let i = decode(std::io::BufReader::new(std::fs::File::open(&from).ok()?))?;
     if i.width() <= WIDE { return None; }
-    let i = i.resize(WIDE, WIDE * 4, image::imageops::FilterType::Triangle).to_rgba8();
-    // what is transparent stands on white, as on the page
-    let flat = image::RgbImage::from_fn(i.width(), i.height(), |x, y| {
-        let [r, g, b, a] = i.get_pixel(x, y).0;
-        image::Rgb([r, g, b].map(|c| ((c as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8))
-    });
-    let mut out = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&flat).ok()?;
+    let out = jpeg(i.resize(WIDE, WIDE * 4, image::imageops::FilterType::Triangle), 82)?;
     // kept if there is room for it, by a name nobody reads until it is whole
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = to.with_extension(format!("{}.tmp", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let kept = std::fs::create_dir_all(to.parent()?).and_then(|_| std::fs::write(&tmp, &out)).and_then(|_| std::fs::rename(&tmp, &to));
     if kept.is_err() { let _ = std::fs::remove_file(&tmp); }
     Some(out)
+}
+
+/// A picture the right way up: a telephone writes how it was held instead of turning it.
+fn decode(from: impl std::io::BufRead + std::io::Seek) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut r = image::ImageReader::new(from).with_guessed_format().ok()?;
+    // a small file may unfold into a picture larger than the memory
+    let mut most = image::Limits::default();
+    (most.max_image_width, most.max_image_height, most.max_alloc) = (Some(12_000), Some(12_000), Some(256 * 1024 * 1024));
+    r.limits(most);
+    let mut d = r.into_decoder().ok()?;
+    let way = d.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut i = image::DynamicImage::from_decoder(d).ok()?;
+    i.apply_orientation(way);
+    Some(i)
+}
+
+fn jpeg(i: image::DynamicImage, quality: u8) -> Option<Vec<u8>> {
+    let i = i.to_rgba8();
+    // what is transparent stands on white, as on the page
+    let flat = image::RgbImage::from_fn(i.width(), i.height(), |x, y| {
+        let [r, g, b, a] = i.get_pixel(x, y).0;
+        image::Rgb([r, g, b].map(|c| ((c as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8))
+    });
+    let mut out = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&flat).ok()?;
+    Some(out)
+}
+
+/// A photograph as it is kept: large enough to read a dedication, light enough for a copy of the library,
+/// and without what the camera adds, such as the place where it was taken.
+pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {
+    const LONG: u32 = 2400;
+    crate::scrape::image_kind(bytes)?;
+    let i = decode(std::io::Cursor::new(bytes))?;
+    jpeg(if i.width().max(i.height()) > LONG { i.resize(LONG, LONG, image::imageops::FilterType::Triangle) } else { i }, 86)
 }
 
 /// Deletes a picture and its small version.

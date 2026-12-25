@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
@@ -52,7 +52,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 }
 
 /// The tables of each version before this one, kept to recognise its files.
-const OLD: [&str; 1] = [include_str!("../data/schema-1.sql")];
+const OLD: [&str; 2] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql")];
 
 /// Brings a library of an older version to this one, all or nothing: every table is made again as in a new
 /// library and takes the rows of the old one, so that an updated file and a new one cannot be told apart.
@@ -79,8 +79,9 @@ fn update(c: &Connection, from: i64) -> Res<()> {
         tx.execute("DELETE FROM sqlite_sequence WHERE name = 'libri'", [])?;
         tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('libri', ?)", [n])?;
     }
-    if from < 2 {
-        tx.execute_batch("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) SELECT id, date_started, CASE WHEN date_read >= coalesce(date_started, date_read) THEN date_read END, stato_lettura = 'abbandonato', rating FROM libri WHERE stato_lettura <> 'da_leggere' AND (date_started IS NOT NULL OR date_read IS NOT NULL) ORDER BY id")?;
+    if from < 3 {
+        // version 2 had the table but never wrote in it: the diary begins with the dates of each item
+        tx.execute_batch("DELETE FROM letture; INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) SELECT id, date_started, CASE WHEN stato_lettura <> 'in_lettura' AND date_read >= coalesce(date_started, date_read) THEN date_read END, stato_lettura = 'abbandonato', rating FROM libri WHERE stato_lettura <> 'da_leggere' AND (date_started IS NOT NULL OR date_read IS NOT NULL) ORDER BY id")?;
     }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;

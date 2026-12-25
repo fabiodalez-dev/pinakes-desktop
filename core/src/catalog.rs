@@ -10,7 +10,7 @@ enum Kind { Text, Int, Real, Bool, Date }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 53] = [
+const FIELDS: [(&str, Kind); 57] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
@@ -19,7 +19,7 @@ const FIELDS: [(&str, Kind); 53] = [
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
     ("rating", Int), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
-    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool),
+    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
     ("created_at", Text), ("updated_at", Text),
 ];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
@@ -273,6 +273,10 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     if let Some(s) = b.get("stato_lettura").and_then(|v| v.as_str()).map(String::from) {
         let changed = old.as_ref().is_none_or(|o| o["stato_lettura"] != json!(s)) && id.is_some();
         let has = |b: &Map<String, Value>, k: &str| b.get(k).map(|v| !v.is_null() && v != "").unwrap_or_else(|| old.as_ref().is_some_and(|o| !o[k].is_null()));
+        // started again after it had ended: the time before stays in the diary, the page begins from the first
+        if changed && s == "in_lettura" && old.as_ref().is_some_and(|o| !o["date_read"].is_null() || o["stato_lettura"] != "da_leggere") {
+            for (k, v) in [("date_started", json!(today())), ("date_read", Value::Null), ("pagina_corrente", Value::Null)] { b.entry(k).or_insert(v); }
+        }
         if changed && s == "in_lettura" && !has(&b, "date_started") {
             b.insert("date_started".into(), json!(today()));
         }
@@ -361,6 +365,9 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         }
     }
     reindex(c, id)?;
+    if old.is_none() || ["stato_lettura", "date_started", "date_read", "rating"].iter().any(|k| b.contains_key(*k)) {
+        crate::diary::follow(c, id, old.as_ref(), b.contains_key("rating"))?;
+    }
     Ok(id)
 }
 
@@ -581,9 +588,14 @@ pub fn loans(c: &Connection, r: &Req) -> Res<Value> {
         "chiusi" => w += " AND x.data_restituzione IS NOT NULL",
         _ => {}
     }
+    if !r.q("q").is_empty() {
+        // a person, a title, or a word of the notes
+        w += " AND (instr(lower(x.persona), lower(?)) OR l.cerca LIKE '%' || replace(replace(replace(lower(?), '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\' OR instr(lower(coalesce(x.note, '')), lower(?)))";
+        for _ in 0..3 { p.push(Sql::Text(text::trim(r.q("q")).into())); }
+    }
     if let Ok(i) = r.q("libro").parse() { w += " AND x.libro_id = ?"; p.push(Sql::Integer(i)) }
     p.insert(0, Sql::Text(today()));
-    Ok(json!({ "items": rows(c, &format!("SELECT x.*, l.titolo, l.copertina, (x.data_restituzione IS NULL AND x.data_scadenza < ?) AS scaduto FROM prestiti x JOIN libri l ON l.id = x.libro_id {w} ORDER BY x.data_restituzione IS NOT NULL, coalesce(x.data_scadenza, '9999'), x.id DESC"), &p)? }))
+    Ok(json!({ "items": rows(c, &format!("SELECT x.*, l.titolo, l.copertina, (x.data_restituzione IS NULL AND x.data_scadenza < ?) AS scaduto, (SELECT count(*) FROM foto f WHERE f.prestito_id = x.id) AS foto FROM prestiti x JOIN libri l ON l.id = x.libro_id {w} ORDER BY x.data_restituzione IS NOT NULL, coalesce(x.data_scadenza, '9999'), x.id DESC"), &p)? }))
 }
 
 pub fn lend(c: &Connection, b: &Value) -> Res<i64> {
@@ -593,6 +605,9 @@ pub fn lend(c: &Connection, b: &Value) -> Res<i64> {
     let who = s("persona").ok_or_else(|| bad("Scrivi a chi presti il libro.", "persona"))?;
     if l["is_desiderata"] == 1 {
         return Err(Error::new(409, "Un libro dei desideri non si può prestare."));
+    }
+    if l["non_prestare"] == 1 {
+        return Err(Error::new(409, "Hai segnato di non prestarlo: per farlo, toglilo dalla scheda."));
     }
     if open_loans(c, book)? >= l["copie_totali"].as_i64().unwrap_or(1) {
         return Err(Error::new(409, "Tutte le copie sono già in prestito."));
@@ -605,7 +620,7 @@ pub fn lend(c: &Connection, b: &Value) -> Res<i64> {
     if due.is_some_and(|d| *d < *from) {
         return Err(bad("La data di rientro precede quella del prestito.", "data_scadenza"));
     }
-    c.execute("INSERT INTO prestiti (libro_id, persona, contatto, data_prestito, data_scadenza, note) VALUES (?,?,?,?,?,?)", params![book, who, s("contatto"), from, due, s("note")])?;
+    c.execute("INSERT INTO prestiti (libro_id, persona, contatto, data_prestito, data_scadenza, note, stato_uscita) VALUES (?,?,?,?,?,?,?)", params![book, who, s("contatto"), from, due, s("note"), s("stato_uscita")])?;
     Ok(c.last_insert_rowid())
 }
 
@@ -618,7 +633,30 @@ pub fn give_back(c: &Connection, id: i64, b: &Value) -> Res<()> {
     if !is_date(&d) || d < from {
         return Err(bad("Data non valida.", "data"));
     }
-    c.execute("UPDATE prestiti SET data_restituzione = ? WHERE id = ?", params![d, id])?;
+    let s = |k: &str| b[k].as_str().map(text::trim).filter(|s| !s.is_empty());
+    c.execute("UPDATE prestiti SET data_restituzione = ?, stato_rientro = ?, nota_rientro = ? WHERE id = ?", params![d, s("stato_rientro"), s("nota_rientro"), id])?;
+    Ok(())
+}
+
+/// Changes a loan. Once it is closed, only what is written about it.
+pub fn loan_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
+    let old = crate::diary::one(c, "prestiti", id)?;
+    let s = |k: &str| b[k].as_str().map(text::trim).filter(|s| !s.is_empty()).map(String::from);
+    let now = |k: &str| if b.get(k).is_some() { s(k) } else { old[k].as_str().map(String::from) };
+    let closed = !old["data_restituzione"].is_null();
+    if closed && ["persona", "data_prestito", "data_scadenza"].iter().any(|k| b.get(*k).is_some() && now(k).as_deref() != old[*k].as_str()) {
+        return Err(Error::new(409, "Il prestito è già chiuso."));
+    }
+    let who = now("persona").ok_or_else(|| bad("Scrivi a chi presti il libro.", "persona"))?;
+    let (from, due) = (now("data_prestito").unwrap_or_default(), now("data_scadenza"));
+    for (k, d) in [("data_prestito", Some(&from)), ("data_scadenza", due.as_ref())] {
+        if d.is_some_and(|d| !is_date(d)) { return Err(bad("Data non valida.", k)); }
+    }
+    if due.as_ref().is_some_and(|d| *d < from) {
+        return Err(bad("La data di rientro precede quella del prestito.", "data_scadenza"));
+    }
+    c.execute("UPDATE prestiti SET persona = ?, contatto = ?, data_prestito = ?, data_scadenza = ?, note = ?, stato_uscita = ?, stato_rientro = ?, nota_rientro = ? WHERE id = ?",
+        params![who, now("contatto"), from, due, now("note"), now("stato_uscita"), now("stato_rientro"), now("nota_rientro"), id])?;
     Ok(())
 }
 
@@ -869,8 +907,10 @@ pub fn stats(c: &Connection, year: i32) -> Res<Value> {
         "desiderata": one("SELECT count(*) AS n FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1")?["n"],
         "prestati": one("SELECT count(*) AS n FROM prestiti x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND data_restituzione IS NULL")?["n"],
         "anno": year,
-        "letti_mese": rows(c, "SELECT substr(date_read,6,2) AS mese, count(*) AS n, coalesce(sum(numero_pagine),0) AS pagine FROM libri WHERE deleted_at IS NULL AND stato_lettura='letto' AND substr(date_read,1,4) = ? GROUP BY 1 ORDER BY 1", &y)?,
-        "letti_anno": rows(c, "SELECT substr(date_read,1,4) AS anno, count(*) AS n FROM libri WHERE deleted_at IS NULL AND stato_lettura='letto' AND date_read IS NOT NULL GROUP BY 1 ORDER BY 1", &[])?,
+        "letti_mese": rows(c, "SELECT substr(x.fine,6,2) AS mese, count(*) AS n, coalesce(sum(l.numero_pagine),0) AS pagine FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND substr(x.fine,1,4) = ? GROUP BY 1 ORDER BY 1", &y)?,
+        "letti_anno": rows(c, "SELECT substr(x.fine,1,4) AS anno, count(*) AS n FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND x.fine IS NOT NULL GROUP BY 1 ORDER BY 1", &[])?,
+        "diario": rows(c, "SELECT x.id AS lettura, x.inizio, x.fine, x.voto, x.nota, l.id, l.titolo, l.tipo_media, l.copertina, l.numero_pagine, (SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = l.id ORDER BY la.ordine LIMIT 1) AS autore FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND substr(x.fine,1,4) = ? ORDER BY x.fine DESC, x.id DESC", &y)?,
+        "obiettivo": crate::db::setting(c, &format!("obiettivo_{year}"))?.and_then(|s| s.parse::<i64>().ok()),
         "generi": rows(c, "WITH RECURSIVE t(id, root) AS (SELECT id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root AS nome, count(*) AS n FROM libri l JOIN t ON t.id = l.genere_id WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 GROUP BY 1 ORDER BY n DESC, 1 LIMIT 12", &[])?,
         "tipi": rows(c, "SELECT tipo_media AS nome, count(*) AS n, coalesce(sum(durata_minuti),0) AS minuti FROM libri WHERE deleted_at IS NULL AND is_desiderata = 0 GROUP BY 1 ORDER BY n DESC, 1", &[])?,
         "autori": rows(c, "SELECT a.id, a.nome, count(*) AS n FROM libri_autori la JOIN autori a ON a.id = la.autore_id JOIN libri l ON l.id = la.libro_id WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 AND la.ruolo = 'principale' GROUP BY a.id ORDER BY n DESC, a.nome LIMIT 10", &[])?,

@@ -84,6 +84,8 @@ export const by = b => { const m = people(b, 'principale'); return (m.length ? m
 const bare = b => h`<div class="senza"><span>${b.titolo}</span><small>${b.autori ? by(b) : ''}</small></div>`;
 // the drawn cover lies under the picture: it is what stays when the picture does not arrive
 export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tipo_media === 'disco' ? 'quadra' : ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
+/** A photograph of a copy at home, whole or small. */
+export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
 
