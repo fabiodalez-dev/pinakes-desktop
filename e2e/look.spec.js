@@ -160,7 +160,7 @@ test('on a narrow window the rows of a table are whole, with their buttons and t
 test('a language written from right to left turns the page, its arrows and its keys', async ({ app, lib }) => {
   const ids = []; for (const titolo of ['Uno', 'Due', 'Tre']) ids.push((await lib.api('POST', '/books', { titolo, collana: 'Girata' })).id);
   await app.route('**/api/settings', async r => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...await a.json(), lingua: 'ar' } }); });
-  await app.route('**/i18n/ar.json', async r => r.fulfill({ json: await (await fetch(`${lib.url}i18n/en.json`)).json() }));
+  await app.route('**/api/words', async r => r.fulfill({ json: await (await fetch(`${lib.url}i18n/en.json`)).json() }));
   await app.setViewportSize({ width: 1280, height: 800 });
   await app.open('/libri');
   await expect(app.locator('html')).toHaveAttribute('dir', 'rtl');
