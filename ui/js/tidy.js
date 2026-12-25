@@ -52,11 +52,15 @@ const turn = async f => {
 };
 export const running = () => rows.some(r => r.stato === 'cerco');
 
+/** With hundreds of rows the page is drawn twice a second, not once for each answer. */
+let later = null;
+const soon = draw => { if (rows.length < 200) draw(); else later ??= setTimeout(() => { later = null; draw(); }, 500); };
+
 function enqueue(code, draw) {
   const plain = code.replace(/[\s-]/g, '').toUpperCase();
   if (rows.some(r => r.plain === plain && r.stato !== 'errore' && r.stato !== 'ignoto')) { toast(t('L’hai già letto in questo giro.')); return; }
   const r = { code, plain, stato: 'cerco', set: { posizione_id: kept.posizione_id ? +kept.posizione_id : null, stato_lettura: kept.stato_lettura } };
-  rows.unshift(r); draw();
+  rows.unshift(r); soon(draw);
   search(r, draw);
 }
 function search(r, draw) {
@@ -71,7 +75,7 @@ function search(r, draw) {
       else if (!x.libro.titolo) r.stato = 'ignoto';
       else { const b = await api('POST', '/books', { ...x.libro, ...r.set }); Object.assign(r, { stato: 'ok', id: b.id, titolo: b.titolo, autore: by(b), libro: b }); }
     } catch (e) { Object.assign(r, { stato: e.status === 404 ? 'ignoto' : 'errore', perche: e.message }); }
-    draw();
+    soon(draw);
   });
 }
 
@@ -81,6 +85,7 @@ export async function batch(el) {
     <form class="barra" id="raffica"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice')}</span><input name="q" data-primo autocomplete="off" inputmode="numeric" placeholder="${t('ISBN o codice a barre')}"></label>${scanButton('molti')}<button class="b p">${t('Aggiungi')}</button></form>
     <p><label class="b">${icon('foto')}<span>${t('Da fotografie')}</span><input type="file" class="sr" id="foto-codici" accept="image/*" multiple></label> ${t('Puoi anche trascinarle qui: aggiungo ogni codice che ci trovo.')}</p>
     <div class="griglia raffica">${field('posizione_id', t('Mettili in'), kept.posizione_id, { options: [['', t('Nessuna posizione')], ...shelves.map(s => [s.id, shelf(s)])] })}${field('stato_lettura', t('Lettura'), kept.stato_lettura, { options: Object.entries(statesOf('libro')).map(([k, l]) => [k, t(l)]) })}</div>
+    <details class="blocco" id="elenco"><summary><h2>${t('Incolla un elenco di codici')}</h2></summary><form>${field('testo', t('Elenco'), '', { area: 1, attrs: 'rows="6" maxlength="1000000" spellcheck="false"', help: t('Va bene in qualsiasi forma: uno per riga o separati da virgole, con o senza trattini, anche in mezzo ad altre parole.') })}<button class="b">${t('Controlla l’elenco')}</button></form><div aria-live="polite"></div></details>
     <p id="conto" role="status"></p><ul class="letti" id="letti"></ul>`);
   const f = $('#raffica', el), list = $('#letti', el);
   const SAY = { cerco: t('Cerco…'), ok: t('Aggiunto'), avevi: t('Ce l’hai già'), ignoto: t('Nessun catalogo lo conosce'), errore: t('Non riuscito') };
@@ -110,6 +115,25 @@ export async function batch(el) {
   const from = all => { if (!all.length) return toast(t('Nessun codice nelle foto. Prova più da vicino, con le barre a fuoco.'), true); toast(t('Codici trovati: {n}', { n: all.length })); all.filter(c => /^\d{8,14}$/.test(c)).forEach(c => enqueue(c, draw)); };
   dropPhotos(el, from);
   $('#foto-codici', el).onchange = async e => { const l = [...e.target.files]; e.target.value = ''; toast(t('Cerco i codici nella foto…')); try { from(await inPhotos(l)); } catch (x) { fail(x); } };
+  const paste = $('#elenco form', el), told = $('#elenco form + div', el);
+  paste.onsubmit = async e => {
+    e.preventDefault();
+    const b = $('button', paste); b.disabled = true;
+    try {
+      const { items } = await api('POST', '/codes', { testo: paste.testo.value });
+      // what this round has already read is not asked for again
+      const had = c => rows.some(r => !['errore', 'ignoto'].includes(r.stato) && (r.plain === c || r.libro?.isbn13 === c));
+      items.forEach(x => { if (x.stato === 'nuovo' && had(x.codice)) x.stato = 'ripetuto'; });
+      const of = s => items.filter(x => x.stato === s), fresh = of('nuovo');
+      const part = (s, name, bad, one) => { const l = of(s); return l.length ? h`<details class="avviso ${bad ? 'male' : ''}" ${bad ? h`open` : ''}><summary>${name.replace('{n}', count(l.length))}</summary><ul>${l.slice(0, 200).map(x => h`<li>${one(x)}</li>`)}</ul></details>` : ''; };
+      put(told, !items.length ? h`<p class="avviso male">${t('In questo testo non trovo nessun codice.')}</p>` : h`<p>${t('Codici trovati: {n}', { n: count(items.length) })}</p>
+        ${part('sbagliato', t('Sbagliati, che non aggiungo: {n}'), true, x => x.scritto)}${part('ripetuto', t('Ripetuti: {n}'), false, x => x.scritto)}${part('posseduto', t('Già in biblioteca: {n}'), false, x => h`${x.scritto}: <a href="#/libro/${x.libro.id}">${x.libro.titolo}</a>${x.libro.is_desiderata ? ` (${t('Desiderato')})` : ''}`)}
+        ${fresh.length ? h`<button type="button" class="b p">${t('Cerca e aggiungi: {n}', { n: count(fresh.length) })}</button>` : h`<p>${t('Non c’è niente di nuovo da aggiungere.')}</p>`}`);
+      $('button', told)?.addEventListener('click', () => { put(told, ''); paste.reset(); $('#elenco', el).open = false; fresh.forEach(x => enqueue(x.codice, draw)); f.q.focus(); });
+      $('button', told)?.focus();
+    } catch (x) { fail(x); }
+    b.disabled = false;
+  };
   if (seen.length) from(seen.splice(0));
   $$('.raffica select', el).forEach(x => x.onchange = () => { kept = { ...kept, [x.name]: x.value }; f.q.focus(); });
   draw();

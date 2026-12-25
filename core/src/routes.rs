@@ -411,6 +411,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the library on the phones at home
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
+        // a list of codes pasted from anywhere: which are good, wrong, written twice, already here
+        ("POST", ["codes"]) => ok(codes(app, r.json()?["testo"].as_str().unwrap_or(""))?),
         ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
         // ---- the diary of an item: readings, notes, photographs
         ("GET", ["books", id, "diary"]) => ok(diary::of(&app.db(), num(id)?)?),
@@ -684,6 +686,24 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         },
         _ => Err(not_found()),
     }
+}
+
+/// What a pasted list holds, in its order.
+fn codes(app: &App, text: &str) -> Res<Value> {
+    const MOST: usize = 5000;
+    if text.len() > 2 * 1024 * 1024 { return Err(Error::new(413, "Il testo è troppo lungo: incollane una parte alla volta.")); }
+    let all = isbn::in_text(text, MOST + 1);
+    if all.len() > MOST { return Err(Error::new(413, "Sono troppi codici insieme: incollane al massimo 5000.")); }
+    let mut seen = std::collections::HashSet::new();
+    let items = all.into_iter().map(|(written, code)| {
+        let Some(c) = code else { return Ok(json!({ "scritto": written, "stato": "sbagliato" })) };
+        // an ISBN-10 and its ISBN-13 are the same book
+        let one = isbn::variants(&c).1.unwrap_or(c);
+        if !seen.insert(one.clone()) { return Ok(json!({ "scritto": written, "codice": one, "stato": "ripetuto" })); }
+        let mine = owned(app, &one)?;
+        Ok(json!({ "scritto": written, "codice": one, "stato": if mine.is_null() { "nuovo" } else { "posseduto" }, "libro": mine }))
+    }).collect::<Res<Vec<Value>>>()?;
+    Ok(json!({ "items": items }))
 }
 
 /// The book already on the shelf for this ISBN, in either form.
