@@ -114,6 +114,8 @@ fn the_files_are_shut_to_guests_until_the_owner_opens_them() {
     }
     let m = invited(&app, 18561, true);
     assert_eq!(m.send("POST", "/api/digital", json!({ "libro_id": b, "percorso": "/etc/hosts" })).0, 403);
+    // nor do the folders of the computer show themselves, or a library be read from one of them
+    for (m_, u) in [("GET", "/api/folders"), ("PUT", "/api/folders"), ("POST", "/api/folders/scan"), ("GET", "/api/folders/new"), ("POST", "/api/import/calibre/look")] { assert_eq!((m.send(m_, u, json!({})).0, p.send(m_, u, json!({})).0), (403, 403), "{u}"); }
     assert_eq!(m.send("POST", "/api/digital/arrivals", json!({})).0, 201);
     ask(&app, "PUT", "/api/net", json!({ "file": false }));
     assert_eq!(p.get(&file).0, 403);

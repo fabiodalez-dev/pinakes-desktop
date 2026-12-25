@@ -302,6 +302,8 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
 }
 /// A library that comes from elsewhere names only files of its own folder; the linked ones stay written, and wait to be chosen here.
 pub fn tidy_up(c: &Connection) -> Res<()> {
+    // what was seen in the folders of another computer says nothing here
+    c.execute("DELETE FROM seguiti WHERE ignorato = 0", [])?;
     for x in rows(c, "SELECT id, posto, collegato, nome, formato FROM digitali", &[])? {
         let (id, k, link) = (x["id"].as_i64(), x["formato"].as_str().unwrap_or(""), x["collegato"] != 0);
         if !ebook::FORMATS.iter().any(|f| f.0 == k) || !link && !is_file(x["posto"].as_str().unwrap_or("")) { c.execute("DELETE FROM digitali WHERE id = ?", [id])?; continue; }

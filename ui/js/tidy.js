@@ -1,5 +1,5 @@
 // What is left to put in order, and many codes added one after the other.
-import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, put, scanButton, shelf, statesOf, t, toast } from './lib.js';
+import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, inside, put, scanButton, shelf, statesOf, t, toast } from './lib.js';
 import { go, render } from './app.js';
 import { complete } from './books.js';
 import { replaceDialog } from './changes.js';
@@ -7,7 +7,8 @@ import { worldcat } from './services.js';
 import { dropPhotos, inPhotos, waiting as seen } from './camera.js';
 
 export async function tidy(el) {
-  const o = await get('/tidy');
+  // the folders are of this computer: from the home network nobody sees them
+  const [o, dirs] = await Promise.all([get('/tidy'), inside.is ? { nuovi: 0, mancanti: [] } : get('/folders')]);
   const line = (n, name, why, act) => n ? h`<article class="riquadro compito"><b>${count(n)}</b><div><h2>${name}</h2><p>${why}</p></div>${act}</article>` : '';
   const open = f => h`<a class="b" href="#/libri?${f}=1">${t('Vedi quali')}</a>`;
   const list = [
@@ -16,6 +17,8 @@ export async function tidy(el) {
     line(o.recenti, t('Già cercate da poco'), t('I cataloghi non hanno altri dati. Un nuovo tentativo automatico avviene dopo un mese.'), h`<button class="b" id="ancora">${t('Riprova adesso')}</button>`),
     line(o.senza_copertina, t('Senza copertina'), t('Dalla scheda puoi usare un’immagine tua o un indirizzo.'), open('senza_copertina')),
     line(o.senza_posizione, t('Senza una posizione'), t('Selezionali e assegna la mensola a tutti insieme.'), open('senza_posizione')),
+    line(dirs.nuovi, t('File nuovi nelle cartelle seguite'), t('Non sono ancora nella biblioteca.'), h`<a class="b" href="#/aggiungi/cartelle">${t('Vedi quali')}</a>`),
+    line(dirs.mancanti.length, t('File collegati non trovati'), t('Sono stati spostati fuori dalle cartelle seguite o eliminati.'), h`<a class="b" href="#/aggiungi/cartelle">${t('Vedi quali')}</a>`),
   ].filter(Boolean);
   put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Doppioni, copertine e dati mancanti nella biblioteca.')}</p></div><div class="azioni"><button class="b" id="sost">${t('Trova e sostituisci')}</button></div></div>
     ${list.length || o.doppioni ? h`<div class="compiti">${list}</div>` : h`<div class="vuoto"><h2>${t('È tutto in ordine')}</h2><p>${t('Nessun doppione, nessun dato mancante.')}</p><a class="b" href="#/catalogo">${t('Catalogo')}</a></div>`}

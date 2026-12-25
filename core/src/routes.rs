@@ -492,6 +492,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the files one reads or listens to
+        (m, ["folders", rest @ ..]) => ok(crate::followed::route(app, m, rest, r)?),
         (m, ["digital", rest @ ..]) => digital::route(app, m, rest, r),
         // the library on the phones at home
         (m, ["periodicals", rest @ ..]) => crate::emeroteca::route(app, m, rest, r),

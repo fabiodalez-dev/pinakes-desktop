@@ -40,6 +40,7 @@ pub mod tmdb;
 pub mod tidy;
 pub mod types;
 pub mod fields;
+pub mod followed;
 pub mod tags;
 pub mod attachments;
 mod comicvine;
@@ -187,7 +188,7 @@ impl App {
     }
     pub fn handle(&self, r: Req) -> Reply {
         let run = || {
-            if r.method != "GET" && r.path != "/api/scan" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
+            if r.method != "GET" && r.path != "/api/scan" && r.path != "/api/folders/scan" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
             routes::route(self, &r)
         };
         let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {

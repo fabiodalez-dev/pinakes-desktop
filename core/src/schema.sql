@@ -176,6 +176,12 @@ CREATE TABLE digitali (
 );
 CREATE INDEX digitali_libro ON digitali(libro_id);
 CREATE INDEX digitali_impronta ON digitali(impronta);
+-- The files seen in the folders one follows: those not in the library are proposed, unless they were set aside.
+CREATE TABLE seguiti (
+  percorso TEXT PRIMARY KEY, dimensione INTEGER NOT NULL, modificato INTEGER NOT NULL, impronta TEXT NOT NULL,
+  ignorato INTEGER NOT NULL DEFAULT 0 CHECK (ignorato IN (0,1))
+) WITHOUT ROWID;
+CREATE INDEX seguiti_impronta ON seguiti(impronta);
 -- Bookmarks and highlights of a file. A highlight is a quotation of the diary, and what is written about it a note there:
 -- the two stay when the file goes, and take the highlight away when they are deleted.
 CREATE TABLE segni (
