@@ -13,11 +13,19 @@ const MENU = () => [
 ];
 
 function side() {
-  put($('#side'), h`<div class="brand"><a href="#/"><img src="logo.png" alt="Pinakes"></a><button id="menu" class="b ico" aria-label="${t('Menu')}" aria-expanded="false">${icon('menu')}</button></div>
+  put($('#side'), h`<div class="brand"><a href="#/" aria-label="Pinakes"><img class="logo" src="logo.png" alt=""><img class="segno" src="icon.png" alt=""></a><button id="stringi" class="b q ico" type="button">${icon('barra')}</button><button id="menu" class="b ico" aria-label="${t('Menu')}" aria-expanded="false">${icon('menu')}</button></div>
     ${MENU().map(m => m ? h`<a class="voce" href="#${m[0]}">${icon(m[1])}<span>${m[2]}<small>${m[3]}</small></span>${m[0] === '/prestiti' ? h`<span class="n" id="late"></span>` : ''}</a>` : h`<hr>`)}`);
   $('#side').setAttribute('aria-label', t('Menu'));
   $('#menu').onclick = () => $('#menu').setAttribute('aria-expanded', String($('#side').classList.toggle('aperto')));
 }
+/** The menu with its words, or with the icons alone: remembered, the same on every page. */
+function narrow(on) {
+  document.body.classList.toggle('stretta', on);
+  const b = $('#stringi'), words = on ? t('Mostra i nomi nel menu') : t('Lascia solo le icone nel menu');
+  b.setAttribute('aria-label', words); b.title = `${words} (m)`;
+  $$('#side a.voce').forEach(a => { a.title = on ? $('span', a).firstChild.textContent : ''; });
+}
+const fold = () => { const on = !document.body.classList.contains('stretta'); narrow(on); api('PUT', '/settings', { barra: on ? 'icone' : '' }).catch(fail); };
 export async function late() {
   const n = (await get('/loans', { stato: 'scaduti' })).items.length;
   if ($('#late')) { $('#late').textContent = n || ''; $('#late').title = n ? t('Prestiti scaduti: {n}', { n }) : ''; }
@@ -165,6 +173,8 @@ async function start() {
   await setLocale(s.lingua);
   $('#side').hidden = false;
   side();
+  narrow(s.barra === 'icone');
+  $('#stringi').onclick = fold;
   window.onhashchange = render;
   await render();
 }
@@ -174,9 +184,10 @@ document.addEventListener('keydown', e => {
   if (e.key === '/') { e.preventDefault(); const s = $('.cerca input'); if (s) s.focus(); else { go('/libri'); setTimeout(() => $('.cerca input')?.focus(), 200); } }
   if (e.key === '?') {
     e.preventDefault();
-    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
+    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>m</kbd></dt><dd>${t('Menu con i nomi o solo icone')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
     document.body.append(d); d.showModal(); d.onclose = () => d.remove(); $('button', d).onclick = () => d.close();
   }
+  if (e.key === 'm' && $('#stringi').getClientRects().length) { e.preventDefault(); fold(); }
   if (e.key === 'n') { e.preventDefault(); go('/aggiungi'); }
 });
 window.addEventListener('beforeunload', e => { if (books.dirty()) e.preventDefault(); });

@@ -1,5 +1,4 @@
 //! Port of App\Support\IsbnFormatter and of the EAN rules of the CSV importer.
-use crate::re;
 
 pub fn clean(s: &str) -> String {
     let c: String = s.to_uppercase().chars().filter(|c| c.is_ascii_digit() || *c == 'X').collect();

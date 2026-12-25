@@ -312,3 +312,16 @@ input[type=file]:not(.sr){display:block;width:100%;margin-top:6px;font-size:14px
 .cop{container-type:inline-size}
 @container (max-width:110px){.cop .senza{padding:8px 6px 6px 10px;font-size:11px}.cop .senza small{display:none}}
 @container (max-width:56px){.cop .senza span{display:none}}
+/* the menu with the icons alone; on a narrow window it is already folded under its button */
+#side .segno,#stringi{display:none}
+@media(min-width:901px){
+#stringi{display:inline-flex;color:var(--muted)}
+body.stretta:not(.pieno){grid-template-columns:76px minmax(0,1fr)}
+.stretta #side{padding:20px 12px}
+.stretta #side .brand{flex-direction:column;gap:12px;padding:0 0 12px}
+.stretta #side .logo{display:none}.stretta #side .segno{display:block;width:36px;height:36px}
+.stretta #side a.voce{justify-content:center;min-height:48px;padding:7px}
+.stretta #side a.voce>span:not(.n){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.stretta #side a.voce[aria-current]::after{display:none}.stretta #side a.voce[aria-current] svg{color:var(--magenta)}
+.stretta #side .n{position:absolute;top:5px;right:7px;margin:0;font-size:11px;font-weight:600}
+}

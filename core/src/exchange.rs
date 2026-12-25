@@ -77,7 +77,7 @@ pub fn unescape_formula(s: &str) -> &str {
 
 /// UTF-8, UTF-16 (LibraryThing's own exports) or the Windows code page of old spreadsheets.
 pub fn decode(b: &[u8]) -> String {
-    let wide = |b: &[u8], f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
+    let wide = |b: &[u8], f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| f(*c)).collect::<Vec<_>>());
     if let Some(r) = b.strip_prefix(&[0xff, 0xfe]) {
         return wide(r, u16::from_le_bytes);
     }
@@ -95,7 +95,7 @@ pub fn decode(b: &[u8]) -> String {
 }
 
 pub fn delimiter(s: &str) -> Option<u8> {
-    let best = |l: &str| [b';', b',', b'\t'].into_iter().map(|d| (l.bytes().filter(|c| *c == d).count(), d)).fold((0, b';'), |a, b| if b.0 > a.0 { b } else { a });
+    let best = |l: &str| b";,\t".iter().copied().map(|d| (l.bytes().filter(|c| *c == d).count(), d)).fold((0, b';'), |a, b| if b.0 > a.0 { b } else { a });
     let (n, d) = best(s.lines().next().unwrap_or(""));
     (n > 0).then_some(d)
 }

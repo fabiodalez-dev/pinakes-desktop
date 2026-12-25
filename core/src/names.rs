@@ -1,5 +1,5 @@
 //! Port of AuthorNormalizer and AuthorName.
-use crate::{re, search, text};
+use crate::{search, text};
 
 const PARTICLES: [&str; 15] = ["de", "del", "della", "dei", "degli", "di", "da", "von", "van", "der", "den", "la", "le", "du", "des"];
 

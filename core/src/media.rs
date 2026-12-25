@@ -1,5 +1,4 @@
 //! Port of App\Support\MediaLabels (type resolution).
-use crate::re;
 
 pub const TYPES: [&str; 5] = ["libro", "disco", "audiolibro", "dvd", "altro"];
 const MUSIC: [&str; 7] = ["cdaudio", "compactdisc", "vinile", "vinyl", "cassetta", "cassette", "audiocassetta"];

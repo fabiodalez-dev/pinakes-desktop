@@ -4,7 +4,7 @@ Pinakes Desktop 0.2.0: a page to look at things, apart from the ones that change
 
 **To sort out** gathers what needs care: duplicates to merge, names written in two ways, items without a cover, a place or a genre. **Many at a time:** scan one barcode after the other and the items queue up. **Goodreads and StoryGraph** exports can be imported, with votes, shelves, reviews and dates. *Check for updates*, in the settings, asks only when you press it.
 
-The search puts the original before its tributes and covers, and a slow catalogue no longer holds back a complete answer. An Enter meant for the search no longer adds the book that has just been found. A picture made to fill the memory is refused. The window opens where it was left. Pages were checked for accessibility, and tried on the browser engine that macOS and Linux use.
+The search puts the original before its tributes and covers, and a slow catalogue no longer holds back a complete answer. An Enter meant for the search no longer adds the book that has just been found. A picture made to fill the memory is refused. The menu can keep its icons alone, with its button or the key m. The window opens where it was left. Pages were checked for accessibility, and tried on the browser engine that macOS and Linux use.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 
