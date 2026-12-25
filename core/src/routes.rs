@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, reading, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, near, pictures, reading, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -320,6 +320,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["books"]) => ok(catalog::list(&app.db(), r, false)?),
         ("POST", ["books"]) => Ok(Reply::Json(201, save_book(app, None, &r.json()?)?)),
         ("POST", ["books", "bulk"]) => ok(bulk(app, &r.json()?)?),
+        // what is written almost like the words looked for
+        ("GET", ["books", "near"]) => ok(near::near(&app.db(), r)?),
         // everything a search finds, to choose it all at once
         ("GET", ["books", "ids"]) => ok(json!({ "ids": catalog::ids(&app.db(), r)? })),
         // what "complete the library" goes through

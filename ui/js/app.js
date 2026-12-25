@@ -97,7 +97,7 @@ async function home(el, _m, q) {
       ${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}
       ${shows ? h`<label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['voto', t('Voto')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label><a class="link" href="#/${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</form>` : ''}
     ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
-      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
+      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}<div class="quasi"></div></section>`
     : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
     ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${point(b)[1] ? h`<progress max="${point(b)[1]}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
@@ -107,6 +107,7 @@ async function home(el, _m, q) {
     ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(o.posizioni, 'posizione', shelf)}</section>` : ''}</div>` : ''}
     ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`}`);
   hide();
+  if (p.q) books.nearly($('.quasi', el), { ...p, desiderata: 0 }, to, books.shelfGrid);
   const bar = $('.scegli-casa', el);
   if (bar) {
     // the page is drawn again after a choice: whoever uses the keyboard stays where they were

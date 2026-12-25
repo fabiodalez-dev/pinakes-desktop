@@ -335,6 +335,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
         ["books"] | ["loans"] | ["parts"] | ["options"] | ["collections"] | ["series", "tree"] => true,
+        ["books", "near"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] => true,

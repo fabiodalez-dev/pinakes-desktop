@@ -159,7 +159,7 @@ fn who_looks_does_not_touch_and_does_not_see_what_is_private() {
     let Reply::Json(201, f) = app.handle(Req::new("POST", &format!("/api/archives/units/{shut}/files?nome=riservato.png"), png)) else { panic!() };
 
     let p = invited(&app, 18477, false);
-    for g in ["/api/books", "/api/books?sort=titolo", &format!("/api/books/{b}"), &format!("/api/books/{b}/diary"), &format!("/api/loans?libro={b}"), "/api/overview", "/api/overview/autore", "/api/collections", "/api/series/tree", "/api/parts", "/api/archives/units", "/api/archives/units?tutti=1&pubblici=0", "/api/archives/agents", "/api/settings"] {
+    for g in ["/api/books", "/api/books?sort=titolo", "/api/books/near?q=il+nome+della+rossa", &format!("/api/books/{b}"), &format!("/api/books/{b}/diary"), &format!("/api/loans?libro={b}"), "/api/overview", "/api/overview/autore", "/api/collections", "/api/series/tree", "/api/parts", "/api/archives/units", "/api/archives/units?tutti=1&pubblici=0", "/api/archives/agents", "/api/settings"] {
         let (s, v) = p.get(g);
         assert!(s == 200 && !v.to_string().contains("NASCOSTO") && !v.to_string().contains("segreto") && !v.to_string().contains("12.5"), "{g}: {s} {v}");
     }

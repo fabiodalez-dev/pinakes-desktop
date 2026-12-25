@@ -2,7 +2,7 @@
 import { $, $$, api, by, count, cover, get, h, HALVES, HOUSE, icon, inside, MAKER, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
-import { shelfGrid, table } from './books.js';
+import { nearly, shelfGrid, table } from './books.js';
 
 const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections' }, PER = 60;
 const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
@@ -59,7 +59,8 @@ export async function catalogue(el, _m, q) {
       <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form></div></div>
     ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}
     <div id="esito">${items.length ? draw(items) : none}</div>
-    <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div></div>`);
+    <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div><div class="quasi"></div></div>`);
+  nearly($('.quasi', el), query(at), to, draw);
   if (front.length) {
     const key = front.map(b => b.id).join(), at0 = seen.key === key ? seen.on : Math.min(2, Math.floor((front.length - 1) / 2));
     const step = parade(el, front, at0, (b, i) => {

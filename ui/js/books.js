@@ -17,6 +17,14 @@ const under = b => UNDER().filter(([k]) => window.aspetto.sotto(k)).map(([, , f]
 export const shelfGrid = (items, pick, to = 'libro') => h`<ul class="scaffale">${items.map(b => h`<li class="volume"><a href="#/${to}/${b.id}">${cover(b)}<b>${b.titolo}</b>${under(b)}</a>${pick ? h`<label class="sel"><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''}><span class="sr">${t('Seleziona')} ${b.titolo}</span></label>` : ''}</li>`)}</ul>`;
 export const table = (items, pick, to = 'libro') => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/${to}/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
 
+/** Under what a search found, and apart from it: the titles and the authors written almost so. Only where there is little to see; quotes ask for just that. */
+export async function nearly(box, p, to, list) {
+  const r = p.q ? await get('/books/near', p).catch(() => null) : null;
+  if (!r?.items.length && !r?.autori.length) return;
+  put(box, h`<section class="sez" id="simili" aria-labelledby="simili-t"><div class="testa"><div><h2 id="simili-t">${t('Forse cercavi')}</h2><p role="status">${t('Non è scritto proprio “{q}”, ma quasi.', { q: p.q })}</p></div></div>
+    ${r.autori.length ? h`<div class="chips">${r.autori.map(a => h`<a class="chip" href="#${to({ q: '', autore: a.id })}">${icon('gente')}${a.nome} <small>${count(a.n)}</small></a>`)}</div>` : ''}${r.items.length ? list(r.items) : ''}</section>`);
+}
+
 const picked = new Set();
 let view = null;
 const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare'];
@@ -51,9 +59,10 @@ export async function list(el, _m, q, wish) {
       <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
     <div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
-    ${pager(r)}
+    ${pager(r)}<div class="quasi"></div>
     <button class="b ico cima" hidden aria-label="${t('Torna in cima')}">${icon('sopra')}</button>
     <div class="scelti" hidden></div>`);
+  nearly($('.quasi', el), ask_, o => base + '?' + new URLSearchParams(Object.entries({ ...p, page: '', ...o }).filter(([, v]) => v !== '')), l => view === 'lista' ? table(l) : shelfGrid(l));
   const bar = $('.barra', el), top = $('.cima', el), main = $('#main');
   top.onclick = () => { main.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); bar.q.focus({ preventScroll: true }); };
   main.onscroll = () => { top.hidden = main.scrollTop < 500; };

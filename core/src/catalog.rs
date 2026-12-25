@@ -509,7 +509,7 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
 }
 
 /// WHERE clause shared by the list, the export and the facets.
-fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
+pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     let mut w: Vec<String> = vec![if r.q("cestino") == "1" { "l.deleted_at IS NOT NULL" } else { "l.deleted_at IS NULL" }.into()];
     let mut p: Vec<Sql> = vec![];
     for t in search::terms(r.q("q")) {
