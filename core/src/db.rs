@@ -115,6 +115,7 @@ fn init(c: Connection) -> Res<Connection> {
     c.create_scalar_function("parola", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::search::begins_word(x.get_raw(0).as_str().unwrap_or(""), x.get_raw(1).as_str().unwrap_or(""))))?;
     c.create_scalar_function("piega", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::text::fold(x.get_raw(0).as_str().unwrap_or(""))))?;
     c.create_scalar_function("minuscole", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get_raw(0).as_str().unwrap_or("").to_lowercase()))?;
+    c.create_scalar_function("eta", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::readers::age(x.get_raw(0).as_str().unwrap_or(""))))?;
     let v = version(&c)?;
     if v > VERSION {
         return Err(Error::new(409, "Questa biblioteca è stata creata con una versione più recente di Pinakes Desktop. Aggiorna il programma."));

@@ -47,6 +47,8 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<()> {
     if others.is_empty() || others.contains(&keep) { return Err(Error::new(422, "Scegli almeno due tag da unire.")); }
     for o in others {
         c.execute("INSERT OR IGNORE INTO libri_tag SELECT libro_id, ? FROM libri_tag WHERE tag_id = ?", [keep, *o])?;
+        // from whom it kept things it still does
+        c.execute("INSERT OR IGNORE INTO nascosti_tag SELECT lettore_id, ? FROM nascosti_tag WHERE tag_id = ?", [keep, *o])?;
         delete(c, *o)?;
     }
     Ok(())

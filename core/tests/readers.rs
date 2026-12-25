@@ -1,0 +1,138 @@
+//! The people of the house: one library, and for each what they read, think and want.
+mod common;
+use common::*;
+use serde_json::{json, Value};
+
+fn person(l: &Lib, b: Value) -> i64 { l.post("/api/readers", b)["id"].as_i64().unwrap() }
+fn sits(l: &Lib, who: Option<i64>) { l.put("/api/readers/now", json!({ "id": who })); }
+
+#[test]
+fn each_one_has_their_own_diary_on_the_same_shelves() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Dune", "numero_pagine": 500, "stato_lettura": "letto", "date_started": "2024-01-01", "date_read": "2024-02-01", "rating": 5, "private_comment": "Mio" }));
+    l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Nota mia" }));
+    l.post(&format!("/api/books/{a}/sessions"), json!({ "pagine": 10 }));
+    l.put("/api/goal/2024", json!({ "n": 12 }));
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    // whoever keeps the library sees no difference
+    let mine = l.get(&format!("/api/books/{a}"));
+    assert!(mine["rating"] == 5 && mine["private_comment"] == "Mio", "{mine}");
+    sits(&l, Some(anna));
+    let b = l.get(&format!("/api/books/{a}"));
+    assert!(b["stato_lettura"] == "da_leggere" && b["rating"].is_null() && b["private_comment"].is_null() && b["titolo"] == "Dune", "{b}");
+    let d = l.get(&format!("/api/books/{a}/diary"));
+    assert!(d["letture"] == json!([]) && d["appunti"] == json!([]) && d["sedute"] == json!([]), "{d}");
+    assert!(l.get("/api/stats?anno=2024")["obiettivo"].is_null() && l.get("/api/stats?anno=2024")["totali"]["letti"] == 0);
+    assert_eq!(l.titles("/api/books?stato=letto").len(), 0);
+    // what they write is theirs
+    l.put(&format!("/api/books/{a}"), json!({ "stato_lettura": "in_lettura", "date_started": "2025-03-01", "pagina_corrente": 40, "rating": 2.5, "titolo": "Dune, Frank Herbert" }));
+    l.put(&format!("/api/books/{a}"), json!({ "stato_lettura": "letto", "date_read": "2025-04-01" }));
+    let note = l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Nota di Anna" }))["id"].clone();
+    l.post(&format!("/api/books/{a}/sessions"), json!({ "pagine": 30, "minuti": 60 }));
+    l.put("/api/goal/2024", json!({ "n": 3 }));
+    l.post("/api/timer", json!({ "azione": "avvia", "libro_id": a }));
+    let d = l.get(&format!("/api/books/{a}/diary"));
+    assert!(d["letture"].as_array().unwrap().len() == 1 && d["letture"][0]["fine"] == "2025-04-01" && d["appunti"][0]["testo"] == "Nota di Anna" && d["sedute"].as_array().unwrap().len() == 1, "{d}");
+    assert!(l.get("/api/stats?anno=2025")["diario"].as_array().unwrap().len() == 1 && l.get("/api/stats?anno=2024")["diario"] == json!([]));
+    sits(&l, None);
+    let b = l.get(&format!("/api/books/{a}"));
+    assert!(b["rating"] == 5 && b["date_read"] == "2024-02-01" && b["pagina_corrente"].is_null() && b["titolo"] == "Dune, Frank Herbert", "the item is one, the reading is not: {b}");
+    let d = l.get(&format!("/api/books/{a}/diary"));
+    assert!(d["letture"].as_array().unwrap().len() == 1 && d["appunti"].as_array().unwrap().len() == 1 && d["appunti"][0]["testo"] == "Nota mia", "{d}");
+    assert!(l.get("/api/stats?anno=2024")["obiettivo"] == 12 && l.get("/api/timer")["cronometro"].is_null());
+    // nor can the notes of another be changed by their number
+    assert_eq!(l.no("PUT", &format!("/api/notes/{note}"), json!({ "testo": "x" })).0, 404);
+    assert_eq!(l.no("DELETE", &format!("/api/notes/{note}"), Value::Null).0, 404);
+    // who goes takes what was theirs, and nothing else
+    l.del(&format!("/api/readers/{anna}"));
+    assert_eq!(l.get("/api/readers"), json!({ "items": [], "ora": null }));
+    let left: i64 = l.0.db().query_row("SELECT (SELECT count(*) FROM letture) + (SELECT count(*) FROM appunti) + (SELECT count(*) FROM sedute) + (SELECT count(*) FROM personali) + (SELECT count(*) FROM impostazioni WHERE chiave LIKE '%@%')", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 3);
+}
+
+#[test]
+fn a_wish_is_of_who_wants_it() {
+    let l = lib();
+    let mine = l.book(json!({ "titolo": "Lo voglio io", "is_desiderata": 1 }));
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    sits(&l, Some(anna));
+    let hers = l.book(json!({ "titolo": "Lo vuole Anna", "is_desiderata": 1 }));
+    assert_eq!(l.titles("/api/books?desiderata=1"), ["Lo vuole Anna"]);
+    assert_eq!(l.get("/api/overview")["totali"]["desiderata"], 1);
+    l.put(&format!("/api/books/{mine}/wish"), json!({ "desidera": true }));
+    assert_eq!(l.titles("/api/books?desiderata=1&sort=titolo"), ["Lo voglio io", "Lo vuole Anna"]);
+    sits(&l, None);
+    assert_eq!(l.titles("/api/books?desiderata=1"), ["Lo voglio io"]);
+    assert_eq!(l.titles("/api/books?desiderata=casa").len(), 2);
+    assert_eq!(l.get("/api/stats")["desiderata"], 1);
+    l.put(&format!("/api/books/{hers}"), json!({ "is_desiderata": 0 }));
+    assert_eq!(l.no("PUT", &format!("/api/books/{hers}/wish"), json!({ "desidera": true })).0, 409);
+}
+
+#[test]
+fn a_person_has_a_name_a_level_and_an_age() {
+    let l = lib();
+    let a = person(&l, json!({ "nome": "  Anna  Bianchi " }));
+    let p = l.get("/api/readers")["items"][0].clone();
+    assert!(p["nome"] == "Anna Bianchi" && p["livello"] == "guarda" && p["eta"].is_null(), "{p}");
+    for b in [json!({ "nome": " " }), json!({}), json!({ "nome": "ANNA bianchi" }), json!({ "nome": "x", "livello": "tutto" }), json!({ "nome": "x", "eta": 200 }), json!({ "nome": "x", "eta": "dieci" })] { assert_eq!(l.no("POST", "/api/readers", b).0, 422); }
+    let p = l.put(&format!("/api/readers/{a}"), json!({ "livello": "gestisce", "eta": "12" }));
+    assert!(p["nome"] == "Anna Bianchi" && p["livello"] == "gestisce" && p["eta"] == 12, "{p}");
+    assert_eq!(l.no("PUT", "/api/readers/now", json!({ "id": 99 })).0, 404);
+}
+
+#[test]
+fn an_age_is_read_in_every_way_it_is_written() {
+    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("VM14", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("T", Some(0)), ("per tutti", Some(0)), ("R", Some(17)), ("PEGI 7", Some(7)), ("", None), ("boh", None)] {
+        assert_eq!(pinakes_core::readers::age(s), n, "{s}");
+    }
+}
+
+#[test]
+fn two_items_made_one_keep_what_everybody_wrote() {
+    let l = lib();
+    let (a, b) = (l.book(json!({ "titolo": "Emma" })), l.book(json!({ "titolo": "Emma" })));
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    l.put(&format!("/api/books/{b}/hidden"), json!({ "lettori": [anna] }));
+    sits(&l, Some(anna));
+    l.put(&format!("/api/books/{a}"), json!({ "review": "Bello" }));
+    l.put(&format!("/api/books/{b}"), json!({ "rating": 4, "stato_lettura": "letto", "date_read": "2025-01-01", "review": "Un altro" }));
+    sits(&l, None);
+    l.post("/api/books/merge", json!({ "tieni": a, "altri": [b] }));
+    let m = l.get(&format!("/api/books/{a}"));
+    assert!(m["rating"].is_null() && m["stato_lettura"] == "da_leggere", "the reading of Anna is not mine: {m}");
+    assert_eq!(l.get(&format!("/api/books/{a}/hidden"))["items"][0]["nascosto"], 1);
+    sits(&l, Some(anna));
+    let m = l.get(&format!("/api/books/{a}"));
+    assert!(m["rating"] == 4 && m["stato_lettura"] == "letto" && m["review"] == "Bello", "{m}");
+    assert_eq!(l.get(&format!("/api/books/{a}/diary"))["letture"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn everybody_is_in_a_copy_and_comes_back() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Emma", "rating": 1 }));
+    let anna = person(&l, json!({ "nome": "Anna", "livello": "presta" }));
+    sits(&l, Some(anna));
+    l.put(&format!("/api/books/{a}"), json!({ "rating": 4, "stato_lettura": "letto", "date_read": "2025-01-01" }));
+    // a copy made while somebody else sits at the computer is of everybody
+    let zip = l.file("/api/backup");
+    l.del(&format!("/api/readers/{anna}"));
+    assert_eq!(l.send("/api/restore", &zip).0, 200);
+    assert_eq!(l.get(&format!("/api/books/{a}"))["rating"], 1, "who sits here is not in the copy");
+    sits(&l, Some(anna));
+    assert_eq!(l.get(&format!("/api/books/{a}"))["rating"], 4);
+    assert_eq!(l.get(&format!("/api/books/{a}/diary"))["letture"].as_array().unwrap().len(), 1);
+}
+
+/// A view takes no changes: whoever writes in one of these four has to name the real table, or the first person of the
+/// house who is not its keeper finds an error.
+#[test]
+fn who_writes_names_the_real_table() {
+    let re = regex::Regex::new(r"(?i)\b(?:UPDATE(?: OR \w+)?|(?:INSERT|REPLACE)(?: OR \w+)? INTO|DELETE FROM) +(libri|letture|sedute|appunti)\b[ (]").unwrap();
+    for f in std::fs::read_dir("src").unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs") && f.file_name() != "db.rs") {
+        for (n, l) in std::fs::read_to_string(f.path()).unwrap().lines().enumerate() {
+            assert!(!re.is_match(l), "{}:{}: write main.{}", f.path().display(), n + 1, &re.captures(l).unwrap()[1]);
+        }
+    }
+}

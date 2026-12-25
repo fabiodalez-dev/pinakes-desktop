@@ -23,8 +23,8 @@ export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minim
 export const count = n => new Intl.NumberFormat(locale).format(n ?? 0);
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
-/** `is`: the page is open in another device of the house, and has been let in. `looks`: only to look. */
-export const inside = { is: false, looks: false };
+/** `is`: the page is open in another device of the house, and has been let in. `looks`: only to look, or with `lends` also to lend. `name`: of whom it is, when invited by name. `house`: at the computer, the other people at home. */
+export const inside = { is: false, looks: false, lends: false, name: '', house: [] };
 export class ApiError extends Error {
   constructor(status, b) { super(t(b?.error || 'Operazione non riuscita.')); this.status = status; this.data = b?.data; }
 }

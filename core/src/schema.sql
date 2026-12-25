@@ -59,6 +59,8 @@ CREATE TABLE libri (
   posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, posizione_progressiva INTEGER,
   copie_totali INTEGER NOT NULL DEFAULT 1 CHECK (copie_totali BETWEEN 0 AND 2000),
   is_desiderata INTEGER NOT NULL DEFAULT 0 CHECK (is_desiderata IN (0,1)),
+  -- whether who keeps the library is among those who want it: the others say so in `personali`
+  desidera INTEGER NOT NULL DEFAULT 1 CHECK (desidera IN (0,1)),
   prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0), value REAL CHECK (value IS NULL OR value >= 0),
   data_acquisizione TEXT, from_where TEXT, tipo_acquisizione TEXT, condition_lt TEXT,
   peso REAL, dimensioni TEXT,
@@ -189,28 +191,63 @@ CREATE INDEX prestiti_libro ON prestiti(libro_id);
 CREATE INDEX prestiti_persona ON prestiti(persona_id);
 -- a copy is with one person at a time
 CREATE UNIQUE INDEX prestiti_copia ON prestiti(copia_id) WHERE data_restituzione IS NULL;
+-- The other people of the house. Who keeps the library is not one of them: what is theirs is in the item itself, and
+-- has no `lettore_id` in the tables below. `codice` is what a device at home is known by.
+CREATE TABLE lettori (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, codice TEXT NOT NULL UNIQUE, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
+  livello TEXT NOT NULL DEFAULT 'guarda' CHECK (livello IN ('guarda','presta','gestisce')),
+  eta INTEGER CHECK (eta IS NULL OR eta BETWEEN 0 AND 99), created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- What each of them has read, thinks and wants. Same names and same rules as in `libri`.
+CREATE TABLE personali (
+  lettore_id INTEGER NOT NULL REFERENCES lettori(id) ON DELETE CASCADE,
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  stato_lettura TEXT NOT NULL DEFAULT 'da_leggere' CHECK (stato_lettura IN ('da_leggere','in_lettura','letto','abbandonato')),
+  date_started TEXT, date_read TEXT, pagina_corrente INTEGER, avanzamento_in TEXT CHECK (avanzamento_in IS NULL OR avanzamento_in IN ('pagine','percento','minuti')),
+  rating NUMERIC CHECK (rating IS NULL OR (rating BETWEEN 0.5 AND 5 AND rating * 2 = CAST(rating * 2 AS INTEGER))),
+  review TEXT, private_comment TEXT, preferito INTEGER NOT NULL DEFAULT 0, desidera INTEGER NOT NULL DEFAULT 0 CHECK (desidera IN (0,1)),
+  PRIMARY KEY (lettore_id, libro_id)
+) WITHOUT ROWID;
+CREATE INDEX personali_libro ON personali(libro_id);
+-- The items a person does not see from their devices, one by one or by a tag.
+CREATE TABLE nascosti (
+  lettore_id INTEGER NOT NULL REFERENCES lettori(id) ON DELETE CASCADE,
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE, PRIMARY KEY (lettore_id, libro_id)
+) WITHOUT ROWID;
+CREATE INDEX nascosti_libro ON nascosti(libro_id);
+CREATE TABLE nascosti_tag (
+  lettore_id INTEGER NOT NULL REFERENCES lettori(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE, PRIMARY KEY (lettore_id, tag_id)
+) WITHOUT ROWID;
+CREATE INDEX nascosti_tag_tag ON nascosti_tag(tag_id);
 -- Every time an item was read. The last one is also in the dates of the item itself.
 CREATE TABLE letture (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   inizio TEXT, fine TEXT CHECK (fine IS NULL OR inizio IS NULL OR fine >= inizio),
   abbandonata INTEGER NOT NULL DEFAULT 0 CHECK (abbandonata IN (0,1)),
-  voto NUMERIC CHECK (voto IS NULL OR (voto BETWEEN 0.5 AND 5 AND voto * 2 = CAST(voto * 2 AS INTEGER))), nota TEXT
+  voto NUMERIC CHECK (voto IS NULL OR (voto BETWEEN 0.5 AND 5 AND voto * 2 = CAST(voto * 2 AS INTEGER))), nota TEXT,
+  lettore_id INTEGER REFERENCES lettori(id) ON DELETE CASCADE
 );
 CREATE INDEX letture_libro ON letture(libro_id);
 CREATE INDEX letture_fine ON letture(fine);
+CREATE INDEX letture_lettore ON letture(lettore_id);
 -- One sitting with an item: the day, and how many pages and minutes it took.
 CREATE TABLE sedute (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   giorno TEXT NOT NULL, pagine INTEGER CHECK (pagine IS NULL OR pagine >= 0), minuti INTEGER CHECK (minuti IS NULL OR minuti BETWEEN 0 AND 1440), nota TEXT,
+  lettore_id INTEGER REFERENCES lettori(id) ON DELETE CASCADE,
   CHECK (coalesce(pagine, 0) + coalesce(minuti, 0) > 0)
 );
 CREATE INDEX sedute_libro ON sedute(libro_id);
 CREATE INDEX sedute_giorno ON sedute(giorno);
+CREATE INDEX sedute_lettore ON sedute(lettore_id);
 CREATE TABLE appunti (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
-  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1))
+  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1)),
+  lettore_id INTEGER REFERENCES lettori(id) ON DELETE CASCADE
 );
 CREATE INDEX appunti_libro ON appunti(libro_id);
+CREATE INDEX appunti_lettore ON appunti(lettore_id);
 -- Photographs of the copy at home; some belong to a loan, taken as it left or as it came back.
 CREATE TABLE foto (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,

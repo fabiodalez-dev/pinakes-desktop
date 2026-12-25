@@ -477,3 +477,7 @@ fieldset details>summary{cursor:pointer;min-height:36px;color:var(--ink);font-we
 .vuoti{margin-top:14px}.vuoti>summary{cursor:pointer;min-height:36px;color:var(--text)}.vuoti>.chips{margin-top:8px}
 dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template-columns:minmax(0,1fr)}.confronto{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:8px 24px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}.confronto>.check{grid-column:1/-1}.confronto .testo{max-height:180px;overflow:auto}
 .filtrato .ritratto{width:132px;border-radius:6px;flex:none}.filtrato .origine{color:var(--muted)}
+#chi{flex:none;font-weight:500}#chi:empty{display:none}#chi select{width:auto;max-width:200px;border-color:transparent;background-color:var(--soft)}#mia{max-width:640px;margin:0 auto 44px}#mia h2{font:500 calc(27px*var(--t))/1.25 Fraunces,Georgia,serif;margin-bottom:16px}#mia .griglia{margin-bottom:18px}
+/* what somebody who only lends may not do */
+.presta [data-solo]{display:none}
+@media(max-width:900px){#area{gap:10px}#chi select{max-width:132px}#indietro span{display:none}#indietro{width:44px;padding:0;justify-content:center}#indietro svg{margin:0}}

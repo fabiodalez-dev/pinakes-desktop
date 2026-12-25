@@ -48,9 +48,9 @@ fn remove(c: &Connection, book: i64, id: i64) -> Res<()> {
     c.execute("DELETE FROM copie WHERE id = ?", [id])?;
     let next: Option<i64> = if first { c.query_row("SELECT id FROM copie WHERE libro_id = ? ORDER BY numero LIMIT 1", [book], |r| r.get(0)).optional()? } else { None };
     if let Some(n) = next {
-        c.execute("UPDATE libri SET (condition_lt, proprietario, prezzo, data_acquisizione) = (SELECT condizione, proprietario, prezzo, data_acquisizione FROM copie WHERE id = ?1) WHERE id = ?2", [n, book])?;
+        c.execute("UPDATE main.libri SET (condition_lt, proprietario, prezzo, data_acquisizione) = (SELECT condizione, proprietario, prezzo, data_acquisizione FROM copie WHERE id = ?1) WHERE id = ?2", [n, book])?;
         if let Some(p) = c.query_row("SELECT posizione_id FROM copie WHERE id = ?", [n], |r| r.get::<_, Option<i64>>(0))? {
-            c.execute("UPDATE libri SET posizione_id = ?, posizione_progressiva = ? WHERE id = ?", params![p, catalog::end_of(c, p)?, book])?;
+            c.execute("UPDATE main.libri SET posizione_id = ?, posizione_progressiva = ? WHERE id = ?", params![p, catalog::end_of(c, p)?, book])?;
         }
         c.execute("UPDATE copie SET posizione_id = NULL, condizione = NULL, proprietario = NULL, prezzo = NULL, data_acquisizione = NULL WHERE id = ?", [n])?;
     }

@@ -1,6 +1,6 @@
 //! The library on the phones and tablets at home. Shut until the person opens it, and then only for the local network:
 //! who comes in looks at things, and changes them only from a device that was allowed to.
-use crate::{archives, db, App, Error, Reply, Req, Res};
+use crate::{archives, db, readers::{self, Who}, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
 use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
@@ -9,6 +9,8 @@ use subtle::ConstantTimeEq;
 pub const PORT: u16 = 8470;
 const ROUNDS: u32 = 210_000;
 const INVITE: Duration = Duration::from_secs(15 * 60);
+/// An invitation sent to somebody by message waits for them a day.
+const SENT: Duration = Duration::from_secs(24 * 3600);
 const DEVICES: usize = 50;
 /// Connections at the same time: in all, and from the same address.
 const MOST: usize = 96;
@@ -22,7 +24,8 @@ pub struct Home {
     app: OnceLock<Weak<App>>,
     files: OnceLock<Files>,
     open: Mutex<Option<Door>>,
-    invite: Mutex<Option<Invite>>,
+    /// One for a device, and one for each person of the house: each opens once.
+    invites: Mutex<Vec<Invite>>,
     /// Wrong passwords of each address: how many, and until when it has to wait.
     wrong: Mutex<HashMap<IpAddr, (u32, Instant)>>,
     here: Mutex<HashMap<IpAddr, usize>>,
@@ -31,7 +34,7 @@ pub struct Home {
     reading: Mutex<()>,
 }
 struct Door { port: u16, shut: Arc<AtomicBool> }
-struct Invite { code: String, manages: bool, until: Instant }
+struct Invite { code: String, manages: bool, reader: Option<String>, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
@@ -123,7 +126,12 @@ fn shut(d: Door) {
 }
 fn close(app: &App) {
     if let Some(d) = lock(&app.home.open).take() { shut(d); }
-    *lock(&app.home.invite) = None;
+    lock(&app.home.invites).clear();
+}
+/// A person who is no longer of the house: their devices and their invitations go with them.
+pub(crate) fn forget(app: &App, code: &str) -> Res<()> {
+    lock(&app.home.invites).retain(|i| i.reader.as_deref() != Some(code));
+    change(app, |l| { l.retain(|d| d["lettore"] != code); Ok(()) })
 }
 fn enter(app: &App, ip: IpAddr) -> bool {
     let mut h = lock(&app.home.here);
@@ -157,7 +165,14 @@ fn change<T>(app: &App, f: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
 }
 fn status(app: &App) -> Value {
     let port = port(app);
-    let seen: Vec<Value> = devices(app).into_iter().map(|mut d| { d.as_object_mut().map(|o| o.remove("chiave")); d }).collect();
+    let people = readers::list(&app.db()).unwrap_or_default();
+    let seen: Vec<Value> = devices(app).into_iter().map(|mut d| {
+        let p = people.iter().find(|p| p["codice"] == d["lettore"]);
+        d["persona"] = p.map_or(Value::Null, |p| p["nome"].clone());
+        if let Some(p) = p { d["livello"] = p["livello"].clone(); }
+        d.as_object_mut().map(|o| { o.remove("chiave"); o.remove("lettore") });
+        d
+    }).collect();
     json!({ "accesa": on(app), "aperta": lock(&app.home.open).is_some(), "porta": port, "password": !get(app, "rete_password").is_empty(),
         "indirizzi": addresses().iter().map(|i| format!("http://{i}:{port}/")).collect::<Vec<_>>(), "dispositivi": seen })
 }
@@ -203,15 +218,24 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 db::set_setting(&app.db(), "rete_accesa", if yes { "1" } else { "" })?;
             }
         }
-        // a code good for one device and for a quarter of an hour
+        // a code good for one device: for a quarter of an hour, or a day when it goes to somebody by message
         ("POST", ["invite"]) => {
             if lock(&app.home.open).is_none() { return Err(Error::new(409, "La rete di casa è spenta.")); }
             let code = hex(&random::<16>()?);
-            *lock(&app.home.invite) = Some(Invite { code: code.clone(), manages: r.json()?["gestisce"] == true, until: Instant::now() + INVITE });
+            let b = r.json()?;
+            let person = b["lettore"].as_i64().map(|i| readers::get(&app.db(), i)).transpose()?;
+            let reader = person.as_ref().and_then(|p| p["codice"].as_str()).map(String::from);
+            let lasts = if b["giorno"] == true && reader.is_some() { SENT } else { INVITE };
+            {
+                let mut all = lock(&app.home.invites);
+                all.retain(|i| i.reader != reader && i.until > Instant::now());
+                all.push(Invite { code: code.clone(), manages: reader.is_none() && b["gestisce"] == true, reader, until: Instant::now() + lasts });
+            }
             let port = port(app);
-            return Ok(json!({ "minuti": INVITE.as_secs() / 60, "codici": addresses().iter().map(|i| qr(&format!("http://{i}:{port}/#/entra/{code}"))).collect::<Res<Vec<_>>>()? }));
+            return Ok(json!({ "minuti": lasts.as_secs() / 60, "codici": addresses().iter().map(|i| qr(&format!("http://{i}:{port}/#/entra/{code}"))).collect::<Res<Vec<_>>>()? }));
         }
-        ("DELETE", ["invite"]) => *lock(&app.home.invite) = None,
+        // the ones sent to a person stay good until they are used, or until they end
+        ("DELETE", ["invite"]) => lock(&app.home.invites).retain(|i| i.reader.is_some()),
         ("PUT", ["devices", id]) => {
             let b = r.json()?;
             change(app, |l| {
@@ -229,7 +253,12 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
 
 // ---- who comes in --------------------------------------------------------------
 
-struct Guest { id: String, manages: bool }
+/// A device, and the person it is of when somebody was invited by name: then what they may do is the person's.
+struct Guest { id: String, manages: bool, reader: Option<Value> }
+impl Guest {
+    fn who(&self) -> Who { self.reader.as_ref().and_then(|r| r["id"].as_i64()).map_or(readers::OWNER, |id| Who { id, limited: !self.manages }) }
+    fn lends(&self) -> bool { self.reader.as_ref().is_some_and(|r| r["livello"] == "presta") }
+}
 
 fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
     let key = cookie.split(';').filter_map(|c| c.trim().strip_prefix("pinakes=")).find(|k| k.len() == 64)?;
@@ -241,7 +270,12 @@ fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
     if d["visto"].as_str().is_none_or(|v| v.get(..16) != t.get(..16)) || d["ip"] != from.to_string() {
         let _ = change(app, |l| { if let Some(d) = l.iter_mut().find(|d| d["id"] == *id) { d["visto"] = json!(t); d["ip"] = json!(from.to_string()); } Ok(()) });
     }
-    Some(Guest { id, manages: d["gestisce"] == true })
+    let reader = match d["lettore"].as_str() {
+        // of somebody this library does not know: nobody comes in, rather than somebody else
+        Some(k) => Some(readers::coded(&app.db(), k).ok()??),
+        None => None,
+    };
+    Some(Guest { id, manages: reader.as_ref().map_or(d["gestisce"] == true, |r| r["livello"] == "gestisce"), reader })
 }
 /// What a browser says it is, in one word.
 fn kind_of(agent: &str) -> &'static str {
@@ -254,17 +288,15 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
         return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto."));
     }
     let code = b["codice"].as_str().unwrap_or("");
-    let manages = if !code.is_empty() {
-        let mut i = lock(&app.home.invite);
-        let good = i.as_ref().filter(|i| i.until > Instant::now() && same(&i.code, code)).map(|i| i.manages);
-        if good.is_some() { *i = None; }
-        good
+    let good = if !code.is_empty() {
+        let mut all = lock(&app.home.invites);
+        all.iter().position(|i| i.until > Instant::now() && same(&i.code, code)).map(|n| all.remove(n)).map(|i| (i.manages, i.reader))
     } else {
         let sealed = get(app, "rete_password");
         // from the password one only looks: to manage, the person at the computer has to say so
-        (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some(false)
+        (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some((false, None))
     };
-    let Some(manages) = manages else {
+    let Some((manages, reader)) = good else {
         let mut all = lock(&app.home.wrong);
         all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
         let w = all.entry(from).or_insert((0, Instant::now()));
@@ -278,27 +310,38 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
     change(app, |l| {
         // the same device that comes in again does not become two, and does not lose what it was allowed
         let before = old.as_ref().and_then(|o| l.iter().position(|d| d["id"] == *o.id)).map(|i| l.remove(i));
-        let manages = manages || before.as_ref().is_some_and(|d| d["gestisce"] == true);
+        let reader = reader.or_else(|| before.as_ref().and_then(|d| d["lettore"].as_str().map(String::from)));
+        let manages = reader.is_none() && (manages || before.as_ref().is_some_and(|d| d["gestisce"] == true));
         while l.len() >= DEVICES {
             // who came in with the password does not send away who was chosen to manage
             let far = (0..l.len()).filter(|i| l[*i]["gestisce"] != true).min_by_key(|i| l[*i]["visto"].as_str().unwrap_or("").to_string()).ok_or_else(|| Error::new(409, "Ci sono già troppi dispositivi: togline qualcuno dal computer della biblioteca."))?;
             l.remove(far);
         }
-        l.push(json!({ "id": id, "nome": called, "gestisce": manages, "chiave": digest(&key), "creato": now(), "visto": now(), "ip": from.to_string() }));
+        let mut d = json!({ "id": id, "nome": called, "gestisce": manages, "chiave": digest(&key), "creato": now(), "visto": now(), "ip": from.to_string() });
+        if let Some(r) = reader { d["lettore"] = json!(r); }
+        l.push(d);
         Ok(())
     })?;
     Ok(key)
 }
 
-/// What nobody but its owner reads: private notes, money, and who has what.
-fn hush(v: &mut Value) {
+/// What nobody but its owner reads: private notes, money, and who has what. `mine`: the private note is of who asks.
+fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti"] { o.remove(k); }
+            if !mine { o.remove("private_comment"); }
+            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
-            o.values_mut().for_each(hush);
+            o.values_mut().for_each(|v| hush(v, mine));
         }
-        Value::Array(l) => l.iter_mut().for_each(hush),
+        Value::Array(l) => l.iter_mut().for_each(|v| hush(v, mine)),
+        _ => {}
+    }
+}
+fn strip(v: &mut Value, k: &str) {
+    match v {
+        Value::Object(o) => { o.remove(k); o.values_mut().for_each(|v| strip(v, k)); }
+        Value::Array(l) => l.iter_mut().for_each(|v| strip(v, k)),
         _ => {}
     }
 }
@@ -310,21 +353,22 @@ fn contacts(o: &mut serde_json::Map<String, Value>) {
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
     json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "copertine": get(app, "copertine"), "densita": get(app, "densita"), "accento": get(app, "accento"), "sotto_copertina": get(app, "sotto_copertina"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
-        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
+        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else if g.lends() { "presta" } else { "guarda" }, "persona": g.reader.as_ref().map(|r| r["nome"].clone()) })
 }
 
 /// Whether a picture or a diary is of something who only looks may see: not of what is in the bin, of papers kept back, of a loan.
-fn shown(app: &App, p: &[&str], v: &str) -> bool {
+fn shown(app: &App, g: &Guest, p: &[&str], v: &str) -> bool {
     let c = app.db();
     let one = |sql: &str, x: &str| c.query_row(sql, [x], |r| r.get::<_, i64>(0)).ok();
     let book = |id: i64| crate::catalog::get(&c, id).is_ok();
     match p {
         ["covers", id] if id.starts_with('a') => one("SELECT unita_id FROM archivio_file WHERE file = ?", v).is_some_and(|u| archives::kind("units").and_then(|k| archives::get(&c, k, u, true)).is_ok()),
         // the face of a person is for who manages the library
-        ["covers", id] if id.starts_with('p') => false,
+        ["covers", id] if id.starts_with('p') => g.lends(),
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
         ["covers", id] if id.starts_with('r') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
-        ["covers", id] | ["books", id, "diary"] => id.parse().is_ok_and(book),
+        ["covers", id] | ["books", id, ..] if id.parse::<i64>().is_ok() || p[0] == "covers" => id.parse().is_ok_and(book),
+        ["loans", id, ..] if id.parse::<i64>().is_ok() => one("SELECT libro_id FROM prestiti WHERE id = ?", id).is_some_and(book),
         _ => true,
     }
 }
@@ -338,14 +382,26 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("GET", ["settings"]) => return Reply::Json(200, settings(app, g)),
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
-        ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle(r); }
+        ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
         (_, ["net" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
+        // who lives here, and what is kept from whom, is decided at the computer
+        (_, ["readers", ..] | ["books", _, "hidden"]) => return no(),
         _ => {}
     }
+    // from here on the library is as this person sees it
+    let _eyes = readers::As::new(g.who());
     if g.manages {
-        return match app.handle(r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+    }
+    // what they would like to have: the title and whose it is, and nothing more
+    if g.reader.is_some() && r.method == "POST" && p[..] == ["books"] {
+        let Ok(Value::Object(mut b)) = r.json() else { return Reply::Json(422, json!({ "error": "Dati non validi." })) };
+        b.retain(|k, _| ["titolo", "sottotitolo", "autori", "editori", "isbn13", "isbn10", "ean", "anno_pubblicazione", "tipo_media"].contains(&k.as_str()));
+        b.insert("is_desiderata".into(), json!(1));
+        r.body = Value::Object(b).to_string().into_bytes();
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { hush(&mut v, true); if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
@@ -364,24 +420,44 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         }
         _ => false,
     };
-    if !looks || r.q("cestino") == "1" { return no(); }
-    if !shown(app, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
+    // somebody with a name here has a diary, votes and wishes of their own, and nothing else to change
+    let own = g.reader.is_some() && match (r.method.as_str(), &p[..]) {
+        ("GET" | "POST", ["timer"]) | ("GET", ["stats"] | ["stats", "reading"]) | ("PUT", ["goal", _] | ["books", _, "wish"]) => true,
+        ("POST", ["books", _, "readings" | "sessions" | "notes"]) | ("PUT" | "DELETE", ["readings" | "sessions" | "notes", _]) => true,
+        ("PUT", ["books", _]) => r.json().ok().and_then(|b| b.as_object().map(|b| b.keys().all(|k| k != "desidera" && readers::OWN.iter().any(|x| x.0 == k)))).unwrap_or(false),
+        _ => false,
+    };
+    let lends = g.lends() && match (r.method.as_str(), &p[..]) {
+        ("GET", ["loans"] | ["loans", "people"] | ["people"] | ["owned"]) | ("POST", ["loans"] | ["desk"] | ["people"]) => true,
+        // a mistake of today is taken back; the history is of who keeps the library
+        ("DELETE", ["loans", id]) => app.db().query_row("SELECT data_restituzione IS NULL AND data_prestito >= date('now', '-1 day') FROM prestiti WHERE id = ?", [id], |r| r.get(0)).unwrap_or(false),
+        ("GET" | "PUT", ["people", id]) | ("PUT", ["loans", id]) | ("POST", ["loans", id, "return" | "reopen"]) => id.parse::<i64>().is_ok(),
+        _ => false,
+    };
+    if !(looks || own || lends) || r.q("cestino") == "1" { return no(); }
+    if !shown(app, g, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
+    // who lends has to know who has what; the rest of what is private stays so
+    if lends && p[0] != "books" {
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { for k in ["prezzo", "value"] { strip(&mut v, k); } if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+    }
     // the names of who has a book are not shown, so they cannot be searched for either
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
     // how fast somebody reads is theirs to know
-    r.query.remove("ore");
+    if g.reader.is_none() { r.query.remove("ore"); }
     if ["archives", "books", "overview"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
-    match app.handle(r) {
+    match app.handle_as(g.who(), r) {
         // nor is it said that a card is of somebody
-        Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
+        Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" && !g.lends() => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
         Reply::Json(s, mut v) => {
-            hush(&mut v);
+            hush(&mut v, g.reader.is_some());
             match &p[..] {
                 ["loans"] => for x in v["items"].as_array_mut().into_iter().flatten() {
                     *x = json!({ "id": x["id"], "libro_id": x["libro_id"], "data_prestito": x["data_prestito"], "data_scadenza": x["data_scadenza"], "data_restituzione": x["data_restituzione"] });
                 },
                 ["publishers"] => for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { contacts(x); },
                 ["publishers" | "collections", _] => { v.as_object_mut().map(contacts); }
+                ["stats"] => { v["totali"].as_object_mut().map(|o| o.remove("valore")); }
+                ["books", _, "diary"] if s == 200 && g.reader.is_some() => if let Some(l) = v["foto"].as_array_mut() { l.retain(|x| x["prestito_id"].is_null()); },
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
                     v["sedute"] = json!([]);

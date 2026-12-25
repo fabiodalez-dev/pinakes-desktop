@@ -1,5 +1,5 @@
 //! What happens to an item over the years: every time it was read, the notes taken, the photographs.
-use crate::{catalog, pictures, text, App, Error, Res};
+use crate::{catalog, pictures, readers, text, App, Error, Res};
 use rusqlite::{params, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -28,7 +28,7 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
     let last: Option<(i64, bool)> = c.query_row(&format!("SELECT id, fine IS NULL AND abbandonata = 0 FROM letture WHERE libro_id = ? {LAST}"), [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     if state == "da_leggere" {
         // begun by mistake: unless something was written about it, it never happened
-        if let Some((l, true)) = last { c.execute("DELETE FROM letture WHERE id = ? AND nota IS NULL", [l])?; }
+        if let Some((l, true)) = last { c.execute("DELETE FROM main.letture WHERE id = ? AND nota IS NULL", [l])?; }
         return Ok(());
     }
     // an end that comes before the beginning is of an older file: it is not a reading
@@ -37,8 +37,8 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
     let again = was != state && (state == "in_lettura" || was == "da_leggere");
     let known = |c: &Connection| -> Res<bool> { Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ? AND inizio IS ? AND fine IS ?)", params![id, from, to], |r| r.get(0))?) };
     match last.filter(|(_, open)| !again || *open) {
-        Some((l, _)) => { c.execute("UPDATE letture SET inizio = ?, fine = ?, abbandonata = ?, voto = CASE WHEN ? THEN ? ELSE voto END WHERE id = ?", params![from, to, state == "abbandonato", voted, vote, l])?; }
-        None if (from.is_some() || to.is_some()) && !known(c)? => { c.execute("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) VALUES (?,?,?,?,?)", params![id, from, to, state == "abbandonato", if state == "in_lettura" { None } else { vote }])?; }
+        Some((l, _)) => { c.execute("UPDATE main.letture SET inizio = ?, fine = ?, abbandonata = ?, voto = CASE WHEN ? THEN ? ELSE voto END WHERE id = ?", params![from, to, state == "abbandonato", voted, vote, l])?; }
+        None if (from.is_some() || to.is_some()) && !known(c)? => { c.execute("INSERT INTO main.letture (libro_id, inizio, fine, abbandonata, voto, lettore_id) VALUES (?,?,?,?,?,?)", params![id, from, to, state == "abbandonato", if state == "in_lettura" { None } else { vote }, readers::id()])?; }
         None => {}
     }
     Ok(())
@@ -51,10 +51,15 @@ pub fn show(c: &Connection, book: i64) -> Res<()> {
     match last {
         Some((from, to, left, vote)) => {
             let state = if left { "abbandonato" } else if to.is_some() { "letto" } else { "in_lettura" };
-            c.execute("UPDATE libri SET stato_lettura = ?, date_started = ?, date_read = ?, rating = coalesce(?, rating), updated_at = datetime('now') WHERE id = ?", params![state, from, to, vote, book])?;
+            let (mut cols, mut vals) = (vec!["stato_lettura", "date_started", "date_read"], vec![Sql::from(state.to_string()), from.into(), to.into()]);
+            if let Some(v) = vote { cols.push("rating"); vals.push(v.into()); }
+            readers::write(c, book, &cols, vals)?;
         }
         // a book may be read without anybody knowing when
-        None => { c.execute("UPDATE libri SET stato_lettura = CASE stato_lettura WHEN 'in_lettura' THEN 'da_leggere' ELSE stato_lettura END, date_started = NULL, date_read = NULL, updated_at = datetime('now') WHERE id = ?", [book])?; }
+        None => {
+            let state: String = c.query_row("SELECT CASE stato_lettura WHEN 'in_lettura' THEN 'da_leggere' ELSE stato_lettura END FROM libri WHERE id = ?", [book], |r| r.get(0))?;
+            readers::write(c, book, &["stato_lettura", "date_started", "date_read"], vec![state.into(), Sql::Null, Sql::Null])?;
+        }
     }
     Ok(())
 }
@@ -92,8 +97,8 @@ pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
         if other > 0 { return Err(bad("C’è già una lettura in corso: scrivi quando è finita questa.", "fine")); }
     }
     let id = match id {
-        Some(i) => { c.execute("UPDATE letture SET inizio = ?, fine = ?, abbandonata = ?, voto = ?, nota = ? WHERE id = ?", params![from, to, left, vote, note, i])?; i }
-        None => { c.execute("INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto, nota) VALUES (?,?,?,?,?,?)", params![book, from, to, left, vote, note])?; c.last_insert_rowid() }
+        Some(i) => { c.execute("UPDATE main.letture SET inizio = ?, fine = ?, abbandonata = ?, voto = ?, nota = ? WHERE id = ?", params![from, to, left, vote, note, i])?; i }
+        None => { c.execute("INSERT INTO main.letture (libro_id, inizio, fine, abbandonata, voto, nota, lettore_id) VALUES (?,?,?,?,?,?,?)", params![book, from, to, left, vote, note, readers::id()])?; c.last_insert_rowid() }
     };
     show(c, book)?;
     Ok(id)
@@ -101,7 +106,7 @@ pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
 
 pub fn forget_reading(c: &Connection, id: i64) -> Res<()> {
     let o = one(c, "letture", id)?;
-    c.execute("DELETE FROM letture WHERE id = ?", [id])?;
+    c.execute("DELETE FROM main.letture WHERE id = ?", [id])?;
     show(c, o["libro_id"].as_i64().unwrap_or(0))
 }
 
@@ -115,8 +120,8 @@ pub fn note(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) -> Re
     let when = if b.get("quando").is_some() { date(b, "quando")? } else { old.as_ref().and_then(|o| o["quando"].as_str().map(String::from)) }.unwrap_or_else(catalog::today);
     let quote = b.get("citazione").or(old.as_ref().map(|o| &o["citazione"])).is_some_and(yes);
     Ok(match id {
-        Some(i) => { c.execute("UPDATE appunti SET testo = ?, pagina = ?, quando = ?, citazione = ? WHERE id = ?", params![words, page, when, quote, i])?; i }
-        None => { c.execute("INSERT INTO appunti (libro_id, testo, pagina, quando, citazione) VALUES (?,?,?,?,?)", params![book.ok_or_else(gone)?, words, page, when, quote])?; c.last_insert_rowid() }
+        Some(i) => { c.execute("UPDATE main.appunti SET testo = ?, pagina = ?, quando = ?, citazione = ? WHERE id = ?", params![words, page, when, quote, i])?; i }
+        None => { c.execute("INSERT INTO main.appunti (libro_id, testo, pagina, quando, citazione, lettore_id) VALUES (?,?,?,?,?,?)", params![book.ok_or_else(gone)?, words, page, when, quote, readers::id()])?; c.last_insert_rowid() }
     })
 }
 
@@ -125,7 +130,10 @@ pub fn one(c: &Connection, table: &str, id: i64) -> Res<Value> {
 }
 
 pub fn drop_row(c: &Connection, table: &str, id: i64) -> Res<()> {
-    if c.execute(&format!("DELETE FROM {table} WHERE id = ?"), [id])? == 0 { Err(gone()) } else { Ok(()) }
+    // looked for as this person sees it, taken from where it is
+    one(c, table, id)?;
+    c.execute(&format!("DELETE FROM main.{table} WHERE id = ?"), [id])?;
+    Ok(())
 }
 
 /// Keeps a photograph of an item, or of an item on the day it was lent or came back.

@@ -227,7 +227,7 @@ pub fn merge(c: &Connection, keep: i64, o: i64) -> Res<()> {
     if within(c, o, keep)? { return Err(Error::new(422, "Un posto non può essere unito a uno che sta al suo interno.")); }
     fits(c, Some(keep), height(c, o)? - 1)?;
     for k in rows(c, "SELECT a.id AS da, b.id AS a FROM posizioni a JOIN posizioni b ON b.nome = a.nome AND b.tipo = a.tipo AND b.parent_id = ?1 WHERE a.parent_id = ?2 AND b.id <> ?2", &[Sql::Integer(keep), Sql::Integer(o)])? { merge(c, k["a"].as_i64().unwrap_or(0), k["da"].as_i64().unwrap_or(0))?; }
-    for t in ["libri", "copie"] { c.execute(&format!("UPDATE {t} SET posizione_id = ? WHERE posizione_id = ?"), [keep, o])?; }
+    for t in ["libri", "copie"] { c.execute(&format!("UPDATE main.{t} SET posizione_id = ? WHERE posizione_id = ?"), [keep, o])?; }
     clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", [keep, o]))?;
     c.execute("DELETE FROM posizioni WHERE id = ?", [o])?;
     down(c, keep)

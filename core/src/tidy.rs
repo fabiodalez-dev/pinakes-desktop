@@ -21,7 +21,7 @@ pub fn incomplete(c: &Connection, all: bool) -> Res<Value> {
 
 /// The catalogues said all they know about this item today.
 pub fn asked(c: &Connection, id: i64) -> Res<()> {
-    c.execute("UPDATE libri SET cercato_il = ? WHERE id = ?", params![catalog::today(), id])?;
+    c.execute("UPDATE main.libri SET cercato_il = ? WHERE id = ?", params![catalog::today(), id])?;
     Ok(())
 }
 
@@ -100,19 +100,20 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
         for (k, v) in o["identificatori"].as_object().into_iter().flatten() {
             if mine["identificatori"][k].is_null() && set.get("identificatori").is_none_or(|s| s[k].is_null()) { set.entry("identificatori").or_insert(json!({}))[k] = v.clone(); }
         }
-        for k in ["preferito", "firmata", "non_prestare"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
+        for k in ["preferito", "firmata", "non_prestare", "desidera"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
         if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
     }
     let all = || std::iter::once(&mine).chain(&others);
     let owned = all().any(|b| b["is_desiderata"] == 0);
     for o in &others {
         let id = o["id"].as_i64();
-        for t in ["prestiti", "letture", "sedute", "appunti", "foto", "allegati"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        for t in ["prestiti", "letture", "sedute", "appunti", "foto", "allegati"] { c.execute(&format!("UPDATE main.{t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
         // the votes are of the film: they follow it only when both are the same one
         if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
             c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;
         }
         crate::exemplars::moved(c, id.unwrap_or(0), keep)?;
+        crate::readers::moved(c, id.unwrap_or(0), keep)?;
         c.execute("INSERT OR IGNORE INTO libri_collane SELECT ?1, collana_id, numero_serie FROM libri_collane WHERE libro_id = ?2", params![keep, id])?;
         c.execute("INSERT OR IGNORE INTO libri_collane SELECT ?1, collana_id, numero_serie FROM libri WHERE id = ?2 AND collana_id IS NOT NULL", params![keep, id])?;
         c.execute("INSERT OR IGNORE INTO raccolte_libri SELECT raccolta_id, ?1, ordine, nota FROM raccolte_libri WHERE libro_id = ?2", params![keep, id])?;
@@ -126,6 +127,6 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     if c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ?)", [keep], |r| r.get(0))? { crate::diary::show(c, keep)?; }
     let mut extra = Map::new();
     for b in others.iter().rev().chain([&mine]) { extra.extend(b["extra"].as_object().cloned().unwrap_or_default()); }
-    if !extra.is_empty() { c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(extra).to_string(), keep])?; }
+    if !extra.is_empty() { c.execute("UPDATE main.libri SET extra = ? WHERE id = ?", params![Value::Object(extra).to_string(), keep])?; }
     Ok(if mine["copertina"].is_null() { others.iter().find_map(|o| o["copertina"].as_str().map(String::from)) } else { None })
 }

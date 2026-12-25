@@ -1,12 +1,12 @@
 // What happens to an item over the years: readings, notes and photographs, on its own page.
-import { $, $$, api, ask, checkbox, day, fail, field, get, h, HALVES, icon, photoUrl, put, rating, starry, suggest, sure, t, toast, today, upload } from './lib.js';
+import { $, $$, api, ask, checkbox, day, fail, field, get, h, HALVES, icon, inside, photoUrl, put, rating, starry, suggest, sure, t, toast, today, upload } from './lib.js';
 import { render } from './app.js';
 
 const VOTES = () => [['', t('Nessuno')], ...[...HALVES].reverse().map(n => [n, starry(n)])];
 /** How a copy is kept: proposed, never imposed. */
 export const conditions = () => [t('Come nuovo'), t('Ottimo'), t('Buono'), t('Segni d’uso'), t('Rovinato'), t('Da riparare')];
 export const suggestCondition = input => suggest(input, async q => conditions().filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x })));
-export const photoField = label => field('foto', label, '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif" multiple', help: t('JPEG, PNG o WebP. Le alleggerisco e tolgo il luogo dello scatto.') });
+export const photoField = label => inside.lends ? '' : field('foto', label, '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif" multiple', help: t('JPEG, PNG o WebP. Le alleggerisco e tolgo il luogo dello scatto.') });
 /** Sends the pictures one by one; the ones that fail are named, the others stay. */
 export async function sendPhotos(book, files, q = {}) {
   const wrong = [];

@@ -10,12 +10,12 @@ enum Kind { Text, Int, Real, Bool, Date, Vote }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 62] = [
+const FIELDS: [(&str, Kind); 63] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
     ("collana_id", Int), ("numero_serie", Text), ("descrizione", Text), ("parole_chiave", Text), ("posizione_id", Int),
-    ("posizione_progressiva", Int), ("copie_totali", Int), ("is_desiderata", Bool), ("prezzo", Real), ("value", Real),
+    ("posizione_progressiva", Int), ("copie_totali", Int), ("is_desiderata", Bool), ("desidera", Bool), ("prezzo", Real), ("value", Real),
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int), ("avanzamento_in", Text),
     ("rating", Vote), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
@@ -293,6 +293,8 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     b.insert("copie_totali".into(), json!(copies));
     b.insert("is_desiderata".into(), json!(wanted as i64));
+    // who writes down a wish is the one who wants it
+    if wanted && was("is_desiderata") != Some(1) { b.entry("desidera").or_insert(json!(1)); }
     // Finishing or starting a book today is the common case: fill the date nobody typed.
     if let Some(s) = b.get("stato_lettura").and_then(|v| v.as_str()).map(String::from) {
         let changed = old.as_ref().is_none_or(|o| o["stato_lettura"] != json!(s)) && id.is_some();
@@ -359,23 +361,32 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }) {
         return Err(bad("Valore non valido.", v));
     }
+    // what is of the person and not of the item goes where it is kept
+    let (mut own, mut own_vals) = (vec![], vec![]);
+    if crate::readers::id().is_some() {
+        for k in crate::readers::OWN.map(|x| x.0) {
+            if let Some(i) = cols.iter().position(|x| *x == k) { own.push(cols.remove(i)); own_vals.push(vals.remove(i)); }
+        }
+        if wanted && was("is_desiderata") != Some(1) { cols.push("desidera"); vals.push(Sql::Integer(0)); }
+    }
     let id = match id {
         None => {
-            let q = format!("INSERT INTO libri ({}) VALUES ({})", cols.join(","), vec!["?"; cols.len()].join(","));
+            let q = format!("INSERT INTO main.libri ({}) VALUES ({})", cols.join(","), vec!["?"; cols.len()].join(","));
             c.execute(&q, params_from_iter(vals))?;
             c.last_insert_rowid()
         }
         Some(i) => {
             let set: Vec<String> = cols.iter().map(|k| format!("{k} = ?")).collect();
             vals.push(Sql::Integer(i));
-            c.execute(&format!("UPDATE libri SET {}, updated_at = datetime('now') WHERE id = ?", set.join(",")), params_from_iter(vals))?;
+            c.execute(&format!("UPDATE main.libri SET {}, updated_at = datetime('now') WHERE id = ?", set.join(",")), params_from_iter(vals))?;
             // with another title or code the catalogues may know it after all
             if ["titolo", "isbn10", "isbn13", "ean", "numero_catalogo", "autori"].iter().any(|k| b.get(*k).is_some_and(|v| old.as_ref().is_none_or(|o| *k == "autori" || o[*k] != *v))) {
-                c.execute("UPDATE libri SET cercato_il = NULL WHERE id = ?", [i])?;
+                c.execute("UPDATE main.libri SET cercato_il = NULL WHERE id = ?", [i])?;
             }
             i
         }
     };
+    crate::readers::write(c, id, &own, own_vals)?;
     if let Some(a) = b.get("autori").and_then(|v| v.as_array()) {
         c.execute("DELETE FROM libri_autori WHERE libro_id = ?", [id])?;
         let mut seen: Vec<(i64, String)> = vec![];
@@ -413,7 +424,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             if k.ends_with("_url") && !v.is_empty() && !(v.starts_with("https://") || v.starts_with("http://")) { return Err(bad("L'indirizzo deve iniziare con http:// o https://", &format!("extra_{k}"))); }
             if v.is_empty() { all.remove(k); } else { all.insert(k.into(), json!(v)); }
         }
-        c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
+        c.execute("UPDATE main.libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
     if let Some(n) = b.get("identificatori").filter(|n| n.is_object()) { crate::services::save_numbers(c, id, n)?; }
     if let Some(v) = b.get("campi").and_then(Value::as_object) { crate::fields::write(c, id, v)?; }
@@ -427,7 +438,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     // the first series of an item is in the item: with none there, another takes its place
     c.execute("DELETE FROM libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
-    if c.execute("UPDATE libri SET (collana_id, numero_serie) = (SELECT collana_id, numero_serie FROM libri_collane WHERE libro_id = ?1 ORDER BY collana_id LIMIT 1) WHERE id = ?1 AND collana_id IS NULL AND EXISTS (SELECT 1 FROM libri_collane WHERE libro_id = ?1)", [id])? > 0 {
+    if c.execute("UPDATE main.libri SET (collana_id, numero_serie) = (SELECT collana_id, numero_serie FROM libri_collane WHERE libro_id = ?1 ORDER BY collana_id LIMIT 1) WHERE id = ?1 AND collana_id IS NULL AND EXISTS (SELECT 1 FROM libri_collane WHERE libro_id = ?1)", [id])? > 0 {
         c.execute("DELETE FROM libri_collane WHERE libro_id = ?1 AND collana_id = (SELECT collana_id FROM libri WHERE id = ?1)", [id])?;
     }
     crate::exemplars::fit(c, id, copies)?;
@@ -458,7 +469,7 @@ pub fn reindex(c: &Connection, id: i64) -> Res<()> {
     let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
     let title = text::sort_key(b["titolo"].as_str().unwrap_or(""), danish);
     let title = re!(r"^(?:(?:il|lo|la|i|gli|le|un|uno|una|the|an?|les?|une|der|die|das|ein|eine|den|det|en|et) |l')").replace(&title, "").into_owned();
-    c.execute("UPDATE libri SET cerca = ?, cerca_fold = ?, ordine_autore = ?, ordine_titolo = ? WHERE id = ?",
+    c.execute("UPDATE main.libri SET cerca = ?, cerca_fold = ?, ordine_autore = ?, ordine_titolo = ? WHERE id = ?",
         params![all.to_lowercase(), text::fold(&all), text::sort_key(&first, danish), title, id])?;
     Ok(())
 }
@@ -466,7 +477,7 @@ pub fn reindex(c: &Connection, id: i64) -> Res<()> {
 pub fn reindex_where(c: &Connection, sql: &str, p: i64) -> Res<()> {
     let ids: Vec<i64> = c.prepare(sql)?.query_map([p], |r| r.get(0))?.collect::<Result<_, _>>()?;
     for i in ids {
-        c.execute("UPDATE libri SET updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", [i])?;
+        c.execute("UPDATE main.libri SET updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", [i])?;
         reindex(c, i)?;
     }
     Ok(())
@@ -601,7 +612,7 @@ pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
         w.push("substr(l.classificazione_dewey, 1, ?) = ?".into());
         p.extend([Sql::Integer(prefix.len() as i64), Sql::Text(prefix.into())]);
     }
-    match r.q("desiderata") { "1" => w.push("l.is_desiderata = 1".into()), "0" => w.push("l.is_desiderata = 0".into()), _ => {} }
+    match r.q("desiderata") { "1" => w.push("l.is_desiderata = 1 AND l.desidera = 1".into()), "casa" => w.push("l.is_desiderata = 1".into()), "0" => w.push("l.is_desiderata = 0".into()), _ => {} }
     if r.q("preferiti") == "1" { w.push("l.preferito = 1".into()) }
     if r.q("prestati") == "1" { w.push("EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)".into()) }
     if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
@@ -664,14 +675,14 @@ pub fn delete(c: &Connection, id: i64) -> Res<bool> {
     if open_loans(c, id)? > 0 {
         return Err(Error::new(409, "Il libro è in prestito: registra prima la restituzione."));
     }
-    c.execute("UPDATE libri SET deleted_at = datetime('now') WHERE id = ?", [id])?;
+    c.execute("UPDATE main.libri SET deleted_at = datetime('now') WHERE id = ?", [id])?;
     Ok(true)
 }
 
 pub fn restore(c: &Connection, id: i64) -> Res<()> {
     let b = get_any(c, id)?;
     conflict(c, b.as_object().unwrap(), id)?;
-    c.execute("UPDATE libri SET deleted_at = NULL, updated_at = datetime('now') WHERE id = ?", [id])?;
+    c.execute("UPDATE main.libri SET deleted_at = NULL, updated_at = datetime('now') WHERE id = ?", [id])?;
     crate::exemplars::fit(c, id, b["copie_totali"].as_i64().unwrap_or(0))?;
     reindex(c, id)
 }
@@ -1005,7 +1016,7 @@ pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
     entity_get(c, "genres", id)?;
     let below = "WITH RECURSIVE t(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id)";
     let ids: Vec<i64> = c.prepare(&format!("{below} SELECT id FROM libri WHERE genere_id IN (SELECT id FROM t)"))?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    c.execute(&format!("{below} UPDATE libri SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} UPDATE main.libri SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
     c.execute(&format!("{below} UPDATE posizioni SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
     c.execute(&format!("{below} DELETE FROM generi WHERE id IN (SELECT id FROM t)"), [id])?;
     ids.into_iter().try_for_each(|i| reindex(c, i))
@@ -1070,7 +1081,7 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
             }
             "publishers" => { c.execute("UPDATE OR IGNORE libri_editori SET editore_id = ? WHERE editore_id = ?", [keep, o])?; }
             "series" => {
-                c.execute("UPDATE libri SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
+                c.execute("UPDATE main.libri SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
                 c.execute("UPDATE OR IGNORE libri_collane SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
                 c.execute("DELETE FROM libri_collane WHERE collana_id = ?1 AND libro_id IN (SELECT id FROM libri WHERE collana_id = ?1)", [keep])?;
                 // what stood in the one that goes stands in the one that stays, which never ends up inside itself
@@ -1087,7 +1098,7 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
                 let kids = rows(c, "SELECT a.id AS da, b.id AS a FROM generi a JOIN generi b ON lower(b.nome) = lower(a.nome) AND b.parent_id = ?1 WHERE a.parent_id = ?2", &[Sql::Integer(keep), Sql::Integer(o)])?;
                 for k in kids { entity_merge(c, kind, k["a"].as_i64().unwrap(), &[k["da"].as_i64().unwrap()])?; }
                 c.execute("UPDATE generi SET parent_id = ? WHERE parent_id = ?", [keep, o])?;
-                c.execute("UPDATE libri SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
+                c.execute("UPDATE main.libri SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
                 c.execute("UPDATE posizioni SET genere_id = ? WHERE genere_id = ?", [keep, o])?;
             }
         }
@@ -1126,7 +1137,7 @@ pub fn arrange(c: &Connection, shelf: i64, ids: &[i64], by: &str) -> Res<()> {
         if !all.contains(i) { all.push(*i) }
     }
     for (n, i) in all.iter().enumerate() {
-        c.execute("UPDATE libri SET posizione_progressiva = ? WHERE id = ?", [n as i64 + 1, *i])?;
+        c.execute("UPDATE main.libri SET posizione_progressiva = ? WHERE id = ?", [n as i64 + 1, *i])?;
     }
     Ok(())
 }
@@ -1151,13 +1162,13 @@ pub fn stats(c: &Connection, year: i32) -> Res<Value> {
     let y = [Sql::Text(year.to_string())];
     Ok(json!({
         "totali": one(&format!("SELECT count(*) AS libri, coalesce(sum((SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato <> 'persa')),0) AS copie, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='in_lettura'),0) AS in_lettura, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(stato_lettura='abbandonato'),0) AS abbandonati, coalesce(sum(numero_pagine),0) AS pagine, coalesce(sum(CASE WHEN stato_lettura='letto' THEN numero_pagine END),0) AS pagine_lette, round(coalesce(sum((SELECT sum(coalesce(k.prezzo, l.value, l.prezzo)) FROM copie k WHERE k.libro_id = l.id AND k.stato <> 'persa')),0),2) AS valore, round(avg(rating),2) AS voto {own}"))?,
-        "desiderata": one("SELECT count(*) AS n FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1")?["n"],
+        "desiderata": one("SELECT count(*) AS n FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND desidera = 1")?["n"],
         "prestati": one("SELECT count(*) AS n FROM prestiti x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND data_restituzione IS NULL")?["n"],
         "anno": year,
         "letti_mese": rows(c, "SELECT substr(x.fine,6,2) AS mese, count(*) AS n, coalesce(sum(l.numero_pagine),0) AS pagine FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND substr(x.fine,1,4) = ? GROUP BY 1 ORDER BY 1", &y)?,
         "letti_anno": rows(c, "SELECT substr(x.fine,1,4) AS anno, count(*) AS n FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND x.fine IS NOT NULL GROUP BY 1 ORDER BY 1", &[])?,
         "diario": rows(c, "SELECT x.id AS lettura, x.inizio, x.fine, x.voto, x.nota, l.id, l.titolo, l.tipo_media, l.copertina, l.numero_pagine, (SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = l.id ORDER BY la.ordine LIMIT 1) AS autore FROM letture x JOIN libri l ON l.id = x.libro_id WHERE l.deleted_at IS NULL AND x.abbandonata = 0 AND substr(x.fine,1,4) = ? ORDER BY x.fine DESC, x.id DESC", &y)?,
-        "obiettivo": crate::db::setting(c, &format!("obiettivo_{year}"))?.and_then(|s| s.parse::<i64>().ok()),
+        "obiettivo": crate::db::setting(c, &crate::readers::mine(&format!("obiettivo_{year}")))?.and_then(|s| s.parse::<i64>().ok()),
         "generi": rows(c, "WITH RECURSIVE t(id, root) AS (SELECT id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root AS nome, count(*) AS n FROM libri l JOIN t ON t.id = l.genere_id WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 GROUP BY 1 ORDER BY n DESC, 1 LIMIT 12", &[])?,
         "tipi": rows(c, "SELECT tipo_media AS nome, count(*) AS n, coalesce(sum(durata_minuti),0) AS minuti FROM libri WHERE deleted_at IS NULL AND is_desiderata = 0 GROUP BY 1 ORDER BY n DESC, 1", &[])?,
         "autori": rows(c, "SELECT a.id, a.nome, count(*) AS n FROM libri_autori la JOIN autori a ON a.id = la.autore_id JOIN libri l ON l.id = la.libro_id WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 AND la.ruolo = 'principale' GROUP BY a.id ORDER BY n DESC, a.nome LIMIT 10", &[])?,
@@ -1210,8 +1221,8 @@ pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
     let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM raccolte_libri x WHERE x.libro_id = l.id)),0) AS in_raccolta, coalesce(sum(EXISTS (SELECT 1 FROM libri_tag x WHERE x.libro_id = l.id)),0) AS con_tag, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
     // wishes follow the kind of item only: they have no shelf and nobody has read them
     let wishes: i64 = match r.q("media") {
-        "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1", [], |x| x.get(0))?,
-        m => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND tipo_media = ?", [m], |x| x.get(0))?,
+        "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND desidera = 1", [], |x| x.get(0))?,
+        m => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND desidera = 1 AND tipo_media = ?", [m], |x| x.get(0))?,
     };
     all["desiderata"] = json!(wishes);
     if r.q("pubblici") == "1" { all["con_tag"] = json!(0); }

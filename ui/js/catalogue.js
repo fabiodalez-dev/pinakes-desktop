@@ -40,7 +40,7 @@ export async function catalogue(el, _m, q) {
     posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
     anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione'), videogioco: t('Stato'), gioco: t('Stato') }[media] ?? t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
     voto: [t('Voto'), HALVES.map(n => [n, t('Almeno {n} stelle', { n: count(n) })])],
-    ...(inside.looks ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
+    ...(inside.looks && !inside.name ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
   };
   const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
   const box = (k, label, list) => pickBox(k, label, p[k], list);

@@ -37,6 +37,7 @@ const fill = async lib => {
   await lib.api('PUT', `/books/${b.id}`, { tag: ['Estate'], campi: { [own.id]: 12 } });
   await lib.api('POST', '/tags', { nome: 'Regali', colore: 'giallo' });
   await fetch(`${lib.url}api/books/${b.id}/attachments?nome=scontrino.pdf`, { method: 'POST', body: '%PDF-1.4' });
+  await lib.api('POST', '/readers', { nome: 'Anna', eta: 12, livello: 'presta' });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
   const { autori: [a], editori: [e] } = await lib.api('GET', `/books/${b.id}`);
   await lib.api('PUT', `/authors/${a.id}`, await lib.api('GET', `/authors/${a.id}/people/Q12807`));

@@ -1,6 +1,6 @@
 //! Sittings with an item: pages and minutes of a day, the timer that counts them, the pace of who reads,
 //! how long an item takes at that pace, and what the years of reading look like.
-use crate::{catalog, db, diary, text, Error, Res};
+use crate::{catalog, db, diary, readers, text, Error, Res};
 use rusqlite::{params, types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 
@@ -82,8 +82,8 @@ pub fn sitting(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
     }
     if pages.unwrap_or(0) == 0 && mins.unwrap_or(0) == 0 { return Err(bad("Scrivi quante pagine o quanti minuti.", "pagine")); }
     let id = match id {
-        Some(i) => { c.execute("UPDATE sedute SET giorno = ?, pagine = ?, minuti = ?, nota = ? WHERE id = ?", params![day, pages, mins, note, i])?; i }
-        None => { c.execute("INSERT INTO sedute (libro_id, giorno, pagine, minuti, nota) VALUES (?,?,?,?,?)", params![book, day, pages, mins, note])?; c.last_insert_rowid() }
+        Some(i) => { c.execute("UPDATE main.sedute SET giorno = ?, pagine = ?, minuti = ?, nota = ? WHERE id = ?", params![day, pages, mins, note, i])?; i }
+        None => { c.execute("INSERT INTO main.sedute (libro_id, giorno, pagine, minuti, nota, lettore_id) VALUES (?,?,?,?,?,?)", params![book, day, pages, mins, note, readers::id()])?; c.last_insert_rowid() }
     };
     if old.is_none() {
         let mut set = Map::new();
@@ -104,10 +104,11 @@ pub fn sitting(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
 
 // ---- the timer: it is in the library, so that it goes on from one page to another and after a restart ----
 
-const CLOCK: &str = "cronometro";
+/// Everybody has a timer of their own.
+fn clock_of() -> String { readers::mine("cronometro") }
 fn now() -> i64 { chrono::Utc::now().timestamp() }
-fn stop(c: &Connection) -> Res<()> { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [CLOCK])?; Ok(()) }
-fn clock(c: &Connection) -> Res<Option<Value>> { Ok(db::setting(c, CLOCK)?.and_then(|s| serde_json::from_str(&s).ok())) }
+fn stop(c: &Connection) -> Res<()> { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [clock_of()])?; Ok(()) }
+fn clock(c: &Connection) -> Res<Option<Value>> { Ok(db::setting(c, &clock_of())?.and_then(|s| serde_json::from_str(&s).ok())) }
 fn seconds(t: &Value) -> i64 { t["prima"].as_i64().unwrap_or(0) + t["da"].as_i64().map_or(0, |d| (now() - d).max(0)) }
 
 /// The timer that is going, or stands still, with the item it is for.
@@ -127,10 +128,10 @@ pub fn turn(c: &Connection, b: &Value) -> Res<Value> {
             let item = catalog::get(c, b["libro_id"].as_i64().ok_or_else(gone)?)?;
             if item["is_desiderata"] == 1 { return Err(Error::new(409, "Un desiderio non ha ancora un diario di lettura.")); }
             if going.is_some_and(|t| t["libro_id"] != item["id"]) { return Err(Error::new(409, "Il cronometro è già di un altro titolo: prima fermalo.")); }
-            db::set_setting(c, CLOCK, &json!({ "libro_id": item["id"], "creato": item["created_at"], "prima": 0, "da": now() }).to_string())?;
+            db::set_setting(c, &clock_of(), &json!({ "libro_id": item["id"], "creato": item["created_at"], "prima": 0, "da": now() }).to_string())?;
         }
-        ("pausa", Some(mut t)) => { t["prima"] = json!(seconds(&t)); t["da"] = Value::Null; db::set_setting(c, CLOCK, &t.to_string())?; }
-        ("riprendi", Some(mut t)) => if t["da"].is_null() { t["da"] = json!(now()); db::set_setting(c, CLOCK, &t.to_string())?; },
+        ("pausa", Some(mut t)) => { t["prima"] = json!(seconds(&t)); t["da"] = Value::Null; db::set_setting(c, &clock_of(), &t.to_string())?; }
+        ("riprendi", Some(mut t)) => if t["da"].is_null() { t["da"] = json!(now()); db::set_setting(c, &clock_of(), &t.to_string())?; },
         ("butta", _) => stop(c)?,
         // paused in one window and thrown away in another
         (_, None) => return Err(gone()),

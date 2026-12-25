@@ -1,0 +1,178 @@
+//! The people of the house: the same shelves, and for each one what they read, their votes, notes, goals and wishes.
+//! Who keeps the library is not in the table: what was here before anybody else came is theirs, where it always was.
+//!
+//! Whoever asks is remembered for the length of the request, and the connection shows the library as that person sees
+//! it: `libri`, `letture`, `sedute` and `appunti` become views of their own data, without the items kept from them.
+//! So everything that reads needs to know nothing of this. What writes in those four names the real table, `main.libri`:
+//! one that forgets fails at once, because a view takes no changes.
+use crate::{catalog, db, text, App, Error, Res};
+use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::cell::Cell;
+
+/// What belongs to a person and not to the item, with what it is for somebody who has not touched it yet.
+pub const OWN: [(&str, &str); 10] = [("stato_lettura", "'da_leggere'"), ("date_started", ""), ("date_read", ""), ("pagina_corrente", ""), ("avanzamento_in", "CASE WHEN l.tipo_media IN ('audiolibro','dvd') THEN 'minuti' ELSE 'pagine' END"),
+    ("rating", ""), ("review", ""), ("private_comment", ""), ("preferito", "0"), ("desidera", "0")];
+/// Who only looks; who may also lend and take back; who may change the library.
+pub const LEVELS: [&str; 3] = ["guarda", "presta", "gestisce"];
+pub const NOW: &str = "lettore_ora";
+
+/// `limited`: the items kept from this person are not there. Not at the computer, where everything can be done.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Who { pub id: i64, pub limited: bool }
+pub const OWNER: Who = Who { id: 0, limited: false };
+/// The tables as they are, with everybody's data: for copies and whole files.
+pub const ALL: Who = Who { id: -1, limited: false };
+
+thread_local!(static WHO: Cell<Who> = const { Cell::new(OWNER) });
+/// As long as this lives, the library is read and written as somebody.
+pub struct As(Who);
+impl As { pub fn new(w: Who) -> As { As(WHO.replace(w)) } }
+impl Drop for As { fn drop(&mut self) { WHO.set(self.0); } }
+pub fn who() -> Who { WHO.get() }
+/// The person of now as the tables write them: nothing for who keeps the library.
+pub fn id() -> Option<i64> { Some(who().id).filter(|i| *i > 0) }
+/// The name of a setting each one has of their own.
+pub fn mine(k: &str) -> String { id().map_or(k.into(), |i| format!("{k}@{i}")) }
+
+/// Whose eyes the connection has to have: with nobody else at home the tables themselves are enough.
+pub(crate) fn wanted(c: &Connection) -> rusqlite::Result<Who> {
+    let w = who();
+    if w.id != 0 { return Ok(w); }
+    Ok(if c.prepare_cached("SELECT EXISTS (SELECT 1 FROM main.lettori)")?.query_row([], |r| r.get(0))? { OWNER } else { ALL })
+}
+/// Gives the connection the eyes of a person.
+pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
+    let mut sql: String = ["libri", "letture", "sedute", "appunti"].iter().map(|t| format!("DROP VIEW IF EXISTS temp.{t};")).collect();
+    if w.id >= 0 {
+        let i = if w.id == 0 { "NULL".into() } else { w.id.to_string() };
+        for t in ["letture", "sedute", "appunti"] { sql += &format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} WHERE lettore_id IS {i};"); }
+    }
+    if w.id > 0 {
+        let cols: Vec<String> = c.prepare("SELECT name FROM pragma_table_info('libri', 'main')")?.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?.into_iter()
+            .map(|k| match OWN.iter().find(|x| x.0 == k) { None => format!("l.{k}"), Some((_, "")) => format!("p.{k}"), Some((_, d)) => format!("coalesce(p.{k}, {d}) AS {k}") }).collect();
+        let hidden = if w.limited { format!("WHERE NOT EXISTS (SELECT 1 FROM main.nascosti n WHERE n.lettore_id = {0} AND n.libro_id = l.id) AND NOT EXISTS (SELECT 1 FROM main.nascosti_tag n JOIN main.libri_tag t ON t.tag_id = n.tag_id WHERE n.lettore_id = {0} AND t.libro_id = l.id) AND coalesce(eta(l.classificazione_eta) <= (SELECT eta FROM main.lettori WHERE id = {0}), 1)", w.id) } else { String::new() };
+        sql += &format!("CREATE TEMP VIEW libri AS SELECT {} FROM main.libri l LEFT JOIN main.personali p ON p.lettore_id = {} AND p.libro_id = l.id {hidden};", cols.join(", "), w.id);
+    }
+    c.execute_batch(&sql)
+}
+
+/// Whose the views of a connection are, when it has any.
+pub(crate) fn views(c: &Connection) -> rusqlite::Result<Option<Who>> {
+    if c.query_row("SELECT EXISTS (SELECT 1 FROM temp.sqlite_master WHERE type = 'view')", [], |r| r.get(0))? { wanted(c).map(Some) } else { Ok(None) }
+}
+
+/// The age a classification asks for: the number written in it, or the one its letters stand for. Nothing when it says none.
+pub fn age(s: &str) -> Option<i64> {
+    let s = s.trim().to_uppercase();
+    if let Some(m) = re!(r"\d{1,2}").find(&s) { return m.as_str().parse().ok(); }
+    Some(match s.as_str() {
+        "G" | "U" | "T" | "E" | "TP" | "TV-G" | "TV-Y" | "EC" | "PER TUTTI" | "TOUS PUBLICS" => 0,
+        "PG" | "TV-PG" => 8,
+        "R" | "M" | "MA" | "TV-MA" => 17,
+        "AO" | "X" => 18,
+        _ => return None,
+    })
+}
+
+fn bad(m: &str, field: &str) -> Error { Error::new(422, m).with(json!({ "field": field })) }
+fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
+
+/// Writes in an item what is the person's own.
+pub fn write(c: &Connection, book: i64, cols: &[&str], mut vals: Vec<Sql>) -> Res<()> {
+    if cols.is_empty() { return Ok(()); }
+    let set = |of: &str| cols.iter().map(|k| format!("{k} = {of}{}", if of.is_empty() { "?" } else { k })).collect::<Vec<_>>().join(", ");
+    match id() {
+        None => { vals.push(Sql::Integer(book)); c.execute(&format!("UPDATE main.libri SET {}, updated_at = datetime('now') WHERE id = ?", set("")), params_from_iter(vals))?; }
+        Some(i) => {
+            vals.extend([Sql::Integer(i), Sql::Integer(book)]);
+            c.execute(&format!("INSERT INTO personali ({}, lettore_id, libro_id) VALUES ({}) ON CONFLICT (lettore_id, libro_id) DO UPDATE SET {}", cols.join(", "), vec!["?"; vals.len()].join(", "), set("excluded.")), params_from_iter(vals))?;
+        }
+    }
+    Ok(())
+}
+
+/// The data of the others follow an item that becomes one with another; what they had written of `keep` stays.
+pub fn moved(c: &Connection, from: i64, keep: i64) -> Res<()> {
+    let own: Vec<&str> = OWN.iter().map(|x| x.0).collect();
+    let set: Vec<String> = own.iter().map(|k| match *k {
+        "stato_lettura" => "stato_lettura = CASE personali.stato_lettura WHEN 'da_leggere' THEN excluded.stato_lettura ELSE personali.stato_lettura END".into(),
+        "preferito" | "desidera" => format!("{k} = max(personali.{k}, excluded.{k})"),
+        k => format!("{k} = coalesce(personali.{k}, excluded.{k})"),
+    }).collect();
+    c.execute(&format!("INSERT INTO personali (lettore_id, libro_id, {0}) SELECT lettore_id, ?1, {0} FROM personali WHERE libro_id = ?2 ON CONFLICT (lettore_id, libro_id) DO UPDATE SET {1}", own.join(", "), set.join(", ")), params![keep, from])?;
+    c.execute("INSERT OR IGNORE INTO nascosti (lettore_id, libro_id) SELECT lettore_id, ?1 FROM nascosti WHERE libro_id = ?2", params![keep, from])?;
+    Ok(())
+}
+
+const LIST: &str = "SELECT r.*, (SELECT count(*) FROM main.nascosti n JOIN main.libri l ON l.id = n.libro_id WHERE n.lettore_id = r.id AND l.deleted_at IS NULL) AS nascosti FROM lettori r";
+fn whole(c: &Connection, mut r: Value) -> Res<Value> {
+    r["tag"] = json!(catalog::rows(c, "SELECT t.id, t.nome, t.colore FROM nascosti_tag n JOIN tag t ON t.id = n.tag_id WHERE n.lettore_id = ? ORDER BY in_ordine(t.nome)", &[Sql::Integer(r["id"].as_i64().unwrap_or(0))])?);
+    Ok(r)
+}
+pub fn list(c: &Connection) -> Res<Vec<Value>> { catalog::rows(c, &format!("{LIST} ORDER BY r.id"), &[])?.into_iter().map(|r| whole(c, r)).collect() }
+pub fn get(c: &Connection, i: i64) -> Res<Value> { whole(c, catalog::rows(c, &format!("{LIST} WHERE r.id = ?"), &[Sql::Integer(i)])?.pop().ok_or_else(gone)?) }
+/// Found by the code their devices keep: the number may be of somebody else in a library put back from a copy.
+pub fn coded(c: &Connection, code: &str) -> Res<Option<Value>> { Ok(catalog::rows(c, "SELECT * FROM lettori WHERE codice = ?", &[Sql::Text(code.into())])?.pop()) }
+
+/// Who sits at the computer now.
+pub fn here(app: &App) -> Who {
+    let c = app.db();
+    db::setting(&c, NOW).ok().flatten().filter(|s| !s.is_empty()).and_then(|k| coded(&c, &k).ok().flatten()).and_then(|r| r["id"].as_i64()).map_or(OWNER, |id| Who { id, limited: false })
+}
+
+pub fn save(c: &Connection, i: Option<i64>, b: &Value) -> Res<i64> {
+    let old = i.map(|i| get(c, i)).transpose()?;
+    let name = b["nome"].as_str().map(|s| text::collapse(s).chars().filter(|x| !x.is_control()).take(60).collect::<String>());
+    if name.as_ref().is_some_and(|n| n.is_empty()) || old.is_none() && name.is_none() { return Err(bad("Scrivi il nome.", "nome")); }
+    if let Some(n) = &name {
+        if c.query_row("SELECT 1 FROM lettori WHERE piega(nome) = piega(?) AND id IS NOT ?", params![n, i], |_| Ok(())).optional()?.is_some() { return Err(bad("C’è già qualcuno con questo nome.", "nome")); }
+    }
+    let level = b["livello"].as_str().or(old.as_ref().and_then(|o| o["livello"].as_str())).unwrap_or(LEVELS[0]).to_string();
+    if !LEVELS.contains(&level.as_str()) { return Err(bad("Valore non valido.", "livello")); }
+    let age = match b.get("eta") {
+        None => old.as_ref().and_then(|o| o["eta"].as_i64()),
+        Some(v) if v.is_null() || *v == "" => None,
+        Some(v) => Some(v.as_i64().or(v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n| (0..=99).contains(n)).ok_or_else(|| bad("Scrivi un’età in anni.", "eta"))?),
+    };
+    let i = match i {
+        Some(i) => { c.execute("UPDATE lettori SET nome = coalesce(?, nome), livello = ?, eta = ? WHERE id = ?", params![name, level, age, i])?; i }
+        None => { c.execute("INSERT INTO lettori (codice, nome, livello, eta) VALUES (lower(hex(randomblob(8))), ?, ?, ?)", params![name, level, age])?; c.last_insert_rowid() }
+    };
+    if let Some(t) = b["tag"].as_array() {
+        c.execute("DELETE FROM nascosti_tag WHERE lettore_id = ?", [i])?;
+        for t in t.iter().filter_map(Value::as_i64) { c.execute("INSERT OR IGNORE INTO nascosti_tag (lettore_id, tag_id) SELECT ?, id FROM tag WHERE id = ?", params![i, t])?; }
+    }
+    Ok(i)
+}
+
+/// Takes a person away with all that was theirs; gives the code their devices had.
+pub fn delete(c: &Connection, i: i64) -> Res<String> {
+    let r = get(c, i)?;
+    c.execute("DELETE FROM lettori WHERE id = ?", [i])?;
+    c.execute("DELETE FROM impostazioni WHERE chiave LIKE '%@' || ? OR chiave = 'lettore_ora' AND valore = ?", params![i, r["codice"].as_str()])?;
+    Ok(r["codice"].as_str().unwrap_or("").into())
+}
+
+/// For whom an item is not there: everybody with whether it is hidden, and why when it is not by hand.
+pub fn hidden(c: &Connection, book: i64) -> Res<Vec<Value>> {
+    catalog::get(c, book)?;
+    catalog::rows(c, "SELECT r.id, r.nome, r.livello, EXISTS (SELECT 1 FROM nascosti n WHERE n.lettore_id = r.id AND n.libro_id = l.id) AS nascosto, \
+        (SELECT t.nome FROM nascosti_tag n JOIN libri_tag j ON j.tag_id = n.tag_id JOIN tag t ON t.id = j.tag_id WHERE n.lettore_id = r.id AND j.libro_id = l.id LIMIT 1) AS per_tag, \
+        coalesce(eta(l.classificazione_eta) > r.eta, 0) AS per_eta FROM lettori r JOIN main.libri l ON l.id = ? ORDER BY r.id", &[Sql::Integer(book)])
+}
+/// The items of `ids` are not there for these people, and are for the others.
+pub fn hide(c: &Connection, ids: &[i64], people: &[i64]) -> Res<()> {
+    for b in ids {
+        catalog::get(c, *b)?;
+        c.execute("DELETE FROM nascosti WHERE libro_id = ?", [b])?;
+        for p in people { get(c, *p)?; c.execute("INSERT OR IGNORE INTO nascosti (lettore_id, libro_id) VALUES (?, ?)", params![p, b])?; }
+    }
+    Ok(())
+}
+
+/// Items by title and code that each one wants: one more who would like it, or one less.
+pub fn wish(c: &Connection, book: i64, yes: bool) -> Res<()> {
+    if catalog::get(c, book)?["is_desiderata"] != 1 { return Err(Error::new(409, "Il titolo è già nella collezione.")); }
+    write(c, book, &["desidera"], vec![Sql::Integer(yes as i64)])
+}

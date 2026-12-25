@@ -7,6 +7,7 @@ import { photoMoment, span } from './diary.js';
 import { neighbours } from './catalogue.js';
 import { handle, paint } from './motion.js';
 import { links, votes } from './services.js';
+import { mineBox, wireMine } from './readers.js';
 import { attachments, ownRows, tagChips, wireAttachments } from './mine.js';
 
 const to = q => '#/catalogo?' + new URLSearchParams(q);
@@ -61,11 +62,11 @@ export async function view(el, m) {
         ${first.length ? h`<p class="firme autori">${join(first.map(who))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
         <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
-    <div class="corpo"><article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
+    <div class="corpo">${mineBox(b)}<article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
       <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${b.tag?.length ? h`<h2 class="sr">${t('Tag')}</h2>${tagChips(b.tag, x => to({ tag: x.id }))}` : ''}${part(b.documenti?.length, t('Allegati'), attachments(b))}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
     ${shelfOf(t('Nella collana {n}', { n: b.collana }), inSeries)}${author ? shelfOf(t('Altro di {n}', { n: author.pseudonimo || author.nome }), others) : ''}</div>`);
   paint(b);
-  handle(el); wireAttachments(el, b);
+  handle(el); wireAttachments(el, b); wireMine(el, b);
   $$('[data-foto]', el).forEach(x => x.onclick = () => {
     const f = d.foto[x.dataset.foto], w = put(document.createElement('dialog'), h`<h2 class="sr">${said(f) || t('Foto')}</h2><img src="${photoUrl(f)}" alt="${said(f)}">${said(f) ? h`<p>${said(f)}</p>` : ''}<div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
     w.className = 'vista';

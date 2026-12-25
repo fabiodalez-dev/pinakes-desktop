@@ -14,8 +14,9 @@ import { batch, tidy } from './tidy.js';
 import { entrance } from './home.js';
 import { kinds as kindsPage } from './kinds.js';
 import { point, timer } from './sessions.js';
+import { chooser, wishes } from './readers.js';
 
-const MENU = () => [
+const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], ['/persone', 'gente', t('Persone'), t('A chi presti')], ['/banco', 'camera', t('Presta e riprendi'), t('Leggi i codici')]] : [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/raccolte', 'pila', t('Raccolte'), t('I tuoi elenchi')], ['/collane', 'collane', t('Collane'), t('Serie, cicli e universi')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
   ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/archivio/autori', 'gente', t('Autori'), t('Chi ha scritto i tuoi libri')], ['/archivio/editori', 'casa_editrice', t('Editori'), t('Case editrici ed etichette')], ['/archivio/generi', 'albero', t('Generi'), t('Come si divide la collezione')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
@@ -140,12 +141,15 @@ async function home(el, _m, q) {
 
 // Two areas: one to look at things, one to manage them. The switch is always in the same corner.
 const looks = p => p === '/catalogo' || p.startsWith('/catalogo/') || p.startsWith('/scheda/') || p.startsWith('/c/'), last = { consulta: '/catalogo', gestione: '/' };
+/** Where somebody who only looks may go, and somebody who lends. */
+const allowed = p => !inside.looks || looks(p) || inside.lends && /^\/(prestiti|persone|banco)(\/|$)/.test(p);
 function area() {
-  put($('#area'), h`<button type="button" class="b" id="indietro" hidden title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
-    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form>
+  put($('#area'), h`<button type="button" class="b" id="indietro" hidden aria-label="${t('Indietro')}" title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
+    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form><div id="chi"></div>
     <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>${inside.is ? h`<button type="button" class="b ico" id="esci" aria-label="${t('Esci dalla biblioteca')}" title="${t('Esci dalla biblioteca')}">${icon('esci')}</button>` : ''}`);
   $('#indietro').onclick = back;
-  $('#aree').hidden = inside.looks;
+  $('#aree').hidden = inside.looks && !inside.lends;
+  chooser($('#chi')).catch(fail);
   $('#esci')?.addEventListener('click', () => api('POST', '/net/leave').then(() => location.reload(), fail));
   $$('#aree a').forEach(a => a.addEventListener('click', () => api('PUT', '/settings', { area: a.dataset.area }).catch(fail)));
   const form = $('#trova');
@@ -175,8 +179,8 @@ function area() {
 let parts = {};
 /** The other things there are to look at besides the catalogue: only the ones that have something in them. */
 function sections(path) {
-  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi]];
-  const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
+  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi], ['/catalogo/desideri', t('Desideri'), inside.looks && inside.name]];
+  const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : path === '/catalogo/desideri' ? path : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
   put($('#parti'), on.length > 1 ? on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`) : '');
 }
 /** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
@@ -192,7 +196,7 @@ function follow(path, target, qs) {
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
     on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
-    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
+    a.href = '#' + (on ? target : inside.lends ? last[a.dataset.area] : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
   if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
@@ -206,7 +210,7 @@ async function lead(_el, m) {
 }
 const ROUTES = [
   [/^\/c\/([^/]+)$/, lead], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
-  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/catalogo\/desideri$/, wishes], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^\/prestiti$/, rest.loans], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
@@ -226,7 +230,7 @@ function step(target) {
 /** Takes the place of the page one is on, which one does not come back to. */
 export const instead = target => { history.replaceState(history.state, '', '#' + target); return render(); };
 /** The pages of the menu are where one starts from. */
-const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[0] === target.split('?')[0]) || /^\/catalogo(\/(autori|editori|generi|raccolte|collane|archivi))?$/.test(target.split('?')[0]));
+const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[0] === target.split('?')[0]) || /^\/catalogo(\/(autori|editori|generi|raccolte|collane|archivi|desideri))?$/.test(target.split('?')[0]));
 /** Where a page belongs, for who has opened it directly. */
 function above(target) {
   const [path, qs] = target.split('?'), look = path.startsWith('/catalogo') || path.startsWith('/scheda'), whose = ['autore', 'editore', 'genere'].find(k => new URLSearchParams(qs).get(k));
@@ -245,7 +249,7 @@ export async function render() {
   const target = location.hash.slice(1) || '/';
   if (books.dirty() && target !== here && !await books.leave()) { history.replaceState({ n: place }, '', '#' + here); return; }
   // who may only look finds nothing else, also by writing the address
-  if (inside.looks && !looks(target.split('?')[0])) return void instead('/catalogo');
+  if (!allowed(target.split('?')[0])) return void instead(inside.lends && target.startsWith('/libro/') ? target.replace(/^\/libro\/(\d+).*/, '/scheda/$1') : '/catalogo');
   step(target);
   const same = here?.split('?')[0] === target.split('?')[0], before = here;
   here = target;
@@ -281,7 +285,7 @@ export async function render() {
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';
   // not `autofocus`, which a browser may follow late; and never away from who is already writing
   if (!same && !$('#trova')?.contains(document.activeElement) && !el.contains(document.activeElement)) { ($('[data-primo]', el) ?? $('#main')).focus({ preventScroll: true }); }
-  if (!inside.looks) late().catch(() => {});
+  if (!inside.looks || inside.lends) late().catch(() => {});
   if (front) get('/parts').then(r => { parts = r; if (me === shown) sections(path); }).catch(() => {});
 }
 export const go = p => { if (location.hash === '#' + p) render(); else location.hash = p; };
@@ -312,7 +316,9 @@ async function letIn() {
 }
 async function start() {
   const s = await letIn();
-  inside.is = !!s.rete; inside.looks = s.rete === 'guarda';
+  inside.is = !!s.rete; inside.lends = s.rete === 'presta'; inside.looks = inside.lends || s.rete === 'guarda'; inside.name = s.persona ?? '';
+  if (inside.lends) last.gestione = '/prestiti';
+  document.documentElement.classList.toggle('presta', inside.lends);
   document.documentElement.classList.toggle('fuori', inside.is);
   window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {

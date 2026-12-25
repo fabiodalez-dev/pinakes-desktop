@@ -46,6 +46,7 @@ mod print;
 pub mod markdown;
 pub mod diary;
 pub mod reading;
+pub mod readers;
 mod near;
 
 use serde_json::{json, Value};
@@ -124,6 +125,8 @@ pub enum Reply {
 pub struct App {
     pub(crate) dir: PathBuf,
     db: Mutex<rusqlite::Connection>,
+    /// Whose eyes the connection has: changed only by who holds it.
+    eyes: Mutex<readers::Who>,
     /// One whole copy or restore at a time: they share their temporary files.
     files: Mutex<()>,
     /// The day whose first change has already been seen.
@@ -148,10 +151,18 @@ impl App {
     pub fn with(dir: &Path, web: Box<dyn scrape::Fetch>) -> Res<App> {
         std::fs::create_dir_all(dir.join("copertine"))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default() })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), eyes: Mutex::new(readers::ALL), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default() })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
-        self.db.lock().unwrap_or_else(|p| p.into_inner())
+        let c = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let mut eyes = self.eyes.lock().unwrap_or_else(|p| p.into_inner());
+        // better no answer than the library as somebody else sees it
+        let who = readers::wanted(&c).expect("who is asking");
+        if *eyes != who {
+            readers::see(&c, who).expect("the library as this person sees it");
+            *eyes = who;
+        }
+        c
     }
     pub(crate) fn files(&self) -> MutexGuard<'_, ()> {
         self.files.lock().unwrap_or_else(|p| p.into_inner())
@@ -173,7 +184,14 @@ impl App {
             self.log(&format!("no copy of the day: {} {}", e.msg, e.data));
         }
     }
+    /// What is asked at the computer of the library, by whoever said they are sitting there.
     pub fn handle(&self, r: Req) -> Reply {
+        // a picture is the same for everybody, and does not wait for whoever is using the library
+        let who = if r.path.contains("/covers/") { readers::OWNER } else { readers::here(self) };
+        self.handle_as(who, r)
+    }
+    pub(crate) fn handle_as(&self, who: readers::Who, r: Req) -> Reply {
+        let _eyes = readers::As::new(who);
         let run = || {
             if r.method != "GET" && r.path != "/api/scan" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
             routes::route(self, &r)

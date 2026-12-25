@@ -406,3 +406,101 @@ fn how_somebody_reads_is_not_for_guests() {
     let m = invited(&app, 18541, true);
     assert_eq!(m.get(&format!("/api/books/{b}/diary")).1["sedute"][0]["pagine"], 20);
 }
+
+fn named(app: &App, port: u16, person: &Value) -> Phone {
+    let c = ask(app, "POST", "/api/net/invite", json!({ "lettore": person["id"] }))["codici"][0]["url"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
+    let p = Phone::enter(port, json!({ "codice": c })).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(Phone::enter(port, json!({ "codice": c })).err().unwrap().0, 403, "a link opens once");
+    p
+}
+
+#[test]
+fn a_person_does_from_their_phone_what_they_were_told_they_may() {
+    let (app, _dir) = library(18551);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let new = |b: Value| ask(&app, "POST", "/api/books", b)["id"].clone();
+    let a = new(json!({ "titolo": "Per tutti", "rating": 5, "private_comment": "Mio", "prezzo": 10, "tag": ["Mio tag"] }));
+    let hidden = new(json!({ "titolo": "Solo per grandi" }));
+    let film = new(json!({ "titolo": "Un film", "tipo_media": "dvd", "classificazione_eta": "VM18" }));
+    let tagged = new(json!({ "titolo": "Con il tag", "tag": ["Riservati"] }));
+    let tag = ask(&app, "GET", "/api/tags", Value::Null)["items"].as_array().unwrap().iter().find(|t| t["nome"] == "Riservati").unwrap()["id"].clone();
+    let child = ask(&app, "POST", "/api/readers", json!({ "nome": "Leo", "eta": 12, "tag": [tag] }));
+    ask(&app, "PUT", &format!("/api/books/{hidden}/hidden"), json!({ "lettori": [child["id"]] }));
+    ask(&app, "POST", "/api/loans", json!({ "libro_id": hidden, "persona": "Marta" }));
+    let p = named(&app, 18551, &child);
+    assert!(p.get("/api/settings").1["rete"] == "guarda" && p.get("/api/settings").1["persona"] == "Leo");
+    // what is kept from them is nowhere: not in the lists, not by its number, not in the figures, not as a picture
+    let l = p.get("/api/books").1;
+    assert!(l["total"] == 1 && l["items"][0]["titolo"] == "Per tutti", "{l}");
+    assert!(l["items"][0]["rating"].is_null() && !l.to_string().contains("Mio") && !l.to_string().contains("prezzo"), "{l}");
+    assert_eq!(p.get("/api/overview").1["totali"]["libri"], 1);
+    assert!(p.get("/api/stats").1["totali"]["libri"] == 1 && p.get("/api/stats").1["totali"]["valore"].is_null());
+    for b in [&hidden, &film, &tagged] {
+        for u in [format!("/api/books/{b}"), format!("/api/books/{b}/diary"), format!("/api/covers/{b}")] { assert_eq!(p.get(&u).0, 404, "{u}"); }
+        for (m, u) in [("POST", format!("/api/books/{b}/readings")), ("PUT", format!("/api/books/{b}")), ("PUT", format!("/api/books/{b}/wish"))] { assert_eq!(p.send(m, &u, json!({ "fine": "2025-01-01" }).clone()).0 / 100, 4, "{m} {u}"); }
+    }
+    // their own reading they write, and it is theirs alone
+    assert_eq!(p.send("PUT", &format!("/api/books/{a}"), json!({ "rating": 3, "stato_lettura": "in_lettura", "private_comment": "Di Leo" })).0, 200);
+    assert_eq!(p.send("POST", &format!("/api/books/{a}/notes"), json!({ "testo": "Che bello" })).0, 201);
+    assert!(p.get(&format!("/api/books/{a}")).1["private_comment"] == "Di Leo" && p.get(&format!("/api/books/{a}/diary")).1["appunti"][0]["testo"] == "Che bello");
+    let mine = ask(&app, "GET", &format!("/api/books/{a}"), Value::Null);
+    assert!(mine["rating"] == 5 && mine["private_comment"] == "Mio", "{mine}");
+    // and nothing else, even hidden among what they may
+    for (m, u, b) in [("PUT", format!("/api/books/{a}"), json!({ "rating": 3, "titolo": "Altro" })), ("DELETE", format!("/api/books/{a}"), Value::Null), ("GET", "/api/readers".into(), Value::Null), ("PUT", "/api/readers/now".into(), json!({ "id": null })),
+        ("PUT", format!("/api/books/{a}/hidden"), json!({ "lettori": [] })), ("GET", "/api/people".into(), Value::Null), ("POST", "/api/loans".into(), json!({ "libro_id": a, "persona": "X" })), ("PUT", format!("/api/readers/{}", child["id"]), json!({ "livello": "gestisce" }))] {
+        assert_eq!(p.send(m, &u, b).0, 403, "{m} {u}");
+    }
+    // a wish is all they add
+    let (s, w, _) = p.send("POST", "/api/books", json!({ "titolo": "Un sogno", "is_desiderata": 0, "prezzo": 3, "posizione_id": 1 }));
+    assert!(s == 201 && w["is_desiderata"] == 1, "{w}");
+    assert!(p.get("/api/books?desiderata=1").1["total"] == 1 && ask(&app, "GET", "/api/books?desiderata=casa", Value::Null)["total"] == 1 && ask(&app, "GET", "/api/books?desiderata=1", Value::Null)["total"] == 0);
+    assert!(ask(&app, "GET", &format!("/api/books/{}", w["id"]), Value::Null)["prezzo"].is_null());
+    // the same person may lend from now on, on the phone they already have
+    ask(&app, "PUT", &format!("/api/readers/{}", child["id"]), json!({ "livello": "presta" }));
+    assert_eq!(p.get("/api/settings").1["rete"], "presta");
+    let (s, v, _) = p.send("POST", "/api/loans", json!({ "libro_id": a, "persona": "Marta" }));
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(p.send("POST", "/api/loans", json!({ "libro_id": tagged, "persona": "Marta" })).0, 404);
+    let loans = p.get("/api/loans").1;
+    assert!(loans["items"].as_array().unwrap().len() == 1 && loans["items"][0]["persona"] == "Marta", "{loans}");
+    let other = ask(&app, "GET", "/api/loans", Value::Null)["items"].as_array().unwrap().iter().find(|x| x["libro_id"] == hidden).unwrap()["id"].clone();
+    assert_eq!(p.send("POST", &format!("/api/loans/{other}/return"), json!({})).0, 404);
+    assert_eq!(p.send("POST", &format!("/api/loans/{}/return", v["id"]), json!({})).0, 200);
+    assert_eq!(p.send("DELETE", &format!("/api/loans/{}", v["id"]), Value::Null).0, 403, "it is history");
+    let wrong = p.send("POST", "/api/loans", json!({ "libro_id": a, "persona": "Sbagliata" })).1["id"].clone();
+    assert_eq!(p.send("DELETE", &format!("/api/loans/{wrong}"), Value::Null).0, 200);
+    assert_eq!(p.send("PUT", &format!("/api/books/{a}"), json!({ "titolo": "Altro" })).0, 403);
+    // who may change everything sees everything, still with votes of their own
+    ask(&app, "PUT", &format!("/api/readers/{}", child["id"]), json!({ "livello": "gestisce" }));
+    assert!(p.get("/api/books?desiderata=0").1["total"] == 4 && p.get(&format!("/api/books/{a}")).1["rating"] == 3);
+    let (s, v, _) = p.send("POST", "/api/books", json!({ "titolo": "Portato da Leo", "rating": 4 }));
+    assert_eq!(s, 201, "{v}");
+    assert!(ask(&app, "GET", &format!("/api/books/{}", v["id"]), Value::Null)["rating"].is_null());
+    for (m, u) in [("GET", "/api/readers"), ("GET", "/api/backup"), ("PUT", "/api/net")] { assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}"); }
+    // sent away with the person
+    ask(&app, "DELETE", &format!("/api/readers/{}", child["id"]), Value::Null);
+    assert_eq!(p.get("/api/books").0, 401);
+    assert_eq!(ask(&app, "GET", "/api/net", Value::Null)["dispositivi"], json!([]));
+}
+
+#[test]
+fn the_link_of_one_does_not_spoil_the_link_of_another() {
+    let (app, _dir) = library(18552);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let person = |n: &str| ask(&app, "POST", "/api/readers", json!({ "nome": n }));
+    let (a, b) = (person("Anna"), person("Bruno"));
+    let link = |w: &Value| { let v = ask(&app, "POST", "/api/net/invite", json!({ "lettore": w["id"], "giorno": true })); assert_eq!(v["minuti"], 1440); v["codici"][0]["url"].as_str().unwrap().rsplit('/').next().unwrap().to_string() };
+    let (first, two, again) = (link(&a), link(&b), link(&a));
+    // the code of a device comes and goes without touching them
+    invited(&app, 18552, false);
+    ask(&app, "DELETE", "/api/net/invite", Value::Null);
+    assert_eq!(Phone::enter(18552, json!({ "codice": first })).err().unwrap().0, 403, "a new link for the same person takes the place of the old one");
+    let name = |c: &str| Phone::enter(18552, json!({ "codice": c })).ok().unwrap().get("/api/settings").1["persona"].clone();
+    assert!(name(&two) == "Bruno" && name(&again) == "Anna");
+    // a person of a library put back from elsewhere is not somebody else with the same number
+    let p = { let c = link(&a); Phone::enter(18552, json!({ "codice": c })).ok().unwrap() };
+    app.db().execute("UPDATE lettori SET codice = 'altro' WHERE nome = 'Anna'", []).unwrap();
+    assert_eq!(p.get("/api/books").0, 401);
+}

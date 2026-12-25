@@ -512,7 +512,7 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     if let Some(Value::Object(x)) = extra {
         let mut all = old.as_ref().and_then(|o| o["extra"].as_object().cloned()).unwrap_or_default();
         all.extend(x);
-        c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
+        c.execute("UPDATE main.libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
     if let Some(Loan { who, from, due, back }) = &r.loan {
         let same: i64 = c.query_row("SELECT count(*) FROM prestiti x LEFT JOIN persone pe ON pe.id = x.persona_id WHERE x.libro_id = ?1 AND (lower(x.persona) = lower(?2) OR pe.chiave = ?5) AND (?3 IS NULL OR x.data_prestito = ?4)", params![id, who, from, from, crate::people::key(who)], |r| r.get(0))?;
@@ -954,11 +954,12 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
 
 /// Puts `src` in place of the library in use, which is copied first. What belongs to this computer stays.
 pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
+    let _all = crate::readers::As::new(crate::readers::ALL);
     let mut c = app.db();
     let before = copies::make(app, &c, "ripristino")?;
-    let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
+    let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE {}", of_here()), &[])?;
     rusqlite::backup::Backup::new(src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
-    c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS})"), [])?;
+    c.execute(&format!("DELETE FROM impostazioni WHERE {}", of_here()), [])?;
     for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
     let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     Ok(json!({ "libri": n, "copia_precedente": before }))
@@ -966,7 +967,9 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora'";
+/// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
+pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%')") }
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

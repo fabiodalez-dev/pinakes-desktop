@@ -123,7 +123,7 @@ fn stands(c: &Connection, copy: i64, first: bool) -> Res<Where> {
     Ok(c.query_row(if first { "SELECT l.posizione_id, l.posizione_progressiva FROM libri l JOIN copie k ON k.libro_id = l.id WHERE k.id = ?" } else { "SELECT posizione_id, NULL FROM copie WHERE id = ?" }, [copy], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 fn put(c: &Connection, book: i64, copy: i64, first: bool, (shelf, n): Where) -> Res<()> {
-    if first { c.execute("UPDATE libri SET posizione_id = ?, posizione_progressiva = ?, updated_at = datetime('now') WHERE id = ?", params![shelf, n, book])?; }
+    if first { c.execute("UPDATE main.libri SET posizione_id = ?, posizione_progressiva = ?, updated_at = datetime('now') WHERE id = ?", params![shelf, n, book])?; }
     else { c.execute("UPDATE copie SET posizione_id = ? WHERE id = ?", params![shelf, copy])?; }
     Ok(())
 }

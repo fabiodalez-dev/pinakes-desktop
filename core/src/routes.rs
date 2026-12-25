@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, authors, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, authors, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 26] = [crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 27] = ["nome_lettore", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 /// How the pages look: what each choice may be. Nothing chosen is the empty word.
@@ -72,7 +72,7 @@ fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
     let old = catalog::get(&app.db(), id)?;
     let name = format!("{id}-{}.{ext}", chrono::Utc::now().timestamp_micros());
     std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
-    let saved = tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", params![name, id])?));
+    let saved = tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", params![name, id])?));
     if !matches!(saved, Ok(1)) {
         drop_covers(app, &[&json!(name)]);
         saved?;
@@ -414,7 +414,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("DELETE", ["books", id, "cover"]) => {
             let b = catalog::get(&app.db(), num(id)?)?;
-            tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [num(id)?])?))?;
+            tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = NULL WHERE id = ?", [num(id)?])?))?;
             drop_covers(app, &[&b["copertina"]]);
             ok(catalog::get(&app.db(), num(id)?)?)
         }
@@ -444,10 +444,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let only = p.get(1).map(|i| num(i)).transpose()?;
             copies::make(app, &app.db(), "cestino")?;
             let gone = tx(app, |c| {
-                let mut x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
+                let mut x = catalog::rows(c, "SELECT id, copertina FROM main.libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
                 for b in &mut x {
                     b["foto"] = json!(catalog::rows(c, "SELECT file FROM foto WHERE libro_id = ?1 UNION ALL SELECT file FROM allegati WHERE libro_id = ?1", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?);
-                    c.execute("DELETE FROM libri WHERE id = ?", [b["id"].as_i64()])?;
+                    c.execute("DELETE FROM main.libri WHERE id = ?", [b["id"].as_i64()])?;
                 }
                 Ok(x)
             })?;
@@ -483,9 +483,29 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["goal", year]) => {
             let (year, n) = (num(year)?, r.json()?["n"].as_i64().unwrap_or(0).clamp(0, 9999));
             if !(1900..=2999).contains(&year) { return Err(not_found()); }
-            tx(app, |c| if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [format!("obiettivo_{year}")])?; Ok(()) } else { db::set_setting(c, &format!("obiettivo_{year}"), &n.to_string()) })?;
+            let k = readers::mine(&format!("obiettivo_{year}"));
+            tx(app, |c| if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [&k])?; Ok(()) } else { db::set_setting(c, &k, &n.to_string()) })?;
             ok(json!({}))
         }
+        // ---- the people of the house
+        ("GET", ["readers"]) => { let v = json!({ "items": readers::list(&app.db())?, "ora": readers::id() }); ok(v) }
+        ("POST", ["readers"]) => { let b = r.json()?; let id = tx(app, |c| readers::save(c, None, &b))?; Ok(Reply::Json(201, readers::get(&app.db(), id)?)) }
+        ("PUT", ["readers", "now"]) => {
+            let who = r.json()?["id"].as_i64();
+            tx(app, |c| { let k = who.map(|i| readers::get(c, i)).transpose()?; db::set_setting(c, readers::NOW, k.as_ref().and_then(|k| k["codice"].as_str()).unwrap_or("")) })?;
+            ok(json!({}))
+        }
+        ("PUT", ["readers", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::save(c, Some(id), &b))?; ok(readers::get(&app.db(), id)?) }
+        ("DELETE", ["readers", id]) => {
+            let id = num(id)?;
+            copies::make(app, &app.db(), "eliminazione")?;
+            let code = tx(app, |c| readers::delete(c, id))?;
+            crate::home::forget(app, &code)?;
+            ok(json!({}))
+        }
+        ("GET", ["books", id, "hidden"]) => ok(json!({ "items": readers::hidden(&app.db(), num(id)?)? })),
+        ("PUT", ["books", id, "hidden"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::hide(c, &[id], &list_of(&b, "lettori")))?; ok(json!({})) }
+        ("PUT", ["books", id, "wish"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::wish(c, id, b["desidera"] == true))?; ok(catalog::get(&app.db(), id)?) }
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the library on the phones at home

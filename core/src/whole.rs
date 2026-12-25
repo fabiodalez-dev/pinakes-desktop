@@ -1,6 +1,6 @@
 //! The whole library as one JSON file, there and back. Which tables and columns there are is read from the library
 //! itself, so that what is added to it tomorrow is in the file by itself: see `docs/json.md`.
-use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, re, scrape, App, Error, Reply, Res};
+use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, readers, re, scrape, App, Error, Reply, Res};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -51,6 +51,7 @@ fn tables(c: &Connection) -> Res<Vec<Table>> {
 // ---- out ---------------------------------------------------------------------
 
 pub fn export(app: &App, pictures: bool) -> Res<Reply> {
+    let _all = readers::As::new(readers::ALL);
     let c = app.db();
     let mut out = vec![];
     let head = json!({ "formato": NAME, "versione": FORMAT, "schema": db::VERSION, "programma": env!("CARGO_PKG_VERSION"), "quando": catalog::today() });
@@ -59,7 +60,7 @@ pub fn export(app: &App, pictures: bool) -> Res<Reply> {
     for (i, t) in tables(&c)?.iter().enumerate() {
         write!(out, "{}\n{}: [", if i > 0 { "," } else { "" }, json!(t.name))?;
         let cols: Vec<String> = t.cols.iter().filter(|x| !derived(&t.name, x)).map(|x| format!("\"{x}\"")).collect();
-        let only = if t.name == "impostazioni" { format!("WHERE chiave NOT IN ({})", exchange::KEYS) } else { String::new() };
+        let only = if t.name == "impostazioni" { format!("WHERE NOT {}", exchange::of_here()) } else { String::new() };
         for (i, r) in catalog::rows(&c, &format!("SELECT {} FROM \"{}\" {only}", cols.join(", "), t.name), &[])?.iter().enumerate() { write!(out, "{}\n{r}", if i > 0 { "," } else { "" })?; }
         write!(out, "]")?;
     }
@@ -122,7 +123,7 @@ fn read(v: &Value) -> Res<(Connection, Vec<String>)> {
     if let Some(t) = c.query_row("SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1", [], |r| r.get::<_, String>(0)).optional()? {
         return Err(Error::new(422, "Il file contiene un dato che la biblioteca non accetta.").with(json!({ "tabella": t, "detail": "foreign key" })));
     }
-    c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({})", exchange::KEYS), [])?;
+    c.execute(&format!("DELETE FROM impostazioni WHERE {}", exchange::of_here()), [])?;
     // a number once used is not given to another item
     for (t, n) in v["numeri"].as_object().into_iter().flatten() { c.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", params![n.as_i64().unwrap_or(0).clamp(0, 1 << 52), t])?; }
     // whoever writes the file by hand may say how many copies there are and nothing else
@@ -161,6 +162,7 @@ impl Pictures<'_> {
 /// Takes in a file. In an empty library it comes back as it was; in one with something in it, what is new is added and
 /// what is there stays as it is. Without `run` nothing changes, and the answer says what would.
 pub fn import(app: &App, bytes: &[u8], run: bool) -> Res<Value> {
+    let _all = readers::As::new(readers::ALL);
     let _one = app.files();
     if bytes.len() > LARGEST { return Err(Error::new(413, "Il file è troppo grande.")); }
     let v: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).map_err(|_| odd())?;
@@ -190,7 +192,7 @@ fn fill(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
     for t in tables(src)? { new.insert(t.name.clone(), json!(src.query_row(&format!("SELECT count(*) FROM \"{}\"", t.name), [], |r| r.get::<_, i64>(0))?)); }
     if run {
         for n in copies::covers_of(src)? { pics.put(&n, &n)?; }
-        let mine = catalog::rows(&app.db(), &format!("SELECT chiave, valore FROM impostazioni WHERE chiave NOT IN ({})", exchange::KEYS), &[])?;
+        let mine = catalog::rows(&app.db(), &format!("SELECT chiave, valore FROM impostazioni WHERE NOT {}", exchange::of_here()), &[])?;
         exchange::replace(app, src)?;
         // what the file does not say stays as it was chosen here
         for x in mine { app.db().execute("INSERT OR IGNORE INTO impostazioni (chiave, valore) VALUES (?, ?)", params![x["chiave"].as_str(), x["valore"].as_str()])?; }

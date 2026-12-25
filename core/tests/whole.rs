@@ -12,7 +12,7 @@ fn tables(l: &Lib) -> Vec<String> {
 }
 /// Every row of every table, as it is in the file of the library.
 fn all(l: &Lib) -> BTreeMap<String, Vec<String>> {
-    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM \"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
+    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM main.\"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
 }
 /// Says which row is not the same, not all of them.
 fn same(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>) {
@@ -69,6 +69,14 @@ fn rich() -> Lib {
     l.0.db().execute("INSERT INTO valutazioni (libro_id, fonte, valore, scala, voti, letto_il) VALUES (?, 'imdb', 7.7, 10, 5, '2025-01-01')", [b]).unwrap();
     l.0.db().execute("INSERT INTO libri_collane (libro_id, collana_id, numero_serie) SELECT ?, id, '9' FROM collane", [b]).unwrap();
     catalog::reindex(&l.0.db(), b).unwrap();
+    // somebody else at home, with a diary of their own and something they do not see
+    let tag = l.get("/api/tags")["items"][0]["id"].clone();
+    let anna = l.post("/api/readers", json!({ "nome": "Anna", "livello": "presta", "eta": 14, "tag": [tag] }))["id"].clone();
+    l.put(&format!("/api/books/{b}/hidden"), json!({ "lettori": [anna] }));
+    l.put("/api/readers/now", json!({ "id": anna }));
+    l.put(&format!("/api/books/{a}"), json!({ "rating": 2, "private_comment": "Di Anna" }));
+    l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2021-01-01", "fine": "2021-02-01", "voto": 1.5 }));
+    l.put("/api/readers/now", json!({ "id": null }));
     l.put("/api/settings", json!({ "nome": "Casa mia", "giorni_prestito": "20", "discogs_token": "SEGRETO1", "europeana_key": "SEGRETO2", "custom_url": "https://segreto3.example.org" }));
     l
 }

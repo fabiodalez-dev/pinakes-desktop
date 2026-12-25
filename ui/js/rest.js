@@ -3,6 +3,7 @@ import { tagForm, tagName } from './mine.js';
 import { join } from './names.js';
 import { genreTabs } from './genres.js';
 import { homeBox } from './home.js';
+import { readersBox } from './readers.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
 import { complete, exportDialog, length, shelfGrid, UNDER } from './books.js';
@@ -14,7 +15,7 @@ import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js
 const status = l => l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`;
 /** What was written about a loan, under the person. */
 const about = l => [l.note, l.stato_uscita && t('Uscito: {s}', { s: l.stato_uscita }), l.stato_rientro && t('Rientrato: {s}', { s: l.stato_rientro }), l.nota_rientro].filter(Boolean);
-export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a>${l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}</td>` : ''}<td>${l.persona_id ? h`<a href="#/persone/${l.persona_id}">${l.persona}</a>` : l.persona}${!title && l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a>${l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}</td>` : ''}<td>${l.persona_id ? h`<a href="#/persone/${l.persona_id}">${l.persona}</a>` : l.persona}${!title && l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-solo data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
 export const LATER = days => new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 export const loanDays = async () => +(await get('/settings')).giorni_prestito || 30;
 /** How it came back: after the fact, so that giving a book back stays one click. */
@@ -22,7 +23,7 @@ export async function backDialog(l, then = render) {
   const r = await ask({
     title: t('Com’è tornato?'), body: h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro ?? l.stato_uscita, { sugg: 1 })}${field('nota_rientro', t('Nota'), l.nota_rientro, { area: 1 })}${photoField(t('Foto al rientro'))}`,
     ready: d => suggestCondition($('[name=stato_rientro]', d)),
-    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto.files], { prestito: l.id, momento: 'rientro' }); },
+    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto?.files ?? []], { prestito: l.id, momento: 'rientro' }); },
   });
   if (r) { toast(t('Salvato.')); then(r); }
 }
@@ -33,7 +34,7 @@ async function loanDialog(l) {
     body: h`${open ? h`${field('persona', t('A chi'), l.persona, { attrs: 'required' })}<div class="griglia">${field('data_prestito', t('Dal'), l.data_prestito, { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), l.data_scadenza, { type: 'date', help: h`<button type="button" class="link" data-proroga>${t('Altri {n} giorni da oggi', { n: days })}</button>` })}</div>` : h`<p>${l.persona}, ${day(l.data_prestito)} – ${day(l.data_restituzione)}</p>`}
       ${copyChoice(b, l.copia_id)}${field('contatto', t('Contatto'), l.contatto)}${field('stato_uscita', t('Condizioni all’uscita'), l.stato_uscita, { sugg: 1 })}${open ? '' : h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro, { sugg: 1 })}${field('nota_rientro', t('Nota al rientro'), l.nota_rientro)}`}${field('note', t('Note'), l.note, { area: 1 })}${photoField(open ? t('Foto all’uscita') : t('Foto al rientro'))}`,
     ready: d => { $$('[name=stato_uscita],[name=stato_rientro]', d).forEach(suggestCondition); $('[data-proroga]', d)?.addEventListener('click', () => { $('[name=data_scadenza]', d).value = LATER(days); }); },
-    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto.files], { prestito: l.id, momento: open ? 'uscita' : 'rientro' }); },
+    submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto?.files ?? []], { prestito: l.id, momento: open ? 'uscita' : 'rientro' }); },
   });
 }
 export function wireLoans(el) {
@@ -66,7 +67,7 @@ export async function lendDialog(b, copia) {
       if (!id) throw new Error(t('Scegli un libro.'));
       const l = await api('POST', '/loans', { ...v, libro_id: id }); toast(t('Prestito registrato.'));
       // the loan is made: a picture that does not arrive says so and does not ask for it again
-      await sendPhotos(id, [...f.foto.files], { prestito: l.id, momento: 'uscita' });
+      await sendPhotos(id, [...f.foto?.files ?? []], { prestito: l.id, momento: 'uscita' });
     },
   });
 }
@@ -302,13 +303,14 @@ export async function settings(el) {
         ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un tuo server, come il plugin API Book Scraper di Pinakes web. Lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Al posto di {isbn} metto il codice. Se non c’è, lo aggiungo in fondo come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('La mando nell’intestazione X-API-Key. Lasciala vuota se il server non la chiede.'), attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
       ${switches((s.servizi_spenti || '').split(','))}</fieldset>
     <button class="b p">${t('Salva')}</button></form>
+    <section class="blocco" id="casa"></section>
     <section class="blocco" id="rete"></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   lookBox($('#aspetto', el), s);
-  homeBox($('#rete', el)).catch(fail);
+  homeBox($('#rete', el)).catch(fail); readersBox($('#casa', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself
   $('#agg', el).onclick = async e => {
