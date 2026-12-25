@@ -455,7 +455,7 @@ pub fn find(c: &Connection, r: &Row) -> Res<Option<i64>> {
     Ok(None)
 }
 
-fn genre(c: &Connection, name: &str) -> Res<i64> {
+pub(crate) fn genre(c: &Connection, name: &str) -> Res<i64> {
     let n = text::collapse(name).to_lowercase();
     if let Some(id) = c.prepare_cached("SELECT id FROM generi WHERE nome = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1")?.query_row([text::collapse(name)], |r| r.get(0)).optional()? { return Ok(id); }
     let all = catalog::rows(c, "SELECT id, nome FROM generi ORDER BY parent_id IS NOT NULL, id", &[])?;
@@ -859,7 +859,7 @@ pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
-    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
+    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     let own = if files { own_files(&rusqlite::Connection::open(&db.0)?)? } else { vec![] };
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
@@ -959,7 +959,7 @@ pub fn restore_within(app: &App, mut from: impl Read + Seek, limit: u64) -> Res<
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
         for n in names {
-            let (whole, any) = (archives::is_file(&n), attachments::is_file(&n));
+            let (whole, any) = (archives::is_file(&n) || crate::emeroteca::is_file(&n), attachments::is_file(&n));
             let most = if whole || any { archives::LARGEST as u64 } else { COVER }.min(left);
             let mut img = vec![];
             z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(most + 1).read_to_end(&mut img)?;
@@ -1001,7 +1001,7 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
     // a file made by others must not point outside the folder of the covers
     for (t, col) in copies::PICTURES {
         for x in catalog::rows(c, &format!("SELECT id, {col} AS n FROM {t} WHERE {col} IS NOT NULL"), &[])? {
-            if x["n"].as_str().is_some_and(|n| match t { "archivio_file" => archives::is_file(n), "allegati" => attachments::is_file(n), _ => safe_name(n) }) { continue; }
+            if x["n"].as_str().is_some_and(|n| match t { "archivio_file" => archives::is_file(n), "allegati" => attachments::is_file(n), _ if col == "pdf" => crate::emeroteca::is_file(n), _ => safe_name(n) }) { continue; }
             let id = [x["id"].as_i64()];
             // a row that is nothing but its picture goes with it
             if c.execute(&format!("UPDATE {t} SET {col} = NULL WHERE id = ?"), id).is_err() { c.execute(&format!("DELETE FROM {t} WHERE id = ?"), id)?; }
@@ -1012,6 +1012,7 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
     // nor hold genres that stand under one another in a ring
     let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
     c.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
+    crate::emeroteca::mend(c)?;
     crate::places::mend(c)
 }
 

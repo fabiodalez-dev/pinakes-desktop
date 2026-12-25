@@ -65,7 +65,7 @@ export async function pictureDialog(b, d) {
     body: h`<canvas class="mostra" role="img" aria-label="${t('Anteprima dell’immagine')}"></canvas>
       <div class="griglia">${field('formato', t('Misura'), 'quadrata', { options: [['quadrata', t('Quadrata, 1080 × 1080')], ['verticale', t('Verticale, 1080 × 1920')], ['orizzontale', t('Orizzontale, 1200 × 630')]] })}${quotes.length ? field('citazione', t('Citazione'), '', { options: [['', t('Nessuna')], ...quotes.map(n => [n.id, n.testo.length > 60 ? n.testo.slice(0, 60) + '…' : n.testo])] }) : ''}</div>
       <div class="spunte">${cover ? checkbox('copertina', t('Copertina'), true) : ''}${b.rating ? checkbox('voto', t('Voto'), true) : ''}${when ? checkbox('date', t('Date'), true) : ''}</div>
-      <p>${t('La salvi o la copi tu: non mando niente a nessuno.')} <button type="button" class="link" data-copia>${t('Copia l’immagine')}</button></p><p role="status" class="sr"></p>`,
+      <p>${t('L’immagine si salva o si copia: non viene inviata a nessuno.')} <button type="button" class="link" data-copia>${t('Copia l’immagine')}</button></p><p role="status" class="sr"></p>`,
     ready: w => {
       const f = $('form', w), v = f.elements;
       k = $('canvas', w);
@@ -78,10 +78,10 @@ export async function pictureDialog(b, d) {
         const say = $('[role=status]', w); say.classList.remove('sr');
         // the picture is promised, not awaited: a WebKit window lets one copy only in the moment of the click
         try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob() })]); say.textContent = t('Immagine copiata.'); }
-        catch { say.textContent = t('Qui non riesco a copiare un’immagine: salvala.'); }
+        catch { say.textContent = t('Copia dell’immagine non disponibile su questo dispositivo: usa Salva.'); }
       };
     },
-    submit: async () => { if (!await savePicture(await blob(), name)) throw new Error(t('Non ho salvato niente.')); },
+    submit: async () => { if (!await savePicture(await blob(), name)) throw new Error(t('Nessuna modifica salvata.')); },
   })) toast(t('Immagine salvata.'));
 }
 
@@ -110,6 +110,6 @@ export async function cardDialog(b) {
       const f = $('form', w), v = f.elements, show = () => { v.testo.value = FORMS[v.formato.value](b, v.voto?.checked && b.rating, v.recensione?.checked && b.review); };
       f.addEventListener('change', show); show();
     },
-    submit: async (v, f) => { try { await navigator.clipboard.writeText(f.elements.testo.value); } catch { f.elements.testo.select(); if (!document.execCommand('copy')) throw new Error(t('Non riesco a copiare: seleziona il testo e copialo tu.')); } },
+    submit: async (v, f) => { try { await navigator.clipboard.writeText(f.elements.testo.value); } catch { f.elements.testo.select(); if (!document.execCommand('copy')) throw new Error(t('Copia non riuscita: seleziona il testo e copialo manualmente.')); } },
   })) toast(t('Scheda copiata.'));
 }

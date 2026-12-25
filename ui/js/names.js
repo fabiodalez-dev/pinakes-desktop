@@ -5,7 +5,7 @@ import { genreOf } from './genres.js';
 import { outside } from './services.js';
 import { askWikipedia, origin } from './authors.js';
 
-const KIND = { autori: ['authors', 'Autori', 'autore', 'Chi ha scritto, tradotto, illustrato o inciso quello che hai.'], editori: ['publishers', 'Editori', 'editore', 'Case editrici, etichette e distributori di quello che hai.'] };
+const KIND = { autori: ['authors', 'Autori', 'autore', 'Autori, traduttori, illustratori e interpreti della collezione.'], editori: ['publishers', 'Editori', 'editore', 'Case editrici, etichette e distributori della collezione.'] };
 const looking = () => location.hash.startsWith('#/catalogo/');
 const called = (k, x) => k === 'autori' ? shown(x) : x.nome;
 // written by hand a date may be only a year, or anything else
@@ -29,7 +29,7 @@ async function remove(k, l) {
 }
 /** Several names of the same person or house become one. */
 export const join = (kind, l, label) => ask({
-  title: t('Unisci'), ok: t('Unisci'), body: h`<p>${t('I libri passano tutti alla voce che scegli; le altre spariscono.')}</p>${field('tieni', t('Voce da tenere'), l[0].id, { options: l.map(x => [x.id, `${label(x)} (${x.libri})`]) })}`,
+  title: t('Unisci'), ok: t('Unisci'), body: h`<p>${t('Tutti i libri passano alla voce scelta; le altre vengono eliminate.')}</p>${field('tieni', t('Voce da tenere'), l[0].id, { options: l.map(x => [x.id, `${label(x)} (${x.libri})`]) })}`,
   submit: v => api('POST', `/${kind}/merge`, { tieni: +v.tieni, altri: l.map(x => x.id).filter(i => i !== +v.tieni) }),
 }).then(o => { if (o) { toast(t('Voci unite.')); render(); } });
 

@@ -63,7 +63,7 @@ export async function replaceDialog(ids) {
     const named = v.campo !== 'titolo';
     const done = await ask({
       title: t('Modifiche: {n}', { n: count(r.cambiati.length) }), ok: t('Sostituisci'),
-      body: h`<p>${t('Togli la spunta a quelle che non vuoi. Prima di cambiare faccio una copia della biblioteca.')}</p>
+      body: h`<p>${t('Togli la spunta alle modifiche da escludere. Prima di applicarle viene creata una copia della biblioteca.')}</p>
         ${r.errori.length ? h`<p class="avviso male">${t('Non riusciti: {n}', { n: r.errori.length })}. ${r.errori[0].titolo}: ${t(r.errori[0].errore)}</p>` : ''}
         <div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th>${named ? h`<th>${t('Titolo')}</th>` : ''}<th>${t('Prima')}</th><th>${t('Dopo')}</th></tr></thead><tbody>${r.cambiati.map(c => h`<tr><td><input type="checkbox" data-id="${c.id}" checked aria-label="${t('Seleziona')} ${c.titolo}"></td>${named ? h`<td>${c.titolo}</td>` : ''}<td class="testo">${c.prima}</td><td class="testo">${c.dopo || t('Niente')}</td></tr>`)}</tbody></table></div>`,
       ready: d => {

@@ -13,7 +13,7 @@ export async function tagDialog(ids, now) {
   const { items } = await get('/tags');
   return ask({
     title: now ? t('Tag') : t('Tag degli elementi scelti'),
-    body: h`${now || !items.length ? '' : field('cosa', t('Che cosa faccio'), 'metti', { options: [['metti', t('Metto i tag segnati')], ['togli', t('Tolgo i tag segnati')]] })}${items.length ? h`<div class="spunte">${items.map(x => h`<label class="check"><input type="checkbox" name="t${x.id}" ${now?.some(y => y.id === x.id) ? h`checked` : ''}> ${tagName(x)}</label>`)}</div>` : ''}${field('nuovo', t('Un tag nuovo'), '', { attrs: 'maxlength="60"' })}`,
+    body: h`${now || !items.length ? '' : field('cosa', t('Azione'), 'metti', { options: [['metti', t('Aggiungi i tag selezionati')], ['togli', t('Rimuovi i tag selezionati')]] })}${items.length ? h`<div class="spunte">${items.map(x => h`<label class="check"><input type="checkbox" name="t${x.id}" ${now?.some(y => y.id === x.id) ? h`checked` : ''}> ${tagName(x)}</label>`)}</div>` : ''}${field('nuovo', t('Un tag nuovo'), '', { attrs: 'maxlength="60"' })}`,
     submit: async v => {
       const on = items.filter(x => v['t' + x.id]).map(x => x.id), fresh = v.nuovo.trim();
       if (now) return api('PUT', `/books/${ids[0]}/tags`, { tag: [...on, ...(fresh ? [fresh] : [])] });

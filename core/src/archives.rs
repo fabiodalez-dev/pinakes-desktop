@@ -350,7 +350,7 @@ pub(crate) fn safe_title(name: &str, or: &str) -> String {
 
 pub fn attach(app: &App, unit: i64, name: &str, bytes: &[u8]) -> Res<Value> {
     if bytes.len() > LARGEST { return Err(Error::new(413, "Il file supera i 100 MB.")); }
-    let (ext, mime) = file_kind(bytes).ok_or_else(|| Error::new(422, "Non riconosco questo file: accetto immagini, PDF, audio e video."))?;
+    let (ext, mime) = file_kind(bytes).ok_or_else(|| Error::new(422, "Formato non supportato. Sono ammessi immagini, PDF, audio e video."))?;
     row(&app.db(), &UNITS, unit)?;
     let file = keep(app, &format!("a{unit}"), ext, bytes)?;
     let c = app.db();

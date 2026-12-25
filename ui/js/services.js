@@ -26,7 +26,7 @@ export const links = b => h`<div class="chips">${b.collegamenti.map(l => outside
 export function elsewhere(b, s) {
   const film = b.tipo_media === 'dvd', disc = b.tipo_media === 'disco', off = (s.servizi_spenti || '').split(',');
   const set = (text, link) => h`<p>${text} <a href="#/impostazioni">${link}</a></p>`;
-  return h`${film ? h`<section class="blocco" id="critica"><h2>${t('Voti degli altri')}</h2>${votes(b)}${!s.omdb_key || off.includes('omdb') ? (b.valutazioni.length ? '' : set(t('Con una chiave gratuita di OMDb leggo i voti di IMDb, Rotten Tomatoes e Metacritic.'), t('Aggiungi la chiave'))) : h`<div class="azioni"><button class="b" id="voti">${icon('rete')}${b.valutazioni.length ? t('Aggiorna i voti') : t('Leggi i voti')}</button></div>`}</section>` : ''}
+  return h`${film ? h`<section class="blocco" id="critica"><h2>${t('Voti degli altri')}</h2>${votes(b)}${!s.omdb_key || off.includes('omdb') ? (b.valutazioni.length ? '' : set(t('Con una chiave gratuita di OMDb la scheda mostra i voti di IMDb, Rotten Tomatoes e Metacritic.'), t('Aggiungi la chiave'))) : h`<div class="azioni"><button class="b" id="voti">${icon('rete')}${b.valutazioni.length ? t('Aggiorna i voti') : t('Leggi i voti')}</button></div>`}</section>` : ''}
     ${disc ? h`<section class="blocco" id="mercato"><h2>${t('Su Discogs')}</h2>${!s.discogs_token || off.includes('discogs') ? set(t('Con il token di Discogs vedi quanto vale e quanti lo cercano.'), t('Aggiungi il token')) : h`<div aria-live="polite"><p>${t('Voto di chi lo possiede, copie in vendita e prezzi suggeriti.')}</p></div><div class="azioni"><button class="b" id="quanto">${icon('rete')}${t('Guarda quanto vale')}</button></div>`}</section>` : ''}
     ${b.collegamenti.length ? h`<section class="blocco" id="altrove"><h2>${t('Su altri siti')}</h2>${links(b)}</section>` : ''}`;
 }
@@ -50,7 +50,7 @@ export function wireElsewhere(el, b, redraw) {
 }
 
 /** The fields of the form for the numbers elsewhere. One with something in it is never hidden. */
-export const numberFields = b => h`<fieldset id="numeri"><legend>${t('Su altri siti')}</legend><p>${t('Incolla l’indirizzo della pagina: ne tengo solo il numero.')}<span data-isbn hidden> ${t('Goodreads, WorldCat, LibraryThing e Google Books li trovo già dall’ISBN: scrivili solo se portano altrove.')}</span></p><div class="griglia">${Object.entries(SITES).map(([k, [name, , ph]]) => field('id_' + k, name, b.identificatori?.[k], { ph, attrs: 'autocomplete="off" spellcheck="false"' }))}</div></fieldset>`;
+export const numberFields = b => h`<fieldset id="numeri"><legend>${t('Su altri siti')}</legend><p>${t('Incolla l’indirizzo della pagina: viene salvato solo il numero.')}<span data-isbn hidden> ${t('I collegamenti a Goodreads, WorldCat, LibraryThing e Google Books si creano dall’ISBN: compila questi campi solo per usare un altro indirizzo.')}</span></p><div class="griglia">${Object.entries(SITES).map(([k, [name, , ph]]) => field('id_' + k, name, b.identificatori?.[k], { ph, attrs: 'autocomplete="off" spellcheck="false"' }))}</div></fieldset>`;
 export function showNumbers(form, kind) {
   let any = false;
   for (const [k, [, of]] of Object.entries(SITES)) { const i = form.elements['id_' + k], on = of.split(' ').includes(kind) || !!i.value; i.closest('.f').hidden = !on; any ||= on; }
@@ -72,12 +72,12 @@ const GROUPS = [
   ['Fumetti', WHY.fumetti, [['comicvine', 'Comic Vine']]],
   [WHY.schermo, WHY.film, [['tmdb', 'TMDB'], ['wikidata', 'Wikidata, Wikipedia'], ['omdb', 'OMDb']]],
 ];
-export const switches = off => h`<h2>${t('A chi chiedo')}</h2><p>${t('Quelli che togli non vengono mai interrogati. Discogs, Google Books, TMDB, OMDb, Comic Vine ed Europeana rispondono solo con la tua chiave.')}</p><div class="fonti">${GROUPS.map(([k, what, all]) => h`<div role="group" aria-label="${t(k)}"><h3>${t(k)}</h3><p>${t(what)}</p>${all.map(([id, name]) => h`<label class="check"><input type="checkbox" data-servizio="${id}" ${off.includes(id) ? '' : h`checked`}> ${name}</label>`)}</div>`)}</div>`;
+export const switches = off => h`<h2>${t('Servizi interrogati')}</h2><p>${t('Quelli che togli non vengono mai interrogati. Discogs, Google Books, TMDB, OMDb, Comic Vine ed Europeana rispondono solo con la tua chiave.')}</p><div class="fonti">${GROUPS.map(([k, what, all]) => h`<div role="group" aria-label="${t(k)}"><h3>${t(k)}</h3><p>${t(what)}</p>${all.map(([id, name]) => h`<label class="check"><input type="checkbox" data-servizio="${id}" ${off.includes(id) ? '' : h`checked`}> ${name}</label>`)}</div>`)}</div>`;
 export const turnedOff = form => $$('[data-servizio]', form).filter(i => !i.checked).map(i => i.dataset.servizio).join(',');
 export const credits = () => h`<section class="blocco" id="crediti"><h2>${t('Fonti e crediti')}</h2><p><img src="tmdb.svg" alt="TMDB" width="150" height="20"></p><p>${t('Questo prodotto usa l’API di TMDB ma non è approvato né certificato da TMDB.')}</p><p>${t('I voti dei film sono letti tramite OMDb (licenza CC BY-NC 4.0). IMDb, Rotten Tomatoes e Metacritic sono marchi dei rispettivi proprietari: questo programma non è affiliato a nessuno di loro.')}</p><p>${t('Questo programma usa l’API di Discogs ma non è affiliato, sponsorizzato né approvato da Discogs.')}</p><p>${t('I dati dei fumetti vengono da Comic Vine, che non ha nulla a che fare con questo programma.')}</p></section>`;
 
 // ---- the account on Discogs ------------------------------------------------
-export const discogsBox = s => h`<section class="sez" id="discogs"><div class="riquadro"><h2>${t('Porta qui la tua collezione di Discogs')}</h2>${s.discogs_token && !(s.servizi_spenti || '').split(',').includes('discogs') ? h`<p>${t('Leggo i dischi e la lista dei desideri del tuo account. Quello che hai scritto tu qui non cambia.')}</p><div aria-live="polite"><button class="b p" id="conto">${t('Leggi il mio account')}</button></div>` : h`<p>${t('Serve il token di Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>`}</div></section>`;
+export const discogsBox = s => h`<section class="sez" id="discogs"><div class="riquadro"><h2>${t('Porta qui la tua collezione di Discogs')}</h2>${s.discogs_token && !(s.servizi_spenti || '').split(',').includes('discogs') ? h`<p>${t('Importa i dischi e la lista dei desideri del tuo account. I dati già inseriti qui non vengono modificati.')}</p><div aria-live="polite"><button class="b p" id="conto">${t('Leggi il mio account')}</button></div>` : h`<p>${t('Serve il token di Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>`}</div></section>`;
 export function wireDiscogs(el, complete) {
   const box = $('#discogs div div', el);
   if (!box) return;
@@ -96,7 +96,7 @@ export function wireDiscogs(el, complete) {
   /** Page after page; stopped or interrupted, it goes on from where it was. */
   async function bring(j) {
     let stop = false;
-    put(box, h`<p role="status">${t('Importo i dischi…')}</p><progress aria-label="${t('Importo i dischi…')}"></progress><br><button class="b">${t('Ferma')}</button>`);
+    put(box, h`<p role="status">${t('Importazione dei dischi…')}</p><progress aria-label="${t('Importazione dei dischi…')}"></progress><br><button class="b">${t('Ferma')}</button>`);
     $('button', box).onclick = e => { stop = true; e.currentTarget.disabled = true; };
     let broken = null;
     while (j.what.length && !stop && box.isConnected) {

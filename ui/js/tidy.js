@@ -11,13 +11,13 @@ export async function tidy(el) {
   const line = (n, name, why, act) => n ? h`<article class="riquadro compito"><b>${count(n)}</b><div><h2>${name}</h2><p>${why}</p></div>${act}</article>` : '';
   const open = f => h`<a class="b" href="#/libri?${f}=1">${t('Vedi quali')}</a>`;
   const list = [
-    line(o.da_ricontrollare, t('Edizioni da ricontrollare'), t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.'), open('da_ricontrollare')),
-    line(o.incompleti, t('Schede da completare'), t('Manca la copertina, l’autore, l’editore, l’anno o la descrizione: li cerco nei cataloghi.'), h`<button class="b p" id="completa">${icon('rete')}${t('Completa i dati')}</button>`),
-    line(o.recenti, t('Già cercate da poco'), t('I cataloghi non avevano altro da dire. Le riprovo da solo dopo un mese.'), h`<button class="b" id="ancora">${t('Riprova adesso')}</button>`),
+    line(o.da_ricontrollare, t('Edizioni da ricontrollare'), t('Più edizioni hanno lo stesso titolo e manca un codice: controlla che quella trovata sia la tua.'), open('da_ricontrollare')),
+    line(o.incompleti, t('Schede da completare'), t('Schede senza copertina, autore, editore, anno o descrizione, da completare con i cataloghi.'), h`<button class="b p" id="completa">${icon('rete')}${t('Completa i dati')}</button>`),
+    line(o.recenti, t('Già cercate da poco'), t('I cataloghi non hanno altri dati. Un nuovo tentativo automatico avviene dopo un mese.'), h`<button class="b" id="ancora">${t('Riprova adesso')}</button>`),
     line(o.senza_copertina, t('Senza copertina'), t('Dalla scheda puoi usare un’immagine tua o un indirizzo.'), open('senza_copertina')),
     line(o.senza_posizione, t('Senza una posizione'), t('Selezionali e assegna la mensola a tutti insieme.'), open('senza_posizione')),
   ].filter(Boolean);
-  put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Quello che manca alla tua biblioteca, una cosa alla volta.')}</p></div><div class="azioni"><button class="b" id="sost">${t('Trova e sostituisci')}</button></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Doppioni, copertine e dati mancanti nella biblioteca.')}</p></div><div class="azioni"><button class="b" id="sost">${t('Trova e sostituisci')}</button></div></div>
     ${list.length || o.doppioni ? h`<div class="compiti">${list}</div>` : h`<div class="vuoto"><h2>${t('È tutto in ordine')}</h2><p>${t('Nessun doppione, nessun dato mancante.')}</p><a class="b" href="#/catalogo">${t('Catalogo')}</a></div>`}
     ${o.doppioni ? h`<section class="sez" id="doppioni"><h2>${t('Doppioni probabili: {n}', { n: count(o.doppioni) })}</h2><p>${t('Stesso titolo e stesso autore. Unendoli, la scheda che tieni prende quello che le manca, i prestiti e le letture delle altre, che finiscono nel cestino.')}</p>
       ${o.gruppi.map((g, i) => h`<article class="doppi" data-g="${i}"><ul>${g.map(b => h`<li>${cover(b)}<div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p><p>${[b.editori[0]?.nome, b.anno_pubblicazione, b.isbn13, b.posizione, b.is_desiderata ? t('Desiderato') : ''].filter(Boolean).join(' · ')}</p></div></li>`)}</ul>
@@ -84,14 +84,14 @@ function search(r, draw) {
 
 export async function batch(el) {
   const { items: shelves } = await get('/shelves');
-  put(el, h`<div class="testa"><div><h1>${t('Aggiungi a raffica')}</h1><p>${t('Leggi un codice dopo l’altro con il lettore, o scrivili premendo Invio: li cerco e li aggiungo mentre continui.')}</p></div><a class="b" href="#/aggiungi">${t('Uno alla volta')}</a></div>
+  put(el, h`<div class="testa"><div><h1>${t('Aggiungi a raffica')}</h1><p>${t('Leggi i codici in sequenza con il lettore, o scrivili e premi Invio. La ricerca e l’aggiunta avvengono in secondo piano.')}</p></div><a class="b" href="#/aggiungi">${t('Uno alla volta')}</a></div>
     <form class="barra" id="raffica"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice')}</span><input name="q" data-primo autocomplete="off" inputmode="numeric" placeholder="${t('ISBN o codice a barre')}"></label>${scanButton('molti')}<button class="b p">${t('Aggiungi')}</button></form>
-    <p><label class="b">${icon('foto')}<span>${t('Da fotografie')}</span><input type="file" class="sr" id="foto-codici" accept="image/*" multiple></label> ${t('Puoi anche trascinarle qui: aggiungo ogni codice che ci trovo.')}</p>
+    <p><label class="b">${icon('foto')}<span>${t('Da fotografie')}</span><input type="file" class="sr" id="foto-codici" accept="image/*" multiple></label> ${t('Puoi anche trascinarle qui: tutti i codici trovati vengono aggiunti.')}</p>
     <div class="griglia raffica">${field('posizione_id', t('Mettili in'), kept.posizione_id, { options: [['', t('Nessuna posizione')], ...shelves.map(s => [s.id, shelf(s)])] })}${field('stato_lettura', t('Lettura'), kept.stato_lettura, { options: Object.entries(statesOf('libro')).map(([k, l]) => [k, t(l)]) })}</div>
-    <details class="blocco" id="elenco"><summary><h2>${t('Incolla un elenco di codici')}</h2></summary><form>${field('testo', t('Elenco'), '', { area: 1, attrs: 'rows="6" maxlength="1000000" spellcheck="false"', help: t('Va bene in qualsiasi forma: uno per riga o separati da virgole, con o senza trattini, anche in mezzo ad altre parole.') })}<button class="b">${t('Controlla l’elenco')}</button></form><div aria-live="polite"></div></details>
+    <details class="blocco" id="elenco"><summary><h2>${t('Incolla un elenco di codici')}</h2></summary><form>${field('testo', t('Elenco'), '', { area: 1, attrs: 'rows="6" maxlength="1000000" spellcheck="false"', help: t('Uno per riga o separati da virgole, con o senza trattini. I codici sono riconosciuti anche all’interno di un testo.') })}<button class="b">${t('Controlla l’elenco')}</button></form><div aria-live="polite"></div></details>
     <p id="conto" role="status"></p><ul class="letti" id="letti"></ul>`);
   const f = $('#raffica', el), list = $('#letti', el);
-  const SAY = { cerco: t('Cerco…'), ok: t('Aggiunto'), avevi: t('Ce l’hai già'), ignoto: t('Nessun catalogo lo conosce'), errore: t('Non riuscito') };
+  const SAY = { cerco: t('Ricerca in corso…'), ok: t('Aggiunto'), avevi: t('Ce l’hai già'), ignoto: t('Nessun catalogo lo conosce'), errore: t('Non riuscito') };
   const draw = () => {
     // a page left behind draws nothing: the one that takes its place reads the same list
     const box = $('#letti'), sum = $('#conto');
@@ -117,7 +117,7 @@ export async function batch(el) {
   };
   const from = all => { if (!all.length) return toast(t('Nessun codice nelle foto. Prova più da vicino, con le barre a fuoco.'), true); toast(t('Codici trovati: {n}', { n: all.length })); all.filter(c => /^\d{8,14}$/.test(c)).forEach(c => enqueue(c, draw)); };
   dropPhotos(el, from);
-  $('#foto-codici', el).onchange = async e => { const l = [...e.target.files]; e.target.value = ''; toast(t('Cerco i codici nella foto…')); try { from(await inPhotos(l)); } catch (x) { fail(x); } };
+  $('#foto-codici', el).onchange = async e => { const l = [...e.target.files]; e.target.value = ''; toast(t('Ricerca dei codici nella foto…')); try { from(await inPhotos(l)); } catch (x) { fail(x); } };
   const paste = $('#elenco form', el), told = $('#elenco form + div', el);
   paste.onsubmit = async e => {
     e.preventDefault();
@@ -129,8 +129,8 @@ export async function batch(el) {
       items.forEach(x => { if (x.stato === 'nuovo' && had(x.codice)) x.stato = 'ripetuto'; });
       const of = s => items.filter(x => x.stato === s), fresh = of('nuovo');
       const part = (s, name, bad, one) => { const l = of(s); return l.length ? h`<details class="avviso ${bad ? 'male' : ''}" ${bad ? h`open` : ''}><summary>${name.replace('{n}', count(l.length))}</summary><ul>${l.slice(0, 200).map(x => h`<li>${one(x)}</li>`)}</ul></details>` : ''; };
-      put(told, !items.length ? h`<p class="avviso male">${t('In questo testo non trovo nessun codice.')}</p>` : h`<p>${t('Codici trovati: {n}', { n: count(items.length) })}</p>
-        ${part('sbagliato', t('Sbagliati, che non aggiungo: {n}'), true, x => x.scritto)}${part('ripetuto', t('Ripetuti: {n}'), false, x => x.scritto)}${part('posseduto', t('Già in biblioteca: {n}'), false, x => h`${x.scritto}: <a href="#/libro/${x.libro.id}">${x.libro.titolo}</a>${x.libro.is_desiderata ? ` (${t('Desiderato')})` : ''}`)}
+      put(told, !items.length ? h`<p class="avviso male">${t('Nessun codice trovato in questo testo.')}</p>` : h`<p>${t('Codici trovati: {n}', { n: count(items.length) })}</p>
+        ${part('sbagliato', t('Non validi, non aggiunti: {n}'), true, x => x.scritto)}${part('ripetuto', t('Ripetuti: {n}'), false, x => x.scritto)}${part('posseduto', t('Già in biblioteca: {n}'), false, x => h`${x.scritto}: <a href="#/libro/${x.libro.id}">${x.libro.titolo}</a>${x.libro.is_desiderata ? ` (${t('Desiderato')})` : ''}`)}
         ${fresh.length ? h`<button type="button" class="b p">${t('Cerca e aggiungi: {n}', { n: count(fresh.length) })}</button>` : h`<p>${t('Non c’è niente di nuovo da aggiungere.')}</p>`}`);
       $('button', told)?.addEventListener('click', () => { put(told, ''); paste.reset(); $('#elenco', el).open = false; fresh.forEach(x => enqueue(x.codice, draw)); f.q.focus(); });
       $('button', told)?.focus();

@@ -6,7 +6,7 @@ test.describe.configure({ mode: 'serial' });
 test('ten codes read one after the other end up on the shelf, in order', async ({ app: page, lib }) => {
   await lib.api('POST', '/shelves', { scaffale: 'Ingresso' });
   await page.open('/aggiungi');
-  await page.getByRole('link', { name: 'Ne hai molti? Aggiungili a raffica' }).click();
+  await page.getByRole('link', { name: 'Aggiungi molti libri di seguito' }).click();
   await page.getByLabel('Mettili in').selectOption({ label: 'Ingresso' });
   const box = page.getByLabel('Codice', { exact: true });
   await expect(box).toBeFocused();

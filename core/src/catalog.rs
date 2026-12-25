@@ -190,7 +190,7 @@ pub fn named_id(c: &Connection, table: &str, name: &str) -> Res<i64> {
     Ok(c.last_insert_rowid())
 }
 
-fn id_or_name(c: &Connection, v: &Value, table: &str) -> Res<Option<i64>> {
+pub(crate) fn id_or_name(c: &Connection, v: &Value, table: &str) -> Res<Option<i64>> {
     if let Some(i) = v.as_i64() {
         return c.query_row(&format!("SELECT id FROM {table} WHERE id = ?"), [i], |r| r.get(0)).optional()?.map(Some)
             .ok_or_else(|| Error::new(422, "Elemento non trovato."));
@@ -980,6 +980,7 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
     };
     let id = id.unwrap_or_else(|| c.last_insert_rowid());
     reindex_where(c, if kind == "genres" { "WITH RECURSIVE sotto(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT id FROM libri WHERE genere_id IN (SELECT id FROM sotto)" } else { books_of(kind) }, id)?;
+    crate::emeroteca::touched(c, kind, id)?;
     Ok(id)
 }
 
@@ -993,6 +994,7 @@ pub fn entity_delete(c: &Connection, kind: &str, id: i64) -> Res<()> {
     if live > 0 && kind != "series" {
         return Err(Error::new(409, "Ci sono libri collegati: spostali o unisci questa voce a un'altra.").with(json!({ "libri": live })));
     }
+    if crate::emeroteca::used(c, kind, id)? > 0 { return Err(Error::new(409, "Voce collegata a testate o articoli dell’emeroteca: rimuovi i collegamenti o uniscila a un’altra.")); }
     if kind == "genres" && c.query_row("SELECT count(*) FROM generi WHERE parent_id = ?", [id], |r| r.get::<_, i64>(0))? > 0 {
         return Err(Error::new(409, "Il genere contiene sottogeneri: elimina o sposta prima quelli."));
     }
@@ -1098,6 +1100,7 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
                 c.execute(&format!("UPDATE autori SET {more} WHERE id = ?1 AND (SELECT coalesce({part}, '') <> '' FROM autori WHERE id = ?2)"), [o, keep])?;
             }
         }
+        crate::emeroteca::repoint(c, kind, keep, o)?;
         // what the kept record does not say is taken from the merged one
         if kind != "genres" {
             for col in cols.iter().filter(|x| !["nome", "tipo", "parent_id", "ordine"].contains(x)) {
@@ -1106,7 +1109,8 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
         }
         c.execute(&format!("DELETE FROM {t} WHERE id = ?"), [o])?;
     }
-    reindex_where(c, books_of(kind), keep)
+    reindex_where(c, books_of(kind), keep)?;
+    crate::emeroteca::touched(c, kind, keep)
 }
 
 // ---- order on the shelves --------------------------------------------------

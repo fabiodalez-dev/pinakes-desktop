@@ -155,6 +155,12 @@ fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), S
     if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
     show(&app, &format!("allegato-{id}"), &name, |f| f.write_all(&bytes))
 }
+/// The PDF of an issue (`p`) or of an article (`a`).
+#[tauri::command(async)]
+fn open_pdf(app: tauri::AppHandle, lib: Lib<'_>, what: String, id: i64) -> Result<(), String> {
+    let (name, bytes) = pinakes_core::emeroteca::read(&lib, &what, id).map_err(|e| e.msg)?;
+    show(&app, &format!("{}-{id}", if what == "a" { "articolo" } else { "fascicolo" }), &name, |f| f.write_all(&bytes))
+}
 /// A digital file, with the program this computer has for it: a copy of the ones kept here, the very file when it is only linked.
 #[tauri::command(async)]
 fn open_digital(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
@@ -255,7 +261,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_digital, choose_files, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -300,7 +306,7 @@ fn cannot_open(app: tauri::AppHandle, dir: std::path::PathBuf, e: Error) {
         app.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
         return;
     };
-    let text = format!("{text}\n\n{}", t("Posso rimettere l'ultima copia, del {d}. Il file danneggiato resta nella cartella.").replace("{d}", &when));
+    let text = format!("{text}\n\n{}", t("È possibile ripristinare l'ultima copia, del {d}. Il file danneggiato resta nella cartella.").replace("{d}", &when));
     let buttons = MessageDialogButtons::OkCancelCustom(t("Ripristina"), t("Esci"));
     let asked = app.clone();
     let answer = move |yes: bool| {
