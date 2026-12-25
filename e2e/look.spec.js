@@ -127,3 +127,16 @@ test('under a cover there is what one chose, and nothing at all when nothing is 
   expect(await below()).toEqual(['Giallo']);
   await lib.api('PUT', '/settings', { sotto_copertina: '' });
 });
+
+test('the bar of who browses keeps its search readable, and no page is wider than the window', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'La storia', autori: [{ nome: 'Elsa Morante' }], editori: ['Einaudi'], collana: 'Oscar', genere_id: 1 });
+  await lib.api('POST', '/collections', { nome: 'Mare', libri: [b.id] });
+  for (const width of [420, 768, 1024, 1280, 1500, 1800]) {
+    await app.setViewportSize({ width, height: 860 });
+    for (const to of ['/catalogo', `/scheda/${b.id}`]) {
+      await app.open('/catalogo/autori'); await app.open(to);
+      expect((await app.locator('#trova input').boundingBox()).width, `${to} at ${width}`).toBeGreaterThan(240);
+      expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${to} at ${width}`).toBeLessThanOrEqual(0);
+    }
+  }
+});
