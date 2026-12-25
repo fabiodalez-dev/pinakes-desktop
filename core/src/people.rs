@@ -106,6 +106,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<Vec<Value>> {
     for o in others.iter().filter(|o| **o != keep) {
         let (k, x) = (get(c, keep)?, get(c, *o)?);
         c.execute("UPDATE main.prestiti SET persona_id = ? WHERE persona_id = ?", [keep, *o])?;
+        c.execute("UPDATE main.richieste SET persona_id = ? WHERE persona_id = ?", [keep, *o])?;
         c.execute("INSERT OR IGNORE INTO persone_gruppi SELECT ?, gruppo_id FROM persone_gruppi WHERE persona_id = ?", [keep, *o])?;
         c.execute("DELETE FROM persone WHERE id = ?", [o])?;
         let both = |f: &str| joined(k[f].as_str(), x[f].as_str().unwrap_or(""));

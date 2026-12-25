@@ -5,6 +5,7 @@
 pub mod text;
 pub mod archives;
 pub mod authors;
+pub mod borrow;
 pub mod archive_xml;
 pub mod catalog;
 pub mod collections;

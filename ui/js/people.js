@@ -1,4 +1,5 @@
 // The people who borrow: the directory, the page of each one, and the desk where things go out and come back.
+import { linkDialog } from './requests.js';
 import { $, $$, api, ask, count, day, fail, faceUrl, field, get, h, icon, inside, put, suggest, sure, t, toast, upload } from './lib.js';
 import { go, render } from './app.js';
 import { labelDialog } from './books.js';
@@ -36,7 +37,7 @@ export async function people(el, _m, q) {
 export async function person(el, m) {
   const id = +m[1], [p, { items }] = await Promise.all([get(`/people/${id}`), get('/loans', { persona: id })]);
   const now = items.filter(l => !l.data_restituzione), past = items.filter(l => l.data_restituzione);
-  put(el, h`<div class="testa"><div class="barra">${face(p)}<div><h1>${p.nome}</h1><p>${p.codice}</p></div></div><div class="azioni"><a class="b p" href="#/banco?persona=${id}">${icon('mano')}${t('Presta')}</a><button class="b" id="mod">${icon('matita')}${t('Modifica')}</button><label class="b" data-solo>${icon('foto')}<span>${p.foto ? t('Cambia foto') : t('Aggiungi una foto')}</span><input type="file" class="sr" id="viso" accept="image/jpeg,image/png,image/webp,image/gif"></label>${p.foto ? h`<button class="b" data-solo id="senza">${t('Togli la foto')}</button>` : ''}<button class="b" data-solo id="tes">${icon('tag')}${t('Tessera')}</button>${items.length && !inside.is ? h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>` : ''}<button class="b d" data-solo id="canc">${icon('cestino')}${t('Elimina')}</button></div></div>
+  put(el, h`<div class="testa"><div class="barra">${face(p)}<div><h1>${p.nome}</h1><p>${p.codice}</p></div></div><div class="azioni"><a class="b p" href="#/banco?persona=${id}">${icon('mano')}${t('Presta')}</a><button class="b" id="mod">${icon('matita')}${t('Modifica')}</button><label class="b" data-solo>${icon('foto')}<span>${p.foto ? t('Cambia foto') : t('Aggiungi una foto')}</span><input type="file" class="sr" id="viso" accept="image/jpeg,image/png,image/webp,image/gif"></label>${p.foto ? h`<button class="b" data-solo id="senza">${t('Togli la foto')}</button>` : ''}${inside.is ? '' : h`<button class="b" id="pagina">${icon('telefono')}${t('La sua pagina')}</button>`}<button class="b" data-solo id="tes">${icon('tag')}${t('Tessera')}</button>${items.length && !inside.is ? h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>` : ''}<button class="b d" data-solo id="canc">${icon('cestino')}${t('Elimina')}</button></div></div>
     ${p.gruppi.length ? h`<div class="chips">${p.gruppi.map(g => h`<a class="chip" href="#/persone?gruppo=${encodeURIComponent(g)}">${g}</a>`)}</div>` : ''}
     ${p.contatti ? h`<section class="blocco"><h2>${t('Contatti')}</h2><p class="testo">${p.contatti}</p></section>` : ''}${p.nota ? h`<section class="blocco"><h2>${t('Nota')}</h2><p class="testo">${p.nota}</p></section>` : ''}
     <section class="blocco" id="adesso"><h2>${t('Ha adesso')}</h2>${now.length ? loanTable(now, true) : h`<p>${t('Niente.')}</p>`}</section>
@@ -45,6 +46,7 @@ export async function person(el, m) {
   $('#mod', el).onclick = async () => { if (await personDialog(p)) { toast(t('Salvato.')); render(); } };
   $('#viso', el).onchange = async e => { try { await upload(`/people/${id}/photo`, e.target.files[0]); render(); } catch (x) { fail(x); } };
   $('#senza', el)?.addEventListener('click', () => api('DELETE', `/people/${id}/photo`).then(render, fail));
+  $('#pagina', el)?.addEventListener('click', () => linkDialog(p));
   $('#tes', el).onclick = () => labelDialog({ tessere: true, ids: [id] });
   $('#storico', el)?.addEventListener('click', () => historyDialog({ persona: id }));
   $('#canc', el).onclick = async () => {

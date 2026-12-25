@@ -481,3 +481,6 @@ dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template
 /* what somebody who only lends may not do */
 .presta [data-solo]{display:none}
 @media(max-width:900px){#area{gap:10px}#lettore select{max-width:132px}#indietro span{display:none}#indietro{width:44px;padding:0;justify-content:center}#indietro svg{margin:0}}
+/* the page of who borrows, and what they ask on the page of the loans */
+.prestito{max-width:820px;width:100%;margin:0 auto}.prestito .letti,#richieste .letti{padding:0}.invito p+p,.invito .check{margin-top:12px}
+@media(max-width:560px){.prestito .letti li,#richieste .letti li{grid-template-columns:44px minmax(0,1fr);align-items:start;row-gap:10px}.prestito .letti li>:nth-child(3),#richieste .letti li>:nth-child(3){grid-column:2;justify-self:start}}

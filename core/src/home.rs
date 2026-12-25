@@ -1,6 +1,6 @@
 //! The library on the phones and tablets at home. Shut until the person opens it, and then only for the local network:
 //! who comes in looks at things, and changes them only from a device that was allowed to.
-use crate::{archives, db, readers::{self, Who}, App, Error, Reply, Req, Res};
+use crate::{archives, borrow, db, readers::{self, Who}, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
 use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
@@ -37,15 +37,15 @@ struct Door { port: u16, shut: Arc<AtomicBool> }
 struct Invite { code: String, manages: bool, reader: Option<String>, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
-fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
-fn random<const N: usize>() -> Res<[u8; N]> {
+pub(crate) fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub(crate) fn random<const N: usize>() -> Res<[u8; N]> {
     let mut b = [0; N];
     getrandom::fill(&mut b).map_err(|e| Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": e.to_string() })))?;
     Ok(b)
 }
-fn digest(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
-fn same(a: &str, b: &str) -> bool { a.as_bytes().ct_eq(b.as_bytes()).into() }
-fn now() -> String { chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string() }
+pub(crate) fn digest(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
+pub(crate) fn same(a: &str, b: &str) -> bool { a.as_bytes().ct_eq(b.as_bytes()).into() }
+pub(crate) fn now() -> String { chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string() }
 
 fn seal(password: &str) -> Res<String> {
     let salt = hex(&random::<16>()?);
@@ -78,6 +78,7 @@ pub fn attach(app: &Arc<App>, files: Files) {
         if let Err(e) = open(app) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
     }
 }
+pub(crate) fn is_open(app: &App) -> bool { lock(&app.home.open).is_some() }
 fn on(app: &App) -> bool { get(app, "rete_accesa") == "1" }
 fn get(app: &App, k: &str) -> String { db::setting(&app.db(), k).ok().flatten().unwrap_or_default() }
 fn port(app: &App) -> u16 { get(app, "rete_porta").parse().unwrap_or(PORT) }
@@ -191,6 +192,8 @@ fn qr(text: &str) -> Res<Value> {
     let d: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).filter(|(x, y)| q.get_module(*x, *y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
     Ok(json!({ "url": text, "lato": n, "disegno": d }))
 }
+/// A page of this computer as every address of it, each to be read with a phone.
+pub(crate) fn codes(app: &App, page: &str) -> Res<Vec<Value>> { let port = port(app); addresses().iter().map(|i| qr(&format!("http://{i}:{port}/{page}"))).collect() }
 fn name(s: &str) -> String { crate::text::collapse(s).chars().filter(|c| !c.is_control()).take(60).collect() }
 fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
 
@@ -231,8 +234,7 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 all.retain(|i| i.reader != reader && i.until > Instant::now());
                 all.push(Invite { code: code.clone(), manages: reader.is_none() && b["gestisce"] == true, reader, until: Instant::now() + lasts });
             }
-            let port = port(app);
-            return Ok(json!({ "minuti": lasts.as_secs() / 60, "codici": addresses().iter().map(|i| qr(&format!("http://{i}:{port}/#/entra/{code}"))).collect::<Res<Vec<_>>>()? }));
+            return Ok(json!({ "minuti": lasts.as_secs() / 60, "codici": codes(app, &format!("#/entra/{code}"))? }));
         }
         // the ones sent to a person stay good until they are used, or until they end
         ("DELETE", ["invite"]) => lock(&app.home.invites).retain(|i| i.reader.is_some()),
@@ -281,12 +283,41 @@ fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
 fn kind_of(agent: &str) -> &'static str {
     ["iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"].into_iter().find(|k| agent.contains(k)).map_or("Browser", |k| if k == "Macintosh" { "Mac" } else { k })
 }
+fn waits(app: &App, from: IpAddr) -> Res<()> {
+    if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) { return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto.")); }
+    Ok(())
+}
+fn missed(app: &App, from: IpAddr) {
+    let mut all = lock(&app.home.wrong);
+    all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
+    let w = all.entry(from).or_insert((0, Instant::now()));
+    w.0 += 1;
+    w.1 = Instant::now() + Duration::from_secs(60 << w.0.saturating_sub(5).min(4));
+}
+/// Who borrows comes in with their link, and finds only what is of it: see borrow.rs. The code goes in a cookie
+/// that is sent to those addresses alone, so that it is in no address and in no log.
+fn borrower(app: &App, from: IpAddr, cookie: &str, r: Req) -> Out {
+    let enter = r.method == "POST" && r.path == "/api/borrower/enter";
+    let code = if enter { r.json().ok().and_then(|b| b["codice"].as_str().map(String::from)) } else { cookie.split(';').find_map(|c| c.trim().strip_prefix("prestito=")).map(String::from) };
+    if let Err(e) = waits(app, from) { return error(e); }
+    let Some(k) = code.as_deref().and_then(|c| borrow::known(app, c)) else {
+        if code.is_some() { missed(app, from); }
+        return say(401, json!({ "error": "Il collegamento non è più valido.", "data": { "lingua": get(app, "lingua"), "nome": get(app, "nome") } }));
+    };
+    if enter {
+        let mut o = say(200, json!({}));
+        o.more += &format!("Set-Cookie: prestito={}; Path=/api/borrower; Max-Age=34560000; HttpOnly; SameSite=Strict\r\n", code.unwrap_or_default());
+        return o;
+    }
+    match borrow::door(app, &k, r) {
+        Reply::Json(s, v) => say(s, v),
+        Reply::File { mime, bytes, .. } => Out { status: 200, mime, bytes, more: "Cache-Control: private, max-age=3600\r\n".into() },
+    }
+}
 /// The password, or the code of an invitation: gives the key the device keeps from now on.
 fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) -> Res<String> {
     let _one = lock(&app.home.busy);
-    if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) {
-        return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto."));
-    }
+    waits(app, from)?;
     let code = b["codice"].as_str().unwrap_or("");
     let good = if !code.is_empty() {
         let mut all = lock(&app.home.invites);
@@ -297,11 +328,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
         (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some((false, None))
     };
     let Some((manages, reader)) = good else {
-        let mut all = lock(&app.home.wrong);
-        all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
-        let w = all.entry(from).or_insert((0, Instant::now()));
-        w.0 += 1;
-        w.1 = Instant::now() + Duration::from_secs(60 << w.0.saturating_sub(5).min(4));
+        missed(app, from);
         return Err(Error::new(403, if code.is_empty() { "Password sbagliata." } else { "Questo codice non vale più: fanne un altro dal computer della biblioteca." }));
     };
     lock(&app.home.wrong).remove(&from);
@@ -387,7 +414,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
-        (_, ["readers", ..] | ["books", _, "hidden", ..]) => return no(),
+        (_, ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
         _ => {}
     }
     // from here on the library is as this person sees it
@@ -535,7 +562,8 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
                 let mut body = vec![];
                 r.by_ref().take(len).read_to_end(&mut body)?;
                 if (body.len() as u64) < len { return Ok(()); }
-                reply(app, from, h("user-agent"), guest, Req::new(method, url, body))
+                let r = Req::new(method, url, body);
+                if r.path == "/api/borrower" || r.path.starts_with("/api/borrower/") { borrower(app, from, h("cookie"), r) } else { reply(app, from, h("user-agent"), guest, r) }
             }
         } else if method != "GET" { say(405, json!({ "error": "Dati non validi." })) }
         else { page(app, url) };

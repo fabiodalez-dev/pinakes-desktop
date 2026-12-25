@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, authors, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -637,6 +637,11 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             drop_covers(app, &[&gone]);
             ok(json!({}))
         }
+        ("GET", ["people", id, "link"]) => ok(borrow::link(app, num(id)?)?),
+        ("POST", ["people", id, "link"]) => ok(borrow::make(app, num(id)?, &r.json()?)?),
+        ("DELETE", ["people", id, "link"]) => ok(borrow::close(app, num(id)?)?),
+        ("GET", ["requests"]) => ok(borrow::waiting(&app.db())?),
+        ("PUT", ["requests", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| borrow::answer(c, id, &b))?; ok(json!({})) }
         ("POST", ["people", id, "photo"]) => { let id = num(id)?; let old = people::face(app, id, &r.body)?; drop_covers(app, &[&old]); ok(people::get(&app.db(), id)?) }
         ("DELETE", ["people", id, "photo"]) => {
             let id = num(id)?;

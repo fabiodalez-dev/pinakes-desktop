@@ -4,6 +4,7 @@ import { join } from './names.js';
 import { genreTabs } from './genres.js';
 import { homeBox } from './home.js';
 import { readersBox } from './readers.js';
+import { requestsBox } from './requests.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
 import { complete, exportDialog, length, shelfGrid, UNDER } from './books.js';
@@ -85,8 +86,9 @@ export async function loans(el, _m, q) {
   const to = (stato, q) => '/prestiti?' + new URLSearchParams({ stato, ...(q ? { q } : {}) });
   put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('I libri che hai dato ad amici e parenti.')}</p></div><div class="azioni"><a class="b" href="#/banco">${icon('camera')}${t('Leggi i codici')}</a><a class="b" href="#/persone">${icon('gente')}${t('Persone')}</a>${inside.is ? '' : h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}<button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div></div>
     <div class="chips">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#${to(k, find)}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
-    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra i prestiti')}</span><input type="search" name="q" value="${find}" placeholder="${t('Persona, titolo o nota')}"></label></form>
+    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra i prestiti')}</span><input type="search" name="q" value="${find}" placeholder="${t('Persona, titolo o nota')}"></label></form><div id="chieste"></div>
     ${r.items.length ? loanTable(r.items, true) : h`<div class="vuoto"><h2>${find ? t('Nessun prestito corrisponde') : s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}`);
+  await requestsBox($('#chieste', el));
   $('#n', el).onclick = async () => { if (await lendDialog()) render(); };
   $('#storico', el)?.addEventListener('click', () => historyDialog());
   $('form', el).onsubmit = e => { e.preventDefault(); go(to(s, e.target.q.value.trim())); waitFocus('#main [type=search]'); };

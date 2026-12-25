@@ -193,6 +193,18 @@ CREATE INDEX prestiti_libro ON prestiti(libro_id);
 CREATE INDEX prestiti_persona ON prestiti(persona_id);
 -- a copy is with one person at a time
 CREATE UNIQUE INDEX prestiti_copia ON prestiti(copia_id) WHERE data_restituzione IS NULL;
+-- What somebody who borrows has asked from their own page: more time for a loan, or an item. `nome`: who asks without being
+-- one of the people above.
+CREATE TABLE richieste (
+  id INTEGER PRIMARY KEY, persona_id INTEGER REFERENCES persone(id) ON DELETE CASCADE, nome TEXT,
+  tipo TEXT NOT NULL CHECK (tipo IN ('proroga','prestito')), prestito_id INTEGER REFERENCES prestiti(id) ON DELETE CASCADE,
+  libro_id INTEGER REFERENCES libri(id) ON DELETE CASCADE, fino TEXT, testo TEXT,
+  stato TEXT NOT NULL DEFAULT 'aperta' CHECK (stato IN ('aperta','accolta','rifiutata')), risposta TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), chiusa TEXT
+);
+CREATE INDEX richieste_persona ON richieste(persona_id);
+CREATE INDEX richieste_libro ON richieste(libro_id);
+CREATE INDEX richieste_prestito ON richieste(prestito_id);
 -- The other people of the house. Who keeps the library is not one of them: what is theirs is in the item itself, and
 -- has no `lettore_id` in the tables below. `codice` is what a device at home is known by.
 CREATE TABLE lettori (

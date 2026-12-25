@@ -32,6 +32,7 @@ export async function homeBox(el) {
   await draw(await get('/net'));
 }
 
+export const qr = c => h`<svg viewBox="-3 -3 ${c.lato + 6} ${c.lato + 6}" shape-rendering="crispEdges" aria-hidden="true"><path d="${c.disegno}"/></svg>`;
 /** A link for one person, to read with their phone or to send: it opens once, within a day. */
 export async function inviteTo(p) {
   if (!(await get('/net')).aperta) { toast(t('Prima accendi la biblioteca sui telefoni di casa, qui sotto.'), true); $('#rete')?.scrollIntoView({ block: 'center' }); return; }
@@ -48,7 +49,7 @@ async function invite(p) {
   const pick = $('select', d); let codes = [], open = true;
   const show = () => {
     const c = codes[pick.value || 0]; if (!c) return;
-    put($('.qr', d), h`<svg viewBox="-3 -3 ${c.lato + 6} ${c.lato + 6}" shape-rendering="crispEdges" aria-hidden="true"><path d="${c.disegno}"/></svg>`);
+    put($('.qr', d), qr(c));
     $('.indirizzo', d).textContent = c.url;
   };
   const make = async () => {
