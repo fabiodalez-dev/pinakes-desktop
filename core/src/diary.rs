@@ -20,11 +20,11 @@ const LAST: &str = " ORDER BY (fine IS NULL AND abbandonata = 0) DESC, coalesce(
 
 /// After an item was saved: its state and its dates are those of its last reading, or begin another one.
 pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<()> {
-    type Now = (String, Option<String>, Option<String>, Option<i64>);
+    type Now = (String, Option<String>, Option<String>, Option<f64>);
     let (state, from, to, vote): Now = c.query_row("SELECT stato_lettura, date_started, date_read, rating FROM libri WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     let was = old.map(|o| o["stato_lettura"].as_str().unwrap_or("")).unwrap_or("da_leggere");
     let same = old.is_some_and(|o| was == state && o["date_started"].as_str() == from.as_deref() && o["date_read"].as_str() == to.as_deref());
-    if same && !(voted && old.is_some_and(|o| o["rating"].as_i64() != vote)) { return Ok(()); }
+    if same && !(voted && old.is_some_and(|o| o["rating"].as_f64() != vote)) { return Ok(()); }
     let last: Option<(i64, bool)> = c.query_row(&format!("SELECT id, fine IS NULL AND abbandonata = 0 FROM letture WHERE libro_id = ? {LAST}"), [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     if state == "da_leggere" {
         // begun by mistake: unless something was written about it, it never happened
@@ -46,7 +46,7 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
 
 /// After the diary changed: the item shows its last reading.
 pub fn show(c: &Connection, book: i64) -> Res<()> {
-    type Last = (Option<String>, Option<String>, bool, Option<i64>);
+    type Last = (Option<String>, Option<String>, bool, Option<f64>);
     let last: Option<Last> = c.query_row(&format!("SELECT inizio, fine, abbandonata, voto FROM letture WHERE libro_id = ? {LAST}"), [book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
     match last {
         Some((from, to, left, vote)) => {
@@ -79,10 +79,9 @@ pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
     let (from, to) = (when("inizio")?, when("fine")?);
     let left = if b.get("abbandonata").is_some() { yes(&b["abbandonata"]) } else { kept("abbandonata").is_some_and(yes) };
     let vote = match b.get("voto") {
-        None => kept("voto").and_then(|v| v.as_i64()),
-        Some(v) => v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n != 0),
+        None => kept("voto").and_then(|v| v.as_f64()),
+        Some(v) => catalog::vote(v, "voto")?,
     };
-    if vote.is_some_and(|n| !(1..=5).contains(&n)) { return Err(bad("La valutazione va da 1 a 5.", "voto")); }
     let note = if b.get("nota").is_some() { word(b, "nota") } else { kept("nota").and_then(|v| v.as_str()).map(String::from) };
     if from.is_none() && to.is_none() { return Err(bad("Scrivi quando l’hai iniziato o finito.", "fine")); }
     if let (Some(a), Some(z)) = (&from, &to) { if z < a { return Err(bad("La data di fine lettura precede quella di inizio.", "fine")); } }

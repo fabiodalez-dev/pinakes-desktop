@@ -204,7 +204,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     if let Some(p) = catalog::price(get("prezzo").unwrap_or(""))? { r.book.insert("prezzo".into(), json!(p)); }
     if c.get("is_desiderata").is_some_and(|s| yes(s)) { r.book.insert("is_desiderata".into(), json!(1)); }
     if let Some(n) = get("durata_minuti").and_then(|s| s.parse::<i64>().ok()).filter(|n| (1..10_000).contains(n)) { r.book.insert("durata_minuti".into(), json!(n)); }
-    if let Some(n) = get("rating").and_then(|s| s.replace(',', ".").parse::<f64>().ok()).filter(|n| (1.0..=5.0).contains(n)) { r.book.insert("rating".into(), json!(n as i64)); }
+    if let Some(n) = get("rating").and_then(|s| catalog::half(&s)) { r.book.insert("rating".into(), json!(n)); }
     for k in ["date_read", "date_started", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
     for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
@@ -329,7 +329,7 @@ pub fn librarything_row(c: &Cells, has_series: bool) -> Res<Row> {
     set("classificazione_dewey", json!(get("Dewey Decimal").filter(|d| crate::dewey::is_valid(d))));
     set("prezzo", json!(get("List Price").or(get("Purchase Price")).and_then(|p| catalog::price(p).ok().flatten())));
     set("value", json!(get("Value").and_then(|p| catalog::price(p).ok().flatten())));
-    set("rating", json!(get("Rating").and_then(|s| s.parse::<f64>().ok()).map(|n| n as i64).filter(|n| (1..=5).contains(n))));
+    set("rating", json!(get("Rating").and_then(|s| catalog::half(&s))));
     set("peso", json!(get("Weight").and_then(|w| re!(r"\d+(?:[.,]\d+)?").find(w).and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok()))));
     let round = |s: &str| re!(r"\d+\.\d+").replace_all(s, |m: &regex::Captures| format!("{}", (m[0].parse::<f64>().unwrap_or(0.0) * 100.0).round() / 100.0)).into_owned();
     let dim: Vec<String> = [("Height", "H"), ("Thickness", "T"), ("Length", "L")].iter().filter_map(|(h, l)| get(h).map(|v| format!("{l}: {}", round(v)))).collect();
@@ -707,6 +707,8 @@ fn web_bundle(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         let mut row = lt_out(c, b)?;
         // the number of a book on this computer is another book's number there
         row[0] = String::new();
+        // the web keeps whole stars and cuts what is left over: half a star alone would be lost
+        if let Some(n) = b["rating"].as_f64() { row[10] = format!("{}", n.floor().max(1.0)); }
         lt.push(row);
     }
     let q = r.query.iter().filter(|(k, _)| *k != "formato").map(|(k, v)| (k.clone(), v.clone())).collect();

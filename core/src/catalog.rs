@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 pub const ROLES: [&str; 6] = ["principale", "co-autore", "traduttore", "illustratore", "curatore", "colorista"];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Text, Int, Real, Bool, Date }
+enum Kind { Text, Int, Real, Bool, Date, Vote }
 use Kind::*;
 
 /// Columns a client may read and write directly.
@@ -18,7 +18,7 @@ const FIELDS: [(&str, Kind); 57] = [
     ("posizione_progressiva", Int), ("copie_totali", Int), ("is_desiderata", Bool), ("prezzo", Real), ("value", Real),
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
-    ("rating", Int), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
+    ("rating", Vote), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
     ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
     ("created_at", Text), ("updated_at", Text),
 ];
@@ -52,6 +52,24 @@ pub fn price(s: &str) -> Res<Option<f64>> {
     }
 }
 
+/// A vote as somebody gives it: from half a star to five, by halves. Nothing, or zero, is no vote.
+pub fn vote(v: &Value, k: &str) -> Res<Option<f64>> {
+    let n = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if text::trim(s).is_empty() => return Ok(None),
+        Value::String(s) => text::trim(s).replace(',', ".").parse().unwrap_or(-1.0),
+        v => v.as_f64().unwrap_or(-1.0),
+    };
+    if n == 0.0 { return Ok(None); }
+    if !(0.5..=5.0).contains(&n) || (n * 2.0).fract() != 0.0 { return Err(bad("La valutazione va da mezza stella a 5, di mezza in mezza.", k)); }
+    Ok(Some(n))
+}
+/// The vote of a file made elsewhere: quarters go to the nearest half, what is no vote is left out.
+pub fn half(s: &str) -> Option<f64> {
+    let n = text::trim(s).replace(',', ".").parse::<f64>().ok().filter(|n| (0.25..=5.0).contains(n))?;
+    Some((n * 2.0).round() / 2.0)
+}
+
 fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
     let s = match v {
         Value::Null => return Ok(if kind == Bool { Sql::Integer(0) } else { Sql::Null }),
@@ -70,6 +88,7 @@ fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
         Text => Sql::Text(s),
         Int => Sql::Integer(s.parse().map_err(|_| bad("Deve essere un numero intero.", k))?),
         Real => Sql::Real(price(&s).map_err(|e| Error { data: json!({ "field": k }), ..e })?.unwrap_or(0.0)),
+        Vote => vote(v, k)?.map_or(Sql::Null, Sql::Real),
         Bool => Sql::Integer((s == "1" || s == "true") as i64),
         Date if is_date(&s) => Sql::Text(s),
         Date => return Err(bad("Data non valida.", k)),
@@ -231,14 +250,6 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     if b.contains_key("tipo_media") || (id.is_none() && b.contains_key("formato")) {
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
         b.insert("tipo_media".into(), json!(media::resolve(&s("formato"), &s("tipo_media"))));
-    }
-    if let Some(r) = b.get("rating").filter(|r| !r.is_null() && *r != "") {
-        let n = r.as_i64().or_else(|| r.as_str().and_then(|s| s.parse().ok())).unwrap_or(-1);
-        if n == 0 {
-            b.insert("rating".into(), Value::Null);
-        } else if !(1..=5).contains(&n) {
-            return Err(bad("La valutazione va da 1 a 5.", "rating"));
-        }
     }
     if let Some(s) = b.get("stato_lettura").and_then(|v| v.as_str()) {
         if !["da_leggere", "in_lettura", "letto", "abbandonato"].contains(&s) {
@@ -515,7 +526,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
         // a series brings the ones inside it, a shelf also the second copies that stand there
         ("collana", "l.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM collane g JOIN t ON g.parent_id = t.id) SELECT x.id FROM libri x JOIN t ON t.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN t ON t.id = j.collana_id)"),
         ("posizione", "l.id IN (WITH x(p) AS (SELECT ?) SELECT id FROM libri, x WHERE posizione_id = p UNION SELECT libro_id FROM copie, x WHERE posizione_id = p)"),
-        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"), ("voto", "l.rating >= ?"),
+        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"),
         ("anno_da", "l.anno_pubblicazione >= ?"), ("anno_a", "l.anno_pubblicazione <= ?"),
         ("genere", "l.genere_id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)"),
     ] {
@@ -524,6 +535,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
             p.push(Sql::Integer(v));
         }
     }
+    if let Some(v) = vote(&json!(r.q("voto")), "voto")? { w.push("l.rating >= ?".into()); p.push(Sql::Real(v)); }
     for (k, sql) in [("stato", "l.stato_lettura = ?"), ("media", "l.tipo_media = ?")] {
         if !r.q(k).is_empty() {
             w.push(sql.into());

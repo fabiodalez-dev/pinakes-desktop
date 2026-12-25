@@ -1,5 +1,5 @@
 // The front page of the area to look at things: the covers in front, then the whole collection with every filter one click away.
-import { $, $$, api, by, count, cover, get, h, HOUSE, icon, inside, MAKER, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, get, h, HALVES, HOUSE, icon, inside, MAKER, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
 import { shelfGrid, table } from './books.js';
@@ -37,9 +37,9 @@ export async function catalogue(el, _m, q) {
   const SHORT = {
     posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
     anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione') }[media] ?? t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
-    voto: [t('Voto'), [5, 4, 3, 2, 1].map(n => [n, t('Almeno {n} stelle', { n })])],
+    voto: [t('Voto'), HALVES.map(n => [n, t('Almeno {n} stelle', { n: count(n) })])],
   };
-  const said = { ...name, voto: p.voto && t('Almeno {n} stelle', { n: p.voto }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
+  const said = { ...name, voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
   const rows = (k, list) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === p[k])}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
   const box = (k, label, list) => h`<details class="tendina" data-f="${k}"><summary class="${p[k] ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list) : ''}</ul></div></details>`;
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';

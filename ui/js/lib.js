@@ -82,8 +82,16 @@ export function waitFocus(where) {
 }
 export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
 const STAR = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.500 2.900 6.200 6.700.8-5 4.600 1.300 6.700L12 17.500l-5.900 3.300 1.300-6.700-5-4.600 6.700-.8z"/></svg>');
-export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}</button>`)}</div>`;
-export const rating = n => n ? h`<span class="voto" role="img" aria-label="${t('{n} su 5', { n })}">${'★'.repeat(n)}</span>` : '';
+/** The stars to press: the left half of one gives half of it, and so does the last button, for who has no mouse. */
+export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : i - 0.5 === n ? 'mezza' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}${i - 0.5 === n ? STAR : ''}</button>`)}<button type="button" data-mezza aria-pressed="${String(n % 1 > 0)}" aria-label="${t('Mezza stella in meno')}" title="${t('Mezza stella in meno')}">½</button></div>`;
+/** Hands `give` the vote pressed; the one already given is taken away. */
+export const wireStars = (el, now, give) => {
+  $$('[data-voto]', el).forEach(b => b.onclick = e => { const r = b.getBoundingClientRect(), n = +b.dataset.voto - (e.detail && e.clientX - r.left < r.width * 0.45 ? 0.5 : 0); give(n === now ? null : n); });
+  $$('[data-mezza]', el).forEach(b => b.onclick = () => give(!now ? 0.5 : now % 1 ? now + 0.5 : now - 0.5));
+};
+export const HALVES = [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5];
+export const starry = n => '★'.repeat(n) + (n % 1 ? '½' : '');
+export const rating = n => n ? h`<span class="voto" role="img" aria-label="${t('{n} su 5', { n: count(n) })}">${starry(n)}</span>` : '';
 
 export const people = (b, r) => b.autori.filter(a => a.ruolo === r);
 /** Pen name first, as Pinakes shows it. */

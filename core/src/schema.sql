@@ -47,7 +47,8 @@ CREATE TABLE libri (
   peso REAL, dimensioni TEXT,
   stato_lettura TEXT NOT NULL DEFAULT 'da_leggere' CHECK (stato_lettura IN ('da_leggere','in_lettura','letto','abbandonato')),
   date_started TEXT, date_read TEXT, pagina_corrente INTEGER,
-  rating INTEGER CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+  -- from half a star to five, by halves; a whole vote is kept as a whole number
+  rating NUMERIC CHECK (rating IS NULL OR (rating BETWEEN 0.5 AND 5 AND rating * 2 = CAST(rating * 2 AS INTEGER))),
   review TEXT, private_comment TEXT, preferito INTEGER NOT NULL DEFAULT 0,
   durata_minuti INTEGER, interpreti TEXT, sottotitoli TEXT, classificazione_eta TEXT, codice_regione TEXT,
   -- records and films: one track a line, "A1. So What (9:22)"
@@ -128,7 +129,7 @@ CREATE TABLE letture (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   inizio TEXT, fine TEXT CHECK (fine IS NULL OR inizio IS NULL OR fine >= inizio),
   abbandonata INTEGER NOT NULL DEFAULT 0 CHECK (abbandonata IN (0,1)),
-  voto INTEGER CHECK (voto IS NULL OR voto BETWEEN 1 AND 5), nota TEXT
+  voto NUMERIC CHECK (voto IS NULL OR (voto BETWEEN 0.5 AND 5 AND voto * 2 = CAST(voto * 2 AS INTEGER))), nota TEXT
 );
 CREATE INDEX letture_libro ON letture(libro_id);
 CREATE INDEX letture_fine ON letture(fine);

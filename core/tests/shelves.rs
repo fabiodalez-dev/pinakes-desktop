@@ -43,7 +43,7 @@ Lasciato lì,Anna Verdi,,,digital,did-not-finish,2023/01/01,,,0,,,,,,,No
     let (s, r) = l.send("/api/import?esegui=1", f.as_bytes());
     assert!(s == 200 && r["errori"] == json!([]), "{r}");
     let b = one(&l, "barone");
-    assert!(b["rating"] == 4 && b["date_read"] == "2023-02-10" && b["parole_chiave"] == "classici, italia" && b["isbn13"] == "9788804668237" && b["review"] == "Sugli alberi", "{b}");
+    assert!(b["rating"] == 4.5 && b["date_read"] == "2023-02-10" && b["parole_chiave"] == "classici, italia" && b["isbn13"] == "9788804668237" && b["review"] == "Sugli alberi", "{b}");
     assert_eq!(one(&l, "lasciato")["stato_lettura"], "abbandonato");
 }
 

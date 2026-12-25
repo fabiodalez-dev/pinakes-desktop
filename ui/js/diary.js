@@ -1,8 +1,8 @@
 // What happens to an item over the years: readings, notes and photographs, on its own page.
-import { $, $$, api, ask, checkbox, day, fail, field, get, h, icon, photoUrl, put, rating, suggest, sure, t, toast, today, upload } from './lib.js';
+import { $, $$, api, ask, checkbox, day, fail, field, get, h, HALVES, icon, photoUrl, put, rating, starry, suggest, sure, t, toast, today, upload } from './lib.js';
 import { render } from './app.js';
 
-const VOTES = () => [['', t('Nessuno')], ...[1, 2, 3, 4, 5].map(n => [n, '★'.repeat(n)])];
+const VOTES = () => [['', t('Nessuno')], ...[...HALVES].reverse().map(n => [n, starry(n)])];
 /** How a copy is kept: proposed, never imposed. */
 export const conditions = () => [t('Come nuovo'), t('Ottimo'), t('Buono'), t('Segni d’uso'), t('Rovinato'), t('Da riparare')];
 export const suggestCondition = input => suggest(input, async q => conditions().filter(x => x.toLowerCase().includes(q.toLowerCase())).map(x => ({ label: x })));
