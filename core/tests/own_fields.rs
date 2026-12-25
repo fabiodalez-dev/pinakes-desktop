@@ -226,3 +226,14 @@ fn a_name_that_looks_like_a_formula_is_text_in_a_spreadsheet() {
     assert_eq!(v["nuovi"], 1, "{v}");
     assert_eq!(new.get("/api/books/2")["campi"], json!({ &back[4]: "ciao" }));
 }
+
+#[test]
+fn a_tag_is_found_by_a_piece_of_its_name_and_by_its_number() {
+    let l = lib();
+    let id = l.post("/api/tags", json!({ "nome": "Perché no", "colore": "blu" }))["id"].clone();
+    l.post("/api/tags", json!({ "nome": "Estate" }));
+    let found = l.get("/api/tags?q=perche");
+    assert_eq!((found["items"].as_array().unwrap().len(), &found["items"][0]["id"]), (1, &id));
+    assert_eq!(l.get(&format!("/api/tags/{id}"))["nome"], "Perché no");
+    assert_eq!(l.no("GET", "/api/tags/99", serde_json::Value::Null).0, 404);
+}

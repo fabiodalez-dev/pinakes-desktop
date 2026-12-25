@@ -12,6 +12,8 @@ There is no server, no account and no database to install. The application goes 
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
 - **An area to browse, an area to manage.** The first is the front page of the library: covers that turn, a large search that takes ISBNs too, filters by author, publisher, genre, series, place, language, decade, reading and rating, and a page for each item with nothing to fill in. The second has the menu and every tool. A switch in the top right corner goes from one to the other.
 - **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
+- **Not only books.** Comics, video games and board games have fields of their own, and you can add the types you need, stamps or tools, with their icon, the shape of their cover and what they show.
+- **Your own fields, tags and files.** Fields of text, number, date, yes or no and choice, to filter and to sort by; coloured tags on one item or on many; receipts, booklets and scans kept with the item and in the full backup.
 - **Shelves.** Room, bookcase, shelf; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
 - **Labels.** PDF labels with barcode for books and shelves, on label printers or on A4 sheets.
 - **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.

@@ -141,6 +141,16 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
   - nothing is encrypted: a home computer has no certificate a phone would trust. The settings say so.
   - devices, password (PBKDF2 with SHA-512) and port are in `exchange::KEYS`: they never enter a backup and are never taken from one.
 
+## Types, fields, tags, attachments (library file 6)
+
+- **Types are a table** (`tipi`, `core/src/types.rs`). The eight of the program are put back at each opening and cannot be changed; the ones made at home have a code that starts with `mio_`, so a type added by the program later never meets one of them. A type says its icon, the shape of its cover and which of the fourteen special fields it shows (`SHOWS`): the form shows the ones of the type; what was written in the others stays in the item, and comes back with the type. The interface keeps them in `TYPES` (`lib.js`), read once at the start and after each change; the name to show comes from `kindName`, never from `MEDIA`.
+- **Outside, types travel by name.** The spreadsheet says "Francobollo", not `mio_…`; one that does not exist here is told in the preview and not created. Pinakes on the web knows five types and fewer roles: comics leave as books, games and own types as "altro", writers as co-authors, pencillers, inkers and letterers as illustrators.
+- **Own fields** (`campi`, `campi_valori`, `fields.rs`) are `campo_<id>` in forms, filters and `sort`. In the CSV they are columns with their name, escaped like the cells: a field may be called `=1+1`. The type of a field stays once something is written in it; a choice taken off the list stays on the items that have it.
+- **Tags** (`tag`, `libri_tag`, `tags.rs`) are neither keywords (`parole_chiave`, which come from catalogues and are searched) nor the printed labels, nor `copie.etichetta`.
+- **Attachments** (`allegati`, `attachments.rs`) share the storing and the naming with the files of the archives (`archives::keep`, `said`, `safe_title`). They can be anything, so on the disk they are `d<item>-<time>.dat`, and only the kinds in `OPENS` are handed to the system to open; the others are only saved.
+- **On the home network** tags, own fields and attachments are private: `hush` takes them out, and only `/types` is open.
+- **Games come from Wikidata**, like films, without a key. **Comics come from Comic Vine** with the key of the user, sent as a parameter that `scrape.rs` adds at the last moment, so that no address, log or recorded file holds it. Its answers in the tests are made up from its documentation: nobody has tried it with a real key yet.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
