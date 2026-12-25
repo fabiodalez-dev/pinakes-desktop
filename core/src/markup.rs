@@ -68,7 +68,11 @@ pub fn decode(b: &[u8]) -> String {
 }
 
 /// Reads a page or a document. `html`: names in small letters, elements that never close, a paragraph that ends where the next begins.
-pub fn parse(s: &str, html: bool) -> El {
+pub fn parse(s: &str, html: bool) -> El { read(s, html).0 }
+/// The same, only when nothing of it was put aside: what is read this way may be written again.
+pub fn parse_whole(s: &str, html: bool) -> Option<El> { Some(read(s, html)).filter(|x| x.1).map(|x| x.0) }
+fn read(s: &str, html: bool) -> (El, bool) {
+    let mut all = true;
     let mut open = vec![El::default()];
     fn shut(open: &mut Vec<El>) { if open.len() > 1 { let e = open.pop().unwrap(); open.last_mut().unwrap().kids.push(Node::El(e)); } }
     fn text(open: &mut [El], t: String) { if !t.is_empty() { open.last_mut().unwrap().kids.push(Node::Text(t)); } }
@@ -114,11 +118,12 @@ pub fn parse(s: &str, html: bool) -> El {
             at += n + low[n..].find('>').map_or(low.len() - n, |i| i + 1);
             continue;
         }
-        if open.len() >= DEEP { shut(&mut open); }
+        if open.len() >= DEEP { shut(&mut open); all = false; }
         open.push(e);
     }
+    all &= n_all < MOST;
     while open.len() > 1 { shut(&mut open); }
-    open.pop().unwrap()
+    (open.pop().unwrap(), all)
 }
 /// The attributes after a name, how long they are up to the end of the tag, and whether it closes itself.
 fn attributes(s: &str, html: bool) -> (Vec<(String, String)>, usize, bool) {

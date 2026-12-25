@@ -30,6 +30,7 @@ pub mod people;
 mod pictures;
 pub mod places;
 pub mod replace;
+mod rewrite;
 mod routes;
 pub mod scan;
 pub mod scrape;

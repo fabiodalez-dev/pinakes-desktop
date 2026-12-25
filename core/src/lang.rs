@@ -63,6 +63,9 @@ pub fn normalize(v: &str) -> String {
     out.join(", ")
 }
 
+/// "Italiano" -> "it", for a file that others read; one not in the list stays as it is.
+pub fn code(v: &str) -> String { ALIASES.iter().find(|(n, _)| *n == v).map_or_else(|| v.to_lowercase(), |(_, a)| a[0].into()) }
+
 /// "Deutsch" -> "German", as LibraryThing writes languages.
 pub fn english(v: &str) -> String {
     ALIASES.iter().find(|(n, _)| *n == v).map(|(_, a)| text::title_case(if a.len() > 3 { a[2] } else { a[1] })).unwrap_or_else(|| v.into())

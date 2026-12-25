@@ -1,6 +1,6 @@
 //! The files one reads or listens to, beside the item they are of. They are kept in a folder of their own, or left where
 //! they are and only pointed to. They may be large: nothing here holds a whole one in memory.
-use crate::{archives::{safe_title, said}, catalog::{self, rows}, copies, db, ebook, App, Error, Reply, Req, Res};
+use crate::{archives::{safe_title, said}, catalog::{self, rows}, copies, db, ebook, rewrite, App, Error, Reply, Req, Res};
 use rusqlite::{params, types::Value as Sql, Connection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -50,7 +50,7 @@ fn linked(p: &Path) -> Res<String> { Ok(std::path::absolute(p)?.to_str().ok_or_e
 
 /// The files of an item as the page wants them.
 pub fn of(c: &Connection, book: i64) -> Res<Vec<Value>> {
-    Ok(rows(c, "SELECT id, libro_id, posto, collegato, nome, formato, dimensione, protetto, durata, punto, fatto, letto_il, quando FROM digitali WHERE libro_id = ? ORDER BY in_ordine(nome), id", &[Sql::Integer(book)])?.into_iter().map(told).collect())
+    Ok(rows(c, "SELECT id, libro_id, posto, collegato, originale IS NOT NULL AS originale, nome, formato, dimensione, protetto, durata, punto, fatto, letto_il, quando FROM digitali WHERE libro_id = ? ORDER BY in_ordine(nome), id", &[Sql::Integer(book)])?.into_iter().map(told).collect())
 }
 fn told(mut v: Value) -> Value {
     // the path of another computer is not even looked for: on a network that alone would call somebody
@@ -63,6 +63,7 @@ fn told(mut v: Value) -> Value {
     v["ascolto"] = json!(ebook::heard(&k));
     // of the others the page says how they can be read
     v["si_legge"] = json!(!wait && v["protetto"] == 0 && ["epub", "pdf", "cbz"].contains(&k.as_str()));
+    v["originale"] = json!(v["originale"] == 1 || v["originale"].is_string());
     v.as_object_mut().map(|o| o.remove("posto"));
     v
 }
@@ -87,11 +88,13 @@ pub fn print_of(path: &Path) -> Res<(String, u64)> {
     Ok((h.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect(), n))
 }
 
+/// A name for a new file of an item.
+pub fn fresh(book: i64, kind: &str) -> String { format!("e{book}-{}.{kind}", chrono::Utc::now().timestamp_micros()) }
 /// Copies a file into the library a piece at a time. Its name is taken only when all of it has arrived.
 pub fn keep(app: &App, book: i64, kind: &str, from: &Path) -> Res<String> {
     let n = std::fs::metadata(from)?.len();
     if n > LARGEST { return Err(big()); }
-    let name = format!("e{book}-{}.{kind}", chrono::Utc::now().timestamp_micros());
+    let name = fresh(book, kind);
     let (to, part) = (folder(app).join(&name), folder(app).join(format!("{name}.parte")));
     let done = (|| -> Res<()> {
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
@@ -120,7 +123,7 @@ pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Val
     catalog::get(&app.db(), book)?;
     let (posto, link) = match from {
         From::Copy(p) => (keep(app, book, seen.kind, p)?, false),
-        From::Take(p) => { let n = format!("e{book}-{}.{}", chrono::Utc::now().timestamp_micros(), seen.kind); std::fs::rename(p, folder(app).join(&n))?; (n, false) }
+        From::Take(p) => { let n = fresh(book, seen.kind); std::fs::rename(p, folder(app).join(&n))?; (n, false) }
         From::Link(p) => (linked(p)?, true),
     };
     let c = app.db();
@@ -286,6 +289,8 @@ pub fn room(to: &Path, bytes: u64) -> Res<()> {
 pub fn names(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'digitali'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
     for n in c.prepare("SELECT posto FROM digitali WHERE collegato = 0")?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    for n in c.prepare("SELECT originale FROM digitali WHERE originale IS NOT NULL")?.query_map([], |r| r.get::<_, String>(0))? { let n = n?; if is_file(&n) { into.insert(n); } }
     Ok(())
 }
 /// Deletes the files neither the library nor any of its copies names. Never one that is only linked.
@@ -302,13 +307,19 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
 }
 /// A library that comes from elsewhere names only files of its own folder; the linked ones stay written, and wait to be chosen here.
 pub fn tidy_up(c: &Connection) -> Res<()> {
-    // what was seen in the folders of another computer says nothing here
-    c.execute("DELETE FROM seguiti WHERE ignorato = 0", [])?;
+    crate::followed::strip(c)?;
+    own_originals(c)?;
     for x in rows(c, "SELECT id, posto, collegato, nome, formato FROM digitali", &[])? {
         let (id, k, link) = (x["id"].as_i64(), x["formato"].as_str().unwrap_or(""), x["collegato"] != 0);
         if !ebook::FORMATS.iter().any(|f| f.0 == k) || !link && !is_file(x["posto"].as_str().unwrap_or("")) { c.execute("DELETE FROM digitali WHERE id = ?", [id])?; continue; }
         c.execute("UPDATE digitali SET nome = ?, collegato = ? WHERE id = ?", params![called(x["nome"].as_str().unwrap_or(""), k), if link { 2 } else { 0 }, id])?;
     }
+    Ok(())
+}
+/// Where a corrected file was linked from is of this computer only: no copy says it, and none is believed.
+pub fn own_originals(c: &Connection) -> Res<()> {
+    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    for x in rows(c, "SELECT id, originale FROM digitali WHERE originale IS NOT NULL", &[])? { if !is_file(x["originale"].as_str().unwrap_or("")) { c.execute("UPDATE digitali SET originale = NULL WHERE id = ?", [x["id"].as_i64()])?; } }
     Ok(())
 }
 /// The paths that who sits here had already chosen, in the library that is being replaced, need not be chosen again.
@@ -371,6 +382,11 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             app.db().execute("UPDATE digitali SET posto = ?, collegato = 0 WHERE id = ?", params![n, num(id)?])?;
             ok(json!({}))
         }
+        // what the file and the library say of the same book, and which of the two is right
+        ("GET", [id, "data"]) => { let f = one(&app.db(), num(id)?)?; ok(rewrite::compare(app, &f)?) }
+        ("POST", [id, "data"]) => { let f = one(&app.db(), num(id)?)?; ok(rewrite::settle(app, &f, &r.json()?)?) }
+        ("GET", [id, "opf"]) => { let f = one(&app.db(), num(id)?)?; rewrite::beside(app, &f) }
+        ("POST" | "DELETE", [id, "original"]) => { let f = one(&app.db(), num(id)?)?; rewrite::original(app, &f, m == "POST")?; ok(json!({})) }
         ("GET", [id, "file"]) => { let f = one(&app.db(), num(id)?)?; Ok(Reply::Disk { name: nice(&f), mime: ebook::mime(f["formato"].as_str().unwrap_or("")).into(), path: there(app, &f)? }) }
         (_, [id, rest @ ..]) => crate::reader::route(app, m, num(id)?, rest, r),
         _ => Err(gone()),

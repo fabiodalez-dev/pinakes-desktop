@@ -14,13 +14,30 @@ const DEEP: usize = 20;
 /// One request looks inside new files for this long at most, then the page asks again.
 const TURN: Duration = Duration::from_secs(3);
 const PAGE: usize = 20;
+/// What stands in the place of the path of a file set aside in another library.
+const SET_ASIDE: &str = "impronta:";
 
 /// The files nobody has seen yet: not in the library, not set aside, neither here nor under another name.
-const NEW: &str = "FROM seguiti s WHERE s.ignorato = 0 AND NOT EXISTS (SELECT 1 FROM digitali d WHERE d.impronta = s.impronta OR d.collegato = 1 AND d.posto = s.percorso)
+const NEW: &str = "FROM seguiti s WHERE s.ignorato = 0 AND NOT EXISTS (SELECT 1 FROM digitali d WHERE d.impronta = s.impronta OR d.collegato = 1 AND d.posto = s.percorso OR d.originale = s.percorso)
     AND NOT EXISTS (SELECT 1 FROM seguiti x WHERE x.impronta = s.impronta AND (x.ignorato = 1 OR x.percorso < s.percorso))";
 
 fn folders(c: &Connection) -> Res<Vec<String>> { Ok(db::setting(c, FOLDERS)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()) }
-fn within(p: &str, dir: &str) -> bool { Path::new(p).starts_with(dir) }
+fn within(p: &str, dir: &str) -> bool { Path::new(p).starts_with(dir) && !Path::new(p).components().any(|c| c == std::path::Component::ParentDir) }
+/// The new files of the folders followed now: a path that got into the list in any other way is as if it were not there.
+fn fresh(c: &Connection) -> Res<Vec<String>> {
+    let all = folders(c)?;
+    Ok(rows(c, &format!("SELECT s.percorso {NEW} ORDER BY s.percorso"), &[])?.into_iter().filter_map(|x| x["percorso"].as_str().map(String::from)).filter(|p| all.iter().any(|f| within(p, f))).collect())
+}
+/// Leaves of the list only what the files set aside hold, under a name that is no path: the rest is of this computer, or of another.
+pub fn strip(c: &Connection) -> Res<()> {
+    if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'seguiti'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    let off = rows(c, "SELECT DISTINCT impronta FROM seguiti WHERE ignorato = 1", &[])?;
+    c.execute("DELETE FROM seguiti", [])?;
+    for p in off.iter().filter_map(|x| x["impronta"].as_str()).filter(|p| p.len() == 32 && p.bytes().all(|b| b.is_ascii_hexdigit())) {
+        c.execute("INSERT INTO seguiti (percorso, dimensione, modificato, impronta, ignorato) VALUES (?, 0, 0, ?, 1)", params![format!("{SET_ASIDE}{p}"), p])?;
+    }
+    Ok(())
+}
 
 fn state(app: &App) -> Res<Value> {
     let c = app.db();
@@ -30,7 +47,7 @@ fn state(app: &App) -> Res<Value> {
     let lost: Vec<Value> = rows(&c, "SELECT d.id, d.libro_id, d.nome, d.posto AS percorso, l.titolo FROM digitali d JOIN libri l ON l.id = d.libro_id WHERE d.collegato = 1 AND l.deleted_at IS NULL ORDER BY l.ordine_titolo, d.id", &[])?.into_iter()
         .filter(|x| { let p = x["percorso"].as_str().unwrap_or(""); all.iter().zip(&there).any(|(f, t)| *t && within(p, f)) && !Path::new(p).is_file() }).collect();
     let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0));
-    Ok(json!({ "cartelle": all.iter().zip(&there).map(|(f, t)| json!({ "percorso": f, "raggiungibile": t })).collect::<Vec<_>>(), "nuovi": n(&format!("SELECT count(*) {NEW}"))?, "ignorati": n("SELECT count(*) FROM seguiti WHERE ignorato = 1")?, "mancanti": lost, "lette": db::setting(&c, LAST)? }))
+    Ok(json!({ "cartelle": all.iter().zip(&there).map(|(f, t)| json!({ "percorso": f, "raggiungibile": t })).collect::<Vec<_>>(), "nuovi": fresh(&c)?.len(), "ignorati": n("SELECT count(DISTINCT impronta) FROM seguiti WHERE ignorato = 1")?, "mancanti": lost, "lette": db::setting(&c, LAST)? }))
 }
 
 fn choose(app: &App, list: &Value) -> Res<Value> {
@@ -115,17 +132,19 @@ pub fn scan(app: &App) -> Res<Value> {
         }
         db::set_setting(&c, LAST, &chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string())?;
     }
-    let new: i64 = app.db().query_row(&format!("SELECT count(*) {NEW}"), [], |r| r.get(0))?;
+    let new = fresh(&app.db())?.len();
     Ok(json!({ "finito": end, "nuovi": new, "spostati": moved, "letti": read, "troppi": left == 0 }))
 }
 
 /// Some of the new files, as they would be in the library. One that cannot be read says why, and can be set aside.
 fn new(app: &App, after: &str) -> Res<Value> {
-    let list = rows(&app.db(), &format!("SELECT s.percorso {NEW} AND s.percorso > ? ORDER BY s.percorso LIMIT {}", PAGE + 1), &[Sql::Text(after.into())])?;
-    let paths: Vec<PathBuf> = list.iter().filter_map(|x| x["percorso"].as_str().map(PathBuf::from)).collect();
+    let (list, all) = { let c = app.db(); (fresh(&c)?, folders(&c)?) };
+    let paths: Vec<PathBuf> = list.into_iter().filter(|p| p.as_str() > after).take(PAGE + 1).map(PathBuf::from).collect();
     let items: Vec<Value> = paths.iter().take(PAGE).map(|p| {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut v = digital::proposal(app, p, &name).unwrap_or_else(|e| json!({ "nome": name, "errore": e.msg }));
+        // a folder may have become, since then, a link to another place
+        let here = std::fs::canonicalize(p).is_ok_and(|x| x.to_str().is_some_and(|x| all.iter().any(|f| within(x, f))));
+        let mut v = if here { digital::proposal(app, p, &name) } else { Err(Error::new(404, "File non trovato: è stato spostato o il disco non è collegato.")) }.unwrap_or_else(|e| json!({ "nome": name, "errore": e.msg }));
         v["percorso"] = json!(p);
         v
     }).collect();
@@ -143,7 +162,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Value> {
             for x in r.json()?["percorsi"].as_array().into_iter().flatten().filter_map(Value::as_str) { c.execute("UPDATE seguiti SET ignorato = 1 WHERE percorso = ?", [x])?; }
             Ok(json!({}))
         }
-        ("DELETE", ["ignore"]) => { app.db().execute("UPDATE seguiti SET ignorato = 0", [])?; Ok(json!({})) }
+        ("DELETE", ["ignore"]) => { let c = app.db(); c.execute("DELETE FROM seguiti WHERE substr(percorso, 1, ?) = ?", params![SET_ASIDE.len() as i64, SET_ASIDE])?; c.execute("UPDATE seguiti SET ignorato = 0", [])?; Ok(json!({})) }
         _ => Err(digital::gone()),
     }
 }

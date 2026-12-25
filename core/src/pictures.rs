@@ -91,6 +91,17 @@ fn jpeg(i: image::DynamicImage, quality: u8) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The same picture as a PNG or as a JPEG, for a file that expects one of the two. One that already is stays as it is.
+pub fn as_kind(bytes: &[u8], png: bool) -> Option<Vec<u8>> {
+    if crate::scrape::image_kind(bytes)?.0 == if png { "png" } else { "jpg" } { return Some(bytes.into()); }
+    let _one = turn(std::io::Cursor::new(bytes));
+    let i = decode(std::io::Cursor::new(bytes))?;
+    if !png { return jpeg(i, 90); }
+    let mut out = std::io::Cursor::new(vec![]);
+    i.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// A photograph as it is kept: large enough to read a dedication, light enough for a copy of the library,
 /// and without what the camera adds, such as the place where it was taken.
 pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {

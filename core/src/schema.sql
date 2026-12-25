@@ -169,6 +169,8 @@ CREATE TABLE digitali (
   id INTEGER PRIMARY KEY AUTOINCREMENT, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   -- collegato: 0 kept here, 1 left where it is, 2 left somewhere by another library: nothing touches it until it is chosen here
   posto TEXT NOT NULL, collegato INTEGER NOT NULL DEFAULT 0 CHECK (collegato IN (0,1,2)),
+  -- originale: the file as it was before somebody corrected it here, or where the linked one still is
+  originale TEXT,
   nome TEXT NOT NULL, formato TEXT NOT NULL, dimensione INTEGER NOT NULL, impronta TEXT NOT NULL,
   protetto INTEGER NOT NULL DEFAULT 0 CHECK (protetto IN (0,1)), durata INTEGER,
   punto TEXT, fatto REAL CHECK (fatto IS NULL OR fatto BETWEEN 0 AND 1), letto_il TEXT, secondi INTEGER NOT NULL DEFAULT 0,

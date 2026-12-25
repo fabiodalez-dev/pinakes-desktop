@@ -40,7 +40,11 @@ pub fn clean(c: &Connection, to: &Path) -> Res<()> {
     c.execute("VACUUM INTO ?", [to.to_string_lossy()])?;
     // a copy ends up on sticks and in clouds: the personal keys stay in this computer
     let copy = Connection::open(to)?;
-    copy.execute_batch(&format!("DELETE FROM impostazioni WHERE chiave IN ({}); VACUUM;", exchange::KEYS))?;
+    copy.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({})", exchange::KEYS), [])?;
+    // and so does what is in the folders of this computer
+    crate::followed::strip(&copy)?;
+    crate::digital::own_originals(&copy)?;
+    copy.execute_batch("VACUUM")?;
     Ok(())
 }
 
