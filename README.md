@@ -17,13 +17,14 @@ There is no server, no account and no database to install. The application goes 
 - **Shelves.** House, room, bookcase, shelf, box, one inside the other to any depth you need; move a box and everything in it moves; read the label of a shelf and then the books, and they are there in that order; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
 - **Labels.** PDF labels with barcode or QR code for books and shelves, and cards for the people who borrow, on label printers or on A4 sheets.
 - **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.
-- **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss.
+- **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss. Volumes are numbered in one go, two series joined, a missing number becomes a wish with one click.
 - **Archives.** Letters, photographs and family papers, described from the fonds down to the single item, with people, places, activities and files. They come and go as MARCXML, EAD3, EAC-CPF, METS, RiC-O and Dublin Core, like those of Pinakes on the web.
 - **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
-- **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy.
+- **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy. Renewals, a queue of who asked for it, reminders for the mail program, a calendar, a receipt as PDF, and what you borrowed from others.
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
 - **How it goes.** The point one has reached by page, percentage or minutes, sessions written by hand or timed, how long is left at your own pace, and statistics drawn by month, week and year.
+- **What there is, in figures.** By genre, Dewey class, language, decade, author, publisher and shelf; arrivals and spending; loans; what the records lack. Every number opens the list of what it counts.
 - **To show around.** A picture of a book just finished, the card of an item as HTML or Markdown: saved or copied, never sent.
 - **As you like it.** Light or dark, larger text and covers, closer lists, a colour of your own.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.

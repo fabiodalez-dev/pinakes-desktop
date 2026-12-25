@@ -176,6 +176,14 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Sizes of text** are written `calc(14px*var(--t))`; `e2e/look.spec.js` fails on a bare one and has the command that puts them right.
 - **Near results** (`core/src/near.rs`) come only with five exact results or fewer and never with quotes: one letter wrong in words up to 6 letters, two in longer ones, none in a number; a word of 3 letters or fewer is near only to another small one, and looks for nothing by itself.
 
+## Series, loans, statistics (library file 7)
+
+- **Series** (`collections.rs`, `ui/js/groups.js`). `gruppo`, `ciclo` and `ordine_ciclo` only bring series side by side; the tree stays `parent_id`. `progress` counts numbers from 1 to the greater of `volumi` and the last one owned; a wish does not fill a gap, but is no longer proposed. Numbers are written all together by `PUT /series/ID/numbers`, or none.
+- **Loans** (`loans.rs`, `ui/js/loans.js`). `rinnovi` holds one row for each time the due date moved later, whichever page moved it. `prenotazioni` is a queue for each item, and lending to somebody in it closes their booking. `presi` is what belongs to others: it touches no other table but the people, and is never counted in the collection.
+- **Statistics** (`figures.rs`, `ui/js/figures.js`). Every row carries `q`, the filter of `/books` or `/loans` that finds what it counted; the page only turns it into a link, and `e2e/figures.spec.js` clicks all of them. A new figure needs its filter first. An item comes in on its purchase date, or else on the day its record was made.
+- **Tables on a narrow window.** `class="piega"` turns rows into cards; `data-l` on a cell is the heading shown beside its value.
+- A looker on the home network sees the series with their gaps; loans, bookings, borrowed things and figures stay closed, and so do the filters on prices.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
