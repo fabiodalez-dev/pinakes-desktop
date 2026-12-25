@@ -29,7 +29,7 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 - **The rules came first.** `tools/golden.php` ran the original PHP functions and recorded their answers in `core/tests/golden.json`; the Rust port of ISBN, names, search, formats, prices, Dewey and text is compared with them.
 - **The tests were classified one by one.** Of the 922 test files of Pinakes 0.9.9, 75 apply whole, 138 in part and 709 do not (logins, circulation of a public library, plugins, protocol servers, MySQL migrations…). They could not run as they are, because they are PHP on MySQL, so the behaviour they describe was written again in Rust and Playwright. [TEST-MATRIX.md](TEST-MATRIX.md) says for each file where it is checked now or why it is not.
 - **Then the application**, and after it records and films, the spreadsheet import, labels, five languages, installers.
-- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again; 0.1.4 the overview with kinds and filters, the import services laid out one by one in the settings, and a cover for the new books that the catalogues know without a picture; 0.1.5 the place of an item chosen, added and corrected from its own page, which said nothing when there was none; 0.1.6 the genre a shelf is kept for searched by writing; 0.1.7 the genre of an item searched the same way, and the server of one's own brought level with the "API Book Scraper" plugin.
+- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again; 0.1.4 the overview with kinds and filters, the import services laid out one by one in the settings, and a cover for the new books that the catalogues know without a picture; 0.1.5 the place of an item chosen, added and corrected from its own page, which said nothing when there was none; 0.1.6 the genre a shelf is kept for searched by writing; 0.1.7 the genre of an item searched the same way, and the server of one's own brought level with the "API Book Scraper" plugin; 0.1.8 the copies the program makes by itself, the full backup streamed and read back, and the way out of a damaged library.
 
 ## How it is made
 
@@ -44,7 +44,7 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 
 A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`.
 
-In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
+In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
 
 In `ui/js`: `app.js` the pages and the menu, `books.js` everything about a book, `rest.js` the other pages, `lib.js` the shared pieces.
 
@@ -99,6 +99,7 @@ The macOS runners for Apple silicon sometimes never start and the job ends as `c
 ## Decisions, and why
 
 - **No open port, no account, no telemetry.** The application goes out only to ask the catalogues.
+- **A change that cannot be undone makes a copy first** (`copies::make`), and stops if the copy fails. The copy of the day is made before the first change of any kind, and a failure there is only logged. Copies hold no pictures: a cover file is deleted only when no copy names it.
 - **Personal keys never leave the computer in a backup, and are never taken from one.** The same holds for the address of the user's own catalogue: a backup made by someone else could otherwise send the key somewhere else.
 - **A restored file must have exactly the schema of this program.** It could carry triggers or views. So the first change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, where the migration step still has to be written: there has been one version only.
 - **Import never erases.** An empty cell changes nothing, and the catalogues fill in only what is missing. The web version differs on purpose.

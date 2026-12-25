@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Desktop shell. It opens no network port: the interface talks to the library through
 //! Tauri commands, and covers are read through a private protocol.
-use pinakes_core::{App, Reply, Req};
+use pinakes_core::{copies, App, Error, Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::{ipc::{InvokeBody, Request}, http, Manager, State};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 type Lib<'a> = State<'a, Arc<App>>;
@@ -48,6 +48,42 @@ fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<Stri
     }
 }
 
+/// Writes the whole library where the person chooses, straight to the disk. Null when cancelled.
+#[tauri::command(async)]
+fn backup(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<String>, Value> {
+    let name = format!("pinakes-backup-{}.zip", pinakes_core::catalog::today());
+    let Some(dest) = app.dialog().file().set_file_name(name).add_filter("ZIP", &["zip"]).blocking_save_file() else { return Ok(None) };
+    let dest = dest.into_path().map_err(|e| refused(&lib, "backup", Error::new(500, &e.to_string())))?;
+    pinakes_core::exchange::backup_to(&lib, &dest).map_err(|e| refused(&lib, "backup", e))?;
+    Ok(Some(dest.display().to_string()))
+}
+
+/// Puts back a copy chosen by the person, read from the disk a piece at a time. Null when cancelled.
+#[tauri::command(async)]
+fn restore(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<Value>, Value> {
+    let Some(from) = app.dialog().file().add_filter("ZIP", &["zip"]).blocking_pick_file() else { return Ok(None) };
+    let from = from.into_path().map_err(|e| refused(&lib, "restore", Error::new(500, &e.to_string())))?;
+    let run = || pinakes_core::exchange::restore(&lib, std::io::BufReader::new(std::fs::File::open(&from)?));
+    run().map(Some).map_err(|e| refused(&lib, "restore", e))
+}
+
+fn refused(lib: &App, what: &str, e: Error) -> Value {
+    if e.status >= 500 { lib.log(&format!("{what}: {} {}", e.msg, e.data)); }
+    json!({ "error": e.msg, "data": e.data })
+}
+
+/// The folder for the copies the program makes by itself.
+#[tauri::command(async)]
+fn choose_folder(app: tauri::AppHandle) -> Option<String> {
+    app.dialog().file().blocking_pick_folder()?.into_path().ok().map(|p| p.display().to_string())
+}
+
+/// Shows the folder of the data in the file manager.
+#[tauri::command]
+fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
+    app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Opens a web page in the system browser; nothing but http(s) is accepted.
 #[tauri::command]
 fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
@@ -83,22 +119,78 @@ fn main() {
                 Some(d) => d.into(),
                 None => app.path().app_data_dir()?,
             };
+            let handle = app.handle().clone();
             match App::open(&dir) {
-                Ok(lib) => {
-                    app.manage(Arc::new(lib));
-                }
-                // without its library the window has nothing to show: say why and leave
-                Err(e) => {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.hide();
-                    }
-                    let text = format!("{e}\n\n{}", dir.display());
-                    app.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
-                }
+                Ok(lib) => ready(&handle, lib),
+                Err(e) => cannot_open(handle, dir, e),
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, open_link])
+        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
+}
+
+/// The window can ask for the library from now on. Whole copies go to their folder while the program is open.
+fn ready(app: &tauri::AppHandle, lib: App) {
+    let lib = Arc::new(lib);
+    app.manage(lib.clone());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        lib.handle(Req::new("POST", "/api/copies/external", vec![]));
+        std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+    });
+}
+
+/// The words of the interface, for the messages shown before it.
+fn say(lang: &str, s: &str) -> String {
+    let all = match lang {
+        "en" => include_str!("../../ui/i18n/en.json"),
+        "fr" => include_str!("../../ui/i18n/fr.json"),
+        "de" => include_str!("../../ui/i18n/de.json"),
+        "da" => include_str!("../../ui/i18n/da.json"),
+        _ => "{}",
+    };
+    serde_json::from_str::<Value>(all).ok().and_then(|v| v[s].as_str().map(String::from)).unwrap_or(s.into())
+}
+
+/// Without its library the window has nothing to show. A damaged one can be put back from its last copy;
+/// anything else is said, and the program leaves.
+fn cannot_open(app: tauri::AppHandle, dir: std::path::PathBuf, e: Error) {
+    let window = app.get_webview_window("main");
+    if let Some(w) = &window { let _ = w.hide(); }
+    pinakes_core::log(&dir, &format!("the library does not open: {} {}", e.msg, e.data));
+    let last = copies::latest(&dir).filter(|_| e.data["danneggiata"] == true);
+    let lang = last.as_ref().map(|l| l.1.clone()).unwrap_or_default();
+    let t = move |s: &str| say(&lang, s);
+    let text = format!("{}\n\n{}", t(&e.msg), dir.display());
+    let Some((when, _)) = last else {
+        app.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
+        return;
+    };
+    let text = format!("{text}\n\n{}", t("Posso rimettere l'ultima copia, del {d}. Il file danneggiato resta nella cartella.").replace("{d}", &when));
+    let buttons = MessageDialogButtons::OkCancelCustom(t("Ripristina"), t("Esci"));
+    let asked = app.clone();
+    let answer = move |yes: bool| {
+        if !yes { std::process::exit(1) }
+        match copies::rescue(&dir).and_then(|_| App::open(&dir)) {
+            Ok(lib) => {
+                ready(&app, lib);
+                if let Some(w) = window {
+                    let _ = w.eval("location.reload()");
+                    let _ = w.show();
+                }
+            }
+            Err(e) => app.dialog().message(t(&e.msg)).title("Pinakes Desktop").kind(MessageDialogKind::Error).show(|_| std::process::exit(1)),
+        }
+    };
+    // nobody can press the button in a trial of a development build
+    if cfg!(debug_assertions) && std::env::var_os("PINAKES_ANSWER").is_some() {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            answer(true)
+        });
+        return;
+    }
+    asked.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Warning).buttons(buttons).show(answer);
 }

@@ -2,4 +2,4 @@ const { defineConfig } = require('@playwright/test');
 const files = require('node:fs').readdirSync(__dirname + '/e2e').filter(f => f.endsWith('.spec.js'));
 // A project per file: workers are not shared between projects, so what a file leaves behind is never seen by the next.
 // Each file opens a library of its own on its own port, so files can run together.
-module.exports = defineConfig({ testDir: 'e2e', projects: files.map(f => ({ name: f.replace('.spec.js', ''), testMatch: f })), workers: 3, timeout: 30000, expect: { timeout: 10000 }, forbidOnly: !!process.env.CI, reporter: 'list', use: { viewport: { width: 1280, height: 860 }, locale: 'it-IT', acceptDownloads: true, trace: 'retain-on-failure' } });
+module.exports = defineConfig({ testDir: 'e2e', projects: files.map(f => ({ name: f.replace('.spec.js', ''), testMatch: f })), workers: process.env.CI ? 3 : 5, timeout: 30000, expect: { timeout: 10000 }, forbidOnly: !!process.env.CI, reporter: 'list', use: { viewport: { width: 1280, height: 860 }, locale: 'it-IT', acceptDownloads: true, trace: 'retain-on-failure' } });

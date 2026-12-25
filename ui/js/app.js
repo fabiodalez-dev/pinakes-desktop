@@ -31,7 +31,9 @@ const CHOICES = ['q', 'stato', 'genere', 'posizione', 'lingua', 'anno_da', 'anno
 async function home(el, _m, q) {
   const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && (['media', 'sort', 'dir'].includes(k) || CHOICES.includes(k))));
   const media = p.media ?? '', chosen = CHOICES.some(k => p[k]), one = media ? { media } : {};
-  const [o, s] = await Promise.all([get('/overview', p), get('/stats')]);
+  const [o, s, set_] = await Promise.all([get('/overview', p), get('/stats'), get('/settings')]);
+  // copies next to the library do not survive the disk they are on
+  const old = s.totali.libri >= 20 && !(Date.now() - new Date(set_.ultimo_backup || 0) < 30 * 864e5);
   const kinds = KINDS(), [, , addOne, done, todo] = kinds[media] ?? kinds[''];
   const addTo = '#/aggiungi' + (['disco', 'dvd', 'audiolibro', 'altro'].includes(media) ? '?tipo=' + media : '');
   const T = o.totali, add = h`<a class="b p" href="${addTo}">${icon('piu')}${addOne}</a>`;
@@ -56,6 +58,7 @@ async function home(el, _m, q) {
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const bars = (l, k, name) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.slice(0, 8).map(x => h`<li><span><a class="link" href="#${to({ [k]: x.id })}">${name(x)}</a></span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div>${add}</div>
+    ${old ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}
     <nav class="tipi" aria-label="${t('Tipo')}">${tabs.map(([k, [name, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${name}</span><b>${count(k ? here[k] ?? 0 : o.tipi.reduce((a, x) => a + x.n, 0))}</b></a>`)}</nav>
     <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(T.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${t('desideri')}</a></li></ul>
     ${T.libri || chosen ? h`<form class="barra scegli-casa" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>

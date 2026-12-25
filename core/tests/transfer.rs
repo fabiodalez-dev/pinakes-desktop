@@ -189,7 +189,7 @@ fn backup_and_restore() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(two.titles("/api/books"), l.titles("/api/books"));
     assert_eq!(two.file(&format!("/api/covers/{id}")), PNG);
-    assert!(std::fs::read_dir(&two.1).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().ends_with(".zip")), "what was there is kept aside");
+    assert!(two.get("/api/copies")["items"].as_array().unwrap().iter().any(|c| c["motivo"] == "ripristino" && c["libri"] == 1), "what was there is kept aside");
     two.book(json!({ "titolo": "Dopo" }));
     // it survives closing and opening
     let again = pinakes_core::App::open(&two.1).unwrap();

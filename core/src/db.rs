@@ -6,7 +6,15 @@ use std::path::Path;
 pub const VERSION: i64 = 1;
 
 pub fn open(path: &Path) -> Res<Connection> {
+    let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
     let c = Connection::open(path)?;
+    let sound = c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0));
+    match sound {
+        Ok(s) if s == "ok" => {}
+        Ok(s) => return Err(broken(s)),
+        Err(e) if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)) => return Err(broken(e.to_string())),
+        Err(e) => return Err(e.into()),
+    }
     c.pragma_update(None, "journal_mode", "WAL")?;
     init(c)
 }

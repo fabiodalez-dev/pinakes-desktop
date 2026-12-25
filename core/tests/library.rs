@@ -293,7 +293,7 @@ fn covers() {
     l.del(&format!("/api/books/{id}"));
     assert_eq!(std::fs::read_dir(l.1.join("copertine")).unwrap().count(), 1, "the trash keeps it");
     l.del("/api/trash");
-    assert_eq!(std::fs::read_dir(l.1.join("copertine")).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(l.1.join("copertine")).unwrap().count(), 1, "and so does the copy made before emptying it: see safety.rs");
 }
 
 #[test]

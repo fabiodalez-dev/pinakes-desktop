@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{catalog, db, dewey, exchange, isbn, items, labels, lang, media, scrape, App, Error, Reply, Req, Res};
+use crate::{catalog, copies, db, dewey, exchange, isbn, items, labels, lang, media, scrape, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 10] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup"];
+const SETTINGS: [&str; 11] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
@@ -35,8 +35,13 @@ fn settings(c: &Connection) -> Res<Value> {
     Ok(v)
 }
 
-fn drop_cover(app: &App, name: Option<&str>) {
-    if let Some(n) = name.filter(|n| exchange::safe_name(n)) {
+/// Deletes pictures no book has any more. One that a copy still names goes later, with the last such copy.
+fn drop_covers(app: &App, names: &[&Value]) {
+    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n)).collect();
+    if names.is_empty() { return; }
+    // when a copy cannot be read, better a picture too many than one too few
+    let Ok(kept) = copies::named(app) else { return };
+    for n in names.iter().filter(|n| !kept.contains(**n)) {
         let _ = std::fs::remove_file(app.dir.join("copertine").join(n));
     }
 }
@@ -51,11 +56,11 @@ fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
     std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
     let saved = tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", params![name, id])?));
     if !matches!(saved, Ok(1)) {
-        drop_cover(app, Some(&name));
+        drop_covers(app, &[&json!(name)]);
         saved?;
         return Err(not_found());
     }
-    drop_cover(app, old["copertina"].as_str());
+    drop_covers(app, &[&old["copertina"]]);
     catalog::get(&app.db(), id)
 }
 
@@ -152,6 +157,7 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
     }
     let (mut done, mut errors) = (0, vec![]);
     let c = app.db();
+    if ids.len() > 1 { copies::make(app, &c, "modifica")?; }
     let t = c.unchecked_transaction()?;
     for id in ids {
         t.execute_batch("SAVEPOINT uno")?;
@@ -221,7 +227,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("DELETE", ["books", id, "cover"]) => {
             let b = catalog::get(&app.db(), num(id)?)?;
             tx(app, |c| Ok(c.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [num(id)?])?))?;
-            drop_cover(app, b["copertina"].as_str());
+            drop_covers(app, &[&b["copertina"]]);
             ok(catalog::get(&app.db(), num(id)?)?)
         }
         // a cover found on the internet, shown before the book is saved
@@ -240,6 +246,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // ---- trash
         ("DELETE", ["trash"]) | ("DELETE", ["trash", _]) => {
             let only = p.get(1).map(|i| num(i)).transpose()?;
+            copies::make(app, &app.db(), "cestino")?;
             let gone = tx(app, |c| {
                 let x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
                 for b in &x {
@@ -247,7 +254,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 }
                 Ok(x)
             })?;
-            gone.iter().for_each(|b| drop_cover(app, b["copertina"].as_str()));
+            drop_covers(app, &gone.iter().map(|b| &b["copertina"]).collect::<Vec<_>>());
             ok(json!({ "eliminati": gone.len() }))
         }
         // ---- catalogues on the internet
@@ -312,15 +319,26 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
-        ("POST", ["import"]) => ok(exchange::import(&app.db(), &r.body, &exchange::Families::from(r), r.q("esegui") == "1")?),
+        ("POST", ["import"]) => {
+            let (c, really) = (app.db(), r.q("esegui") == "1");
+            if really { copies::make(app, &c, "importazione")?; }
+            ok(exchange::import(&c, &r.body, &exchange::Families::from(r), really)?)
+        }
         ("GET", ["backup"]) => {
-            let bytes = exchange::backup(app)?;
+            let tmp = copies::Temp(app.dir.join("copia-intera.tmp"));
+            exchange::backup_to(app, &tmp.0)?;
+            let bytes = std::fs::read(&tmp.0)?;
             Ok(Reply::File { name: format!("pinakes-backup-{}.zip", catalog::today()), mime: "application/zip".into(), bytes })
         }
-        ("POST", ["restore"]) => ok(exchange::restore(app, &r.body)?),
+        ("POST", ["restore"]) => ok(exchange::restore(app, std::io::Cursor::new(&r.body))?),
+        // ---- the copies the program makes by itself
+        ("GET", ["copies"]) => ok(copies::list(app)),
+        ("POST", ["copies", "restore"]) => ok(copies::restore(app, r.json()?["nome"].as_str().unwrap_or(""))?),
+        ("POST", ["copies", "external"]) => ok(copies::external(app, r.json()?["ora"] == true)?),
         ("GET", ["settings"]) => {
             let mut v = settings(&app.db())?;
             v["versione"] = json!(env!("CARGO_PKG_VERSION"));
+            v["ultima_copia_esterna"] = json!(db::setting(&app.db(), "ultima_copia_esterna")?);
             v["cartella"] = json!(app.dir.display().to_string());
             ok(v)
         }
@@ -337,6 +355,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                     }
                     if k == "custom_timeout" && !v.is_empty() && !v.parse::<u64>().is_ok_and(|n| (5..=60).contains(&n)) {
                         return Err(Error::new(422, "L'attesa va da 5 a 60 secondi.").with(json!({ "field": k })));
+                    }
+                    // written to by itself, so it must be a folder that is there, and not the one of the library
+                    if k == "cartella_copie" && !v.is_empty() && (!std::path::Path::new(v).is_absolute() || !std::path::Path::new(v).is_dir() || std::path::Path::new(v).starts_with(&app.dir)) {
+                        return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(json!({ "field": k })));
                     }
                     db::set_setting(c, k, v)?;
                     if k == "lingua" {
@@ -425,17 +447,20 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 let b = r.json()?;
                 let others: Vec<i64> = b["altri"].as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect();
                 let keep = b["tieni"].as_i64().ok_or_else(not_found)?;
+                copies::make(app, &app.db(), "unione")?;
                 tx(app, |c| catalog::entity_merge(c, kind, keep, &others))?;
                 ok(catalog::entity_get(&app.db(), kind, keep)?)
             }
             ("GET", [id]) => ok(catalog::entity_get(&app.db(), kind, num(id)?)?),
             ("PUT", [id]) => {
                 let (id, b) = (num(id)?, r.json()?);
+                if *kind == "series" { copies::make(app, &app.db(), "unione")?; }
                 // a series renamed to another one's name is now that other one
                 let id = tx(app, |c| catalog::entity_save(c, kind, Some(id), &b))?;
                 ok(catalog::entity_get(&app.db(), kind, id)?)
             }
             ("DELETE", [id]) => {
+                copies::make(app, &app.db(), "eliminazione")?;
                 tx(app, |c| catalog::entity_delete(c, kind, num(id)?))?;
                 ok(json!({}))
             }

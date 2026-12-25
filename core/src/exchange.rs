@@ -1,8 +1,8 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
-use crate::{catalog, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
+use crate::{catalog, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
-use std::{collections::HashMap, io::{Cursor, Read, Write}};
+use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
 
 /// Header names other programs use, as Pinakes reads them (CsvImportController::mapColumnHeaders).
 const HEADERS: [(&str, &[&str]); 31] = [
@@ -677,84 +677,110 @@ fn lt_out(c: &Connection, b: &Value) -> Res<Vec<String>> {
 
 const DB_NAME: &str = "biblioteca.db";
 const LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+/// No picture of the library is larger.
+const COVER: u64 = 10 * 1024 * 1024;
 
-pub fn backup(app: &App) -> Res<Vec<u8>> {
-    let c = app.db();
-    let tmp = app.dir.join(format!("copia-{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let data = (|| -> Res<Vec<u8>> {
-        c.execute("VACUUM INTO ?", [tmp.to_string_lossy()])?;
-        // a copy ends up on sticks and in clouds: the personal keys stay in this computer
-        let copy = rusqlite::Connection::open(&tmp)?;
-        copy.execute_batch(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS}); VACUUM;"))?;
-        drop(copy);
-        Ok(std::fs::read(&tmp)?)
-    })();
-    let _ = std::fs::remove_file(&tmp);
-    let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
-    let zerr = |e: zip::result::ZipError| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string()));
-    let pack = zip::write::SimpleFileOptions::default().large_file(true);
-    let plain = pack.compression_method(zip::CompressionMethod::Stored);
-    z.start_file(DB_NAME, pack).map_err(zerr)?;
-    z.write_all(&data?)?;
-    for b in catalog::rows(&c, "SELECT copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
-        let n = b["copertina"].as_str().unwrap();
-        if let Some(img) = cover_file(app, n) {
-            z.start_file(format!("copertine/{n}"), plain).map_err(zerr)?;
-            z.write_all(&img)?;
-        }
-    }
-    Ok(z.finish().map_err(zerr)?.into_inner())
+fn unsaved(e: zip::result::ZipError) -> Error {
+    Error::new(500, "Errore di lettura o scrittura su disco.").with(json!({ "detail": e.to_string() }))
 }
 
-/// Replaces the whole library with a backup. What is here now is saved first, next to the library.
-pub fn restore(app: &App, bytes: &[u8]) -> Res<Value> {
+/// The whole library in one file, one picture at a time, read again before it takes its name.
+pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
+    let _one = app.files();
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".parte");
+    let part = Temp(part.into());
+    let db = Temp(app.dir.join("copia.tmp"));
+    let _ = std::fs::remove_file(&db.0);
+    copies::clean(&app.db(), &db.0)?;
+    let names: Vec<String> = catalog::rows(&rusqlite::Connection::open(&db.0)?, "SELECT DISTINCT copertina FROM libri WHERE copertina IS NOT NULL", &[])?
+        .iter().filter_map(|b| b["copertina"].as_str().filter(|n| safe_name(n)).map(String::from)).collect();
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
+    let pack = zip::write::SimpleFileOptions::default().large_file(true);
+    let plain = pack.compression_method(zip::CompressionMethod::Stored);
+    z.start_file(DB_NAME, pack).map_err(unsaved)?;
+    std::io::copy(&mut std::fs::File::open(&db.0)?, &mut z)?;
+    for n in &names {
+        // a picture whose file is gone is not a reason to have no copy at all
+        let Ok(mut f) = std::fs::File::open(app.dir.join("copertine").join(n)) else { continue };
+        z.start_file(format!("copertine/{n}"), plain).map_err(unsaved)?;
+        std::io::copy(&mut f, &mut z)?;
+    }
+    z.finish().map_err(unsaved)?.sync_all()?;
+    verify(app, &part.0)?;
+    std::fs::rename(&part.0, dest)?;
+    Ok(())
+}
+
+/// Reads a copy again from the disk: every file in it, and the library itself.
+pub fn verify(app: &App, file: &Path) -> Res<()> {
+    let bad = |d: String| Error::new(500, "La copia non si rilegge: riprova, o scegli un altro disco.").with(json!({ "detail": d }));
+    let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(file)?)).map_err(|e| bad(e.to_string()))?;
+    let db = Temp(app.dir.join("copia-riletta.tmp"));
+    let mut found = false;
+    for i in 0..z.len() {
+        // the end of each file checks its sum
+        let mut f = z.by_index(i).map_err(|e| bad(e.to_string()))?;
+        if f.name() == DB_NAME {
+            found = true;
+            std::io::copy(&mut f, &mut std::fs::File::create(&db.0)?).map_err(|e| bad(e.to_string()))?;
+        } else {
+            std::io::copy(&mut f, &mut std::io::sink()).map_err(|e| bad(e.to_string()))?;
+        }
+    }
+    if !found { return Err(bad(DB_NAME.into())); }
+    db::open_existing(&db.0).map(drop).map_err(|e| bad(e.msg))
+}
+
+/// Replaces the whole library with a backup. A copy of what is here now is made first.
+pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> {
+    let _one = app.files();
     let bad = |_| Error::new(422, "Il file non è una copia di sicurezza di Pinakes Desktop.");
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(bad)?;
-    let mut total = 0;
-    let mut read = |z: &mut zip::ZipArchive<Cursor<&[u8]>>, n: &str| -> Res<Vec<u8>> {
-        let mut v = vec![];
-        z.by_name(n).map_err(bad)?.take(LIMIT - total + 1).read_to_end(&mut v)?;
-        total += v.len() as u64;
-        if total > LIMIT { return Err(Error::new(413, "Il file è troppo grande.")); }
-        Ok(v)
-    };
-    let tmp = app.dir.join(format!("ripristino-{}.tmp", std::process::id()));
+    let big = || Error::new(413, "Il file è troppo grande.");
+    let mut z = zip::ZipArchive::new(from).map_err(bad)?;
+    let tmp = Temp(app.dir.join("ripristino.tmp"));
     let mut wrote: Vec<std::path::PathBuf> = vec![];
     let done = (|| -> Res<Value> {
-        std::fs::write(&tmp, read(&mut z, DB_NAME)?)?;
-        let src = db::open_existing(&tmp)?;
+        let n = std::io::copy(&mut z.by_name(DB_NAME).map_err(bad)?.take(LIMIT + 1), &mut std::fs::File::create(&tmp.0)?)?;
+        if n > LIMIT { return Err(big()); }
+        let src = db::open_existing(&tmp.0)?;
         // a file made by others must not point outside the folder of the covers
         for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
             if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
         }
         let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| safe_name(n)).map(String::from).collect();
-        let safety = format!("prima-del-ripristino-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-        std::fs::write(app.dir.join(&safety), backup(app)?)?;
         for n in names {
-            let img = read(&mut z, &format!("copertine/{n}"))?;
+            let mut img = vec![];
+            z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(COVER + 1).read_to_end(&mut img)?;
+            if img.len() as u64 > COVER { return Err(big()); }
             let to = app.dir.join("copertine").join(n);
-            if crate::scrape::image_kind(&img).is_some() {
-                if !to.exists() { wrote.push(to.clone()); }
+            // the name of a picture is never used twice: one already here is the same
+            if crate::scrape::image_kind(&img).is_some() && !to.exists() {
+                wrote.push(to.clone());
                 std::fs::write(to, img)?;
             }
         }
-        let mut c = app.db();
-        let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
-        rusqlite::backup::Backup::new(&src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
-        c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS})"), [])?;
-        for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
-        let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
-        Ok(json!({ "libri": n, "copia_precedente": app.dir.join(safety).display().to_string() }))
+        replace(app, &src)
     })();
-    let _ = std::fs::remove_file(&tmp);
     if done.is_err() { wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
     done
 }
 
+/// Puts `src` in place of the library in use, which is copied first. What belongs to this computer stays.
+pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
+    let mut c = app.db();
+    let before = copies::make(app, &c, "ripristino")?;
+    let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
+    rusqlite::backup::Backup::new(src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
+    c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS})"), [])?;
+    for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
+    let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
+    Ok(json!({ "libri": n, "copia_precedente": before }))
+}
+
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-const KEYS: &str = "'discogs_token', 'google_key', 'custom_key', 'custom_url'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

@@ -1,4 +1,4 @@
-import { showError, $, $$, api, ask, by, checkbox, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, money, names, openLink, put, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values } from './lib.js';
 import { go, render, restart } from './app.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
 
@@ -139,14 +139,20 @@ export async function stats(el, _m, q) {
 
 // ---- files -----------------------------------------------------------------
 const FAM = { titolo: 'Titolo', sottotitolo: 'Sottotitolo', autori: 'Autori', contributori: 'Altri collaboratori', editore: 'Editore', anno: 'Anno', edizione: 'Edizione', lingua: 'Lingua', pagine: 'Pagine', genere: 'Genere', dewey: 'Dewey', parole_chiave: 'Parole chiave', descrizione: 'Descrizione', formato: 'Formato', collana: 'Collana', prezzo: 'Prezzo', isbn: 'ISBN', ean: 'EAN', posizione: 'Posizione', supporto: 'Tracce, interpreti e durata', personali: 'Letture, voti e note' };
+/** Why the program made a copy by itself. */
+const WHY = { giornaliera: 'Prima modifica del giorno', importazione: 'Importazione', modifica: 'Modifica di più libri', unione: 'Unione', eliminazione: 'Eliminazione', cestino: 'Cestino svuotato', ripristino: 'Ripristino', aggiornamento: 'Aggiornamento del programma' };
 export async function files(el) {
-  const [s, todo] = await Promise.all([get('/settings'), get('/books/incomplete')]);
+  const [s, todo, { items: copies }] = await Promise.all([get('/settings'), get('/books/incomplete'), get('/copies')]);
   put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
     <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing.')}</p><br>
       <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
     <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. Le cerco nei cataloghi per codice o per titolo, senza toccare quello che hai scritto tu.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
     <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')}</p><button class="b p" id="esp">${t('Esporta')}</button></div>
-      <div class="riquadro"><h2>${t('Copia di sicurezza')}</h2><p>${t('Un solo file con libri, copertine e prestiti. Tienilo su un altro disco.')} ${s.ultimo_backup ? t('Ultima copia: {d}', { d: day(s.ultimo_backup) }) : t('Non ne hai ancora fatta una.')}</p><div class="azioni"><button class="b p" id="bk">${t('Salva una copia')}</button><label class="b" id="rip"><input type="file" class="sr" accept=".zip">${t('Ripristina')}</label></div></div></section>`);
+      <div class="riquadro"><h2>${t('Copia di sicurezza')}</h2><p>${t('Un solo file con libri, copertine e prestiti. Tienilo su un altro disco.')} ${s.ultimo_backup ? t('Ultima copia: {d}', { d: day(s.ultimo_backup) }) : t('Non ne hai ancora fatta una.')}</p><div class="azioni"><button class="b p" id="bk">${t('Salva una copia')}</button>${native ? h`<button class="b" id="rip">${t('Ripristina una copia')}</button>` : h`<label class="b" id="rip"><input type="file" class="sr" accept=".zip">${t('Ripristina una copia')}</label>`}</div></div></section>
+    <section class="sez"><h2>${t('Copie automatiche')}</h2><p>${t('Ne faccio una prima della prima modifica di ogni giorno, e prima di importare, unire, eliminare o modificare più libri insieme.')}</p><br>
+      ${copies.length ? h`<div class="tabw"><table class="tab" id="copie"><thead><tr><th>${t('Quando')}</th><th>${t('Prima di che cosa')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${copies.map((c, i) => h`<tr ${i > 4 ? h`hidden` : ''}><td>${moment(c.quando)}</td><td>${t(WHY[c.motivo] ?? c.motivo)}</td><td class="num">${c.libri == null ? t('non si legge') : count(c.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b" data-copia="${c.nome}" aria-label="${t('Ripristina la copia del {d}', { d: moment(c.quando) })}">${t('Ripristina')}</button></div></td></tr>`)}</tbody></table></div>${copies.length > 5 ? h`<p id="resto"><button class="link" id="altre">${t('Mostra tutte: {n}', { n: copies.length })}</button></p>` : ''}` : h`<p>${t('Non ce n’è ancora nessuna: la prima arriva quando c’è qualcosa da salvare.')}</p>`}<br>
+      <div class="riquadro"><h3>${t('Ogni settimana in un’altra cartella')}</h3><p>${s.cartella_copie ? h`${t('Scrivo la copia completa in {d}.', { d: s.cartella_copie })} ${s.ultima_copia_esterna ? t('Ultima copia: {d}', { d: day(s.ultima_copia_esterna) }) : t('Non ne hai ancora fatta una.')}` : t('Scegli un disco esterno o una cartella sincronizzata: ci metto la copia completa, copertine comprese, e tengo le ultime quattro. Chi legge quella cartella può leggere la tua biblioteca.')}</p>
+        <div class="azioni"><button class="b" id="dove">${s.cartella_copie ? t('Cambia cartella') : t('Scegli la cartella')}</button>${s.cartella_copie ? h`<button class="b" id="ora">${t('Fai una copia adesso')}</button><button class="link" id="basta">${t('Non farla più')}</button>` : ''}</div></div></section>`);;
   const box = $('#ant', el), drop = $('#imp', el);
   $('#mod', el).onclick = () => save('/export?formato=modello').catch(fail);
   $('#tutti', el)?.addEventListener('click', () => complete(todo.ids));
@@ -177,12 +183,22 @@ export async function files(el) {
     } catch (e) { put(box, h`<p class="avviso male">${e.message}</p>`); }
   }
   $('#esp', el).onclick = () => exportDialog();
-  $('#bk', el).onclick = async () => { try { if (await save('/backup')) { await api('PUT', '/settings', { ultimo_backup: today() }); toast(t('Copia salvata.')); render(); } } catch (e) { fail(e); } };
-  $('#rip input', el).onchange = async e => {
-    const f = e.target.files[0]; e.target.value = '';
-    if (!f || !await sure(t('Ripristinare questa copia?'), t('Sostituisce tutta la biblioteca attuale, che prima viene salvata in un file accanto.'), t('Ripristina'))) return;
-    try { const r = await upload('/restore', f); toast(t('Biblioteca ripristinata. Libri: {n}', { n: count(r.libri) })); await restart(); } catch (x) { fail(x); }
+  $('#bk', el).onclick = async () => { try { if (await backup()) { await api('PUT', '/settings', { ultimo_backup: today() }); toast(t('Copia salvata.')); render(); } } catch (e) { fail(e); } };
+  const back = async run => { try { const r = await run(); if (!r) return; toast(t('Biblioteca ripristinata. Libri: {n}', { n: count(r.libri) })); await restart(); } catch (x) { fail(x); } };
+  const agree = () => sure(t('Ripristinare questa copia?'), t('Sostituisce tutta la biblioteca attuale. Prima ne faccio una copia, che trovi tra quelle automatiche.'), t('Ripristina'));
+  if (native) $('#rip', el).onclick = async () => { if (await agree()) await back(restoreFrom); };
+  else $('#rip input', el).onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f && await agree()) await back(() => restoreFrom(f)); };
+  $$('[data-copia]', el).forEach(b => b.onclick = async () => { if (await agree()) await back(() => api('POST', '/copies/restore', { nome: b.dataset.copia })); });
+  $('#altre', el)?.addEventListener('click', () => { $$('#copie tr[hidden]', el).forEach(r => { r.hidden = false; }); $('#resto', el).hidden = true; });
+  const folder = async cartella_copie => { await api('PUT', '/settings', { cartella_copie }); if (cartella_copie) await api('POST', '/copies/external', { ora: true }); toast(cartella_copie ? t('Copia salvata.') : t('Salvato.')); render(); };
+  $('#dove', el).onclick = async () => {
+    try {
+      if (!native) return void await ask({ title: t('Scegli la cartella'), body: field('cartella_copie', t('Cartella'), s.cartella_copie), submit: v => folder(v.cartella_copie) });
+      const d = await chooseFolder(); if (d) await folder(d);
+    } catch (x) { fail(x); }
   };
+  $('#ora', el)?.addEventListener('click', async e => { e.currentTarget.disabled = true; try { await api('POST', '/copies/external', { ora: true }); toast(t('Copia salvata.')); } catch (x) { fail(x); } render(); });
+  $('#basta', el)?.addEventListener('click', () => folder('').catch(fail));
 }
 
 // ---- settings and trash ----------------------------------------------------
@@ -203,7 +219,8 @@ export async function settings(el) {
       <h3>${t('Sempre attivi, senza account')}</h3><dl class="fonti">${[[t('Libri'), 'Servizio Bibliotecario Nazionale (SBN), Open Library, BnF, DNB, Libris, Library of Congress, K10plus, BIBSYS'], [t('Dischi'), 'MusicBrainz, Deezer'], [t('Film'), 'Wikidata, Wikipedia'], [t('Copertine'), 'Open Library, Goodreads, Amazon, Cover Art Archive, Deezer']].map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
-    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+  $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
   const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
   $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
@@ -229,13 +246,15 @@ export async function settings(el) {
     } catch (x) { showError(e.target, x); }
   };
 }
-export async function trash(el) {
-  const r = await get('/books', { cestino: 1, per: 200 });
+export async function trash(el, _m, q) {
+  const r = await get('/books', { cestino: 1, page: q.get('page') || 1 });
+  if (!r.items.length && r.page > 1) return go('/cestino?page=' + (r.page - 1));
   put(el, h`<div class="testa"><div><h1>${t('Cestino')}</h1><p>${t('Risultati: {n}', { n: count(r.total) })}</p></div>${r.total ? h`<button class="b d" id="svuota">${t('Svuota il cestino')}</button>` : ''}</div>
-    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Eliminato il')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.map(b => h`<tr><td>${b.titolo}<br>${by(b)}</td><td>${day(b.deleted_at)}</td><td><div class="azioni"><button class="b" data-rip="${b.id}">${t('Recupera')}</button><button class="b d" data-via="${b.id}">${t('Elimina per sempre')}</button></div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Il cestino è vuoto')}</h2><p></p></div>`}`);
+    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Eliminato il')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.map(b => h`<tr><td>${b.titolo}<br>${by(b)}</td><td>${day(b.deleted_at)}</td><td><div class="azioni"><button class="b" data-rip="${b.id}">${t('Recupera')}</button><button class="b d" data-via="${b.id}">${t('Elimina per sempre')}</button></div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Il cestino è vuoto')}</h2><p></p></div>`}${pager(r)}`);
+  $$('[data-p]', el).forEach(b => b.onclick = () => go('/cestino?page=' + b.dataset.p));
   $$('[data-rip]', el).forEach(b => b.onclick = async () => { try { await api('POST', `/books/${b.dataset.rip}/restore`); toast(t('Libro recuperato.')); render(); } catch (e) { fail(e); } });
-  const gone = async p => { if (await sure(t('Eliminare per sempre?'), t('L’operazione non si può annullare.'), t('Elimina per sempre'))) try { await api('DELETE', p); render(); } catch (e) { fail(e); } };
+  const gone = async (p, n) => { if (await sure(t('Eliminare per sempre?'), `${n > 1 ? t('Spariscono {n} libri, anche quelli nelle altre pagine.', { n: count(n) }) + ' ' : ''}${t('Le copie automatiche li conservano ancora per qualche tempo.')}`, t('Elimina per sempre'))) try { await api('DELETE', p); render(); } catch (e) { fail(e); } };
   $$('[data-via]', el).forEach(b => b.onclick = () => gone('/trash/' + b.dataset.via));
-  $('#svuota', el)?.addEventListener('click', () => gone('/trash'));
+  $('#svuota', el)?.addEventListener('click', () => gone('/trash', r.total));
 }
 export { shelfGrid, names };

@@ -170,6 +170,30 @@ impl Fetch for Recorded {
     }
 }
 
+/// Asks the real catalogues and keeps every good answer in a folder, ready for `Recorded`.
+/// The keys travel in headers: neither the names nor the files hold them.
+pub struct Recording(pub Box<dyn Fetch>, pub PathBuf);
+
+impl Recording {
+    fn keep(&self, url: &str, r: Result<Page, String>) -> Result<Page, String> {
+        if let Ok(p) = &r {
+            if p.status == 200 {
+                let _ = std::fs::create_dir_all(&self.1).and_then(|_| std::fs::write(self.1.join(recorded_name(url)), &p.bytes));
+            }
+        }
+        r
+    }
+}
+
+impl Fetch for Recording {
+    fn get(&self, url: &str, key: Key) -> Result<Page, String> {
+        self.keep(url, self.0.get(url, key))
+    }
+    fn get_within(&self, url: &str, key: Key, secs: u64) -> Result<Page, String> {
+        self.keep(url, self.0.get_within(url, key, secs))
+    }
+}
+
 type Book = Map<String, Value>;
 
 pub(crate) fn put(b: &mut Book, k: &str, v: impl Into<Value>) {

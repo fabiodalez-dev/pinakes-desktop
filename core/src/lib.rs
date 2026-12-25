@@ -2,6 +2,7 @@
 #[macro_use]
 pub mod text;
 pub mod catalog;
+pub mod copies;
 pub mod db;
 pub mod dewey;
 pub mod exchange;
@@ -91,6 +92,10 @@ pub enum Reply {
 pub struct App {
     pub(crate) dir: PathBuf,
     db: Mutex<rusqlite::Connection>,
+    /// One whole copy or restore at a time: they share their temporary files.
+    files: Mutex<()>,
+    /// The day whose first change has already been seen.
+    day: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) web: Box<dyn scrape::Fetch>,
 }
 
@@ -99,22 +104,67 @@ impl App {
         // Tests replay recorded catalogue answers; the shipped app never sets this variable.
         let web: Box<dyn scrape::Fetch> = match std::env::var_os("PINAKES_FIXTURES") {
             Some(d) => Box::new(scrape::Recorded(d.into())),
-            None => Box::new(scrape::Web::new()),
+            // for whoever writes the tests: keeps what the catalogues really answer
+            None => match std::env::var_os("PINAKES_RECORD") {
+                Some(d) => Box::new(scrape::Recording(Box::new(scrape::Web::new()), d.into())),
+                None => Box::new(scrape::Web::new()),
+            },
         };
         Self::with(dir, web)
     }
     pub fn with(dir: &Path, web: Box<dyn scrape::Fetch>) -> Res<App> {
         std::fs::create_dir_all(dir.join("copertine"))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), web })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
     }
-    pub fn handle(&self, r: Req) -> Reply {
-        match routes::route(self, &r) {
-            Ok(x) => x,
-            Err(e) => Reply::Json(e.status, json!({ "error": e.msg, "data": e.data })),
+    pub(crate) fn files(&self) -> MutexGuard<'_, ()> {
+        self.files.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    pub fn log(&self, text: &str) {
+        log(&self.dir, text);
+    }
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+    /// The first change of a day finds a copy of the library as it was before it.
+    fn first_of_the_day(&self) {
+        let today = chrono::Local::now().date_naive();
+        let mut day = self.day.lock().unwrap_or_else(|p| p.into_inner());
+        if *day == Some(today) { return; }
+        *day = Some(today);
+        // without room for a copy one can still note who has a book
+        if let Err(e) = copies::make(self, &self.db(), "giornaliera") {
+            self.log(&format!("no copy of the day: {} {}", e.msg, e.data));
         }
+    }
+    pub fn handle(&self, r: Req) -> Reply {
+        let run = || {
+            if r.method != "GET" { self.first_of_the_day(); }
+            routes::route(self, &r)
+        };
+        let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+            Ok(Ok(x)) => return x,
+            Ok(Err(e)) => e,
+            Err(p) => {
+                let p = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": p }))
+            }
+        };
+        // the address without its question: a key or a title may be in it
+        if e.status == 500 { self.log(&format!("{} {}: {} {}", r.method, r.path, e.msg, e.data["detail"])); }
+        Reply::Json(e.status, json!({ "error": e.msg, "data": e.data }))
+    }
+}
+
+/// Adds a line to the log in the folder of the data. It never leaves the computer.
+pub fn log(dir: &Path, text: &str) {
+    use std::io::Write;
+    let f = dir.join("pinakes.log");
+    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 1024 * 1024) { let _ = std::fs::rename(&f, dir.join("pinakes.log.1")); }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+        let _ = writeln!(f, "{} {} {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"), text.replace('\n', " "));
     }
 }

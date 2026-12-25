@@ -18,6 +18,7 @@ export async function setLocale(l) {
 }
 export const t = (s, p) => (words[s] ?? s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
 export const day = s => s ? new Date(s.slice(0, 10) + 'T12:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+export const moment = s => new Date(s).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 export const count = n => new Intl.NumberFormat(locale).format(n ?? 0);
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
@@ -45,6 +46,14 @@ export async function save(path) {
   document.body.append(a); a.click(); a.remove();
   return true;
 }
+const call = (what, a) => TAURI.core.invoke(what, a).catch(e => { throw e?.error ? new ApiError(500, e) : new Error(t(String(e))); });
+/** Whether this is the application, with its windows for files and folders, or the page the tests open. */
+export const native = !!TAURI;
+/** The whole library, written straight to the disk: null when the person cancels. */
+export const backup = () => TAURI ? call('backup') : save('/backup');
+export const restoreFrom = file => TAURI ? call('restore') : upload('/restore', file);
+export const chooseFolder = () => call('choose_folder');
+export const openFolder = () => call('open_folder');
 export const openLink = url => TAURI ? TAURI.core.invoke('open_link', { url }) : window.open(url, '_blank', 'noopener');
 const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
@@ -207,3 +216,8 @@ export function genreSearch(list) {
 export const genreOptions = (list, none) => [['', none], ...genreTree(list).flat.map(g => [g.id, g.path.join(' › ')])];
 export const place = b => b.posizione && b.posizione_progressiva ? `${b.posizione} · ${b.posizione_progressiva}` : b.posizione;
 export const shelf = p => [p.stanza, p.scaffale, p.mensola].filter(Boolean).join(' · ');
+/** The buttons under a list that has more than one page. */
+export function pager(r) {
+  const pages = Math.ceil(r.total / r.per);
+  return pages > 1 ? h`<nav class="pagine" aria-label="${t('Pagine')}"><button class="b ico" data-p="${r.page - 1}" ${r.page < 2 ? h`disabled` : ''} aria-label="${t('Pagina precedente')}">${icon('su')}</button><span>${t('Pagina {n} di {m}', { n: r.page, m: pages })}</span><button class="b ico" data-p="${r.page + 1}" ${r.page >= pages ? h`disabled` : ''} aria-label="${t('Pagina successiva')}">${icon('giu')}</button></nav>` : '';
+}

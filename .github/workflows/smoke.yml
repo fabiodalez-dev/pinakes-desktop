@@ -34,22 +34,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'windows-${{ matrix.kind }}', path: '*.png' }
-  mac-intel:
-    runs-on: macos-15-intel
+  mac:
+    strategy: { fail-fast: false, matrix: { include: [{ arch: x64, on: macos-15-intel }, { arch: aarch64, on: macos-15 }] } }
+    runs-on: ${{ matrix.on }}
     steps:
+      - uses: actions/checkout@v4
       - run: |
-          gh release download "$TAG" -p '*x64.dmg'
-          mkdir disk; echo Y | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$PWD/disk" *x64.dmg >/dev/null
+          gh release download "$TAG" -p '*${{ matrix.arch }}.dmg'
+          mkdir disk; echo Y | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$PWD/disk" *${{ matrix.arch }}.dmg >/dev/null
           cp -R "disk/Pinakes Desktop.app" /Applications/
           codesign --verify --deep --strict "/Applications/Pinakes Desktop.app"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "/Applications/Pinakes Desktop.app/Contents/Info.plist")
           file "/Applications/Pinakes Desktop.app/Contents/MacOS/$exe"
+          # the library of somebody who comes from 0.1.7
+          mkdir "$RUNNER_TEMP/library"; cp core/tests/fixtures/library-0.1.7.db "$RUNNER_TEMP/library/biblioteca.db"
           PINAKES_DATA_DIR="$RUNNER_TEMP/library" "/Applications/Pinakes Desktop.app/Contents/MacOS/$exe" & p=$!
-          sleep 25; screencapture -x mac-intel.png || true
-          kill -0 $p; test -s "$RUNNER_TEMP/library/biblioteca.db"
+          sleep 25; screencapture -x mac-${{ matrix.arch }}.png || true
+          kill -0 $p; test "$(sqlite3 "$RUNNER_TEMP/library/biblioteca.db" "SELECT titolo FROM libri WHERE id = 1")" = 'Il nome della rosa'
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: mac-intel, path: '*.png' }
+        with: { name: 'mac-${{ matrix.arch }}', path: '*.png' }
   linux:
     strategy:
       fail-fast: false
@@ -61,8 +65,10 @@ jobs:
           - { kind: rpm, image: 'fedora:42' }
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - run: |
           gh release download "$TAG" -p "*.${{ matrix.kind }}"
+          mkdir library; cp core/tests/fixtures/library-0.1.7.db library/biblioteca.db
           cat > open.sh <<'S'
           set -e
           cd /w; f=$(ls *."$1")
@@ -70,13 +76,14 @@ jobs:
           else export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq xvfb imagemagick dbus-x11 procps x11-apps >/dev/null
             if [ "$1" = deb ]; then apt-get install -y -qq "./$f" >/dev/null; else apt-get install -y -qq libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 >/dev/null; fi; fi
           if [ "$1" = AppImage ]; then chmod +x "$f"; exe="/w/$f --appimage-extract-and-run"; else exe=$(ls /usr/bin/pinakes*); fi
-          export PINAKES_DATA_DIR=/tmp/library DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1
+          export PINAKES_DATA_DIR=/w/library DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1
           Xvfb :9 -screen 0 1280x860x24 & sleep 2
           dbus-run-session -- $exe & p=$!
           sleep 25; import -window root "linux-$1-$2.png"
-          kill -0 $p; test -s /tmp/library/biblioteca.db; echo "open on $2"
+          kill -0 $p; echo "open on $2"
           S
           docker run --rm --shm-size=1g -v "$PWD:/w" ${{ matrix.image }} bash /w/open.sh ${{ matrix.kind }} "$(echo ${{ matrix.image }} | tr : -)"
+          test "$(sudo sqlite3 library/biblioteca.db "SELECT titolo FROM libri WHERE id = 1")" = 'Il nome della rosa'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'linux-${{ matrix.kind }}-${{ strategy.job-index }}', path: '*.png' }
