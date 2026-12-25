@@ -99,6 +99,8 @@ fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
     let path = format!("/api/covers{}", uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
     match lib.handle(Req::new("GET", &path, vec![])) {
         Reply::File { mime, bytes, .. } => http::Response::builder().header("Content-Type", mime)
+            // the page reads the colours of a cover: the scheme answers to this window alone
+            .header("Access-Control-Allow-Origin", "*")
             // the address of a cover changes with its picture
             .header("Cache-Control", if path.contains("?v=") { "max-age=31536000, immutable" } else { "no-store" }).body(bytes),
         _ => http::Response::builder().status(404).body(vec![]),

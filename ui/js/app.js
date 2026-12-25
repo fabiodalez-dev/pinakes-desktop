@@ -3,10 +3,11 @@ import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
 import { view } from './view.js';
+import { covers, paint, turn } from './motion.js';
 import { batch, tidy } from './tidy.js';
 
 const MENU = () => [
-  ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/catalogo', 'griglia', t('Catalogo'), t('Tutto, a tutta pagina')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
+  ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
   ['/archivio', 'gente', t('Archivio'), t('Autori, editori, generi, collane')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
   ['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, servizi, cestino')],
@@ -93,7 +94,7 @@ async function home(el, _m, q) {
     ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
       ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
     : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
-    ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/scheda/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
+    ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${b.numero_pagine ? h`<progress max="${b.numero_pagine}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
       <form><input name="p" type="number" min="0" ${b.numero_pagine ? h`max="${b.numero_pagine}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${t('Pagina')}" placeholder="${t('Pagina')}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
     <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#${to({}, '/libri')}">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
@@ -122,6 +123,49 @@ async function home(el, _m, q) {
   });
 }
 
+// Two areas: one to look at things, one to manage them. The switch is always in the same corner.
+const looks = p => p === '/catalogo' || p.startsWith('/scheda/'), last = { consulta: '/catalogo', gestione: '/' };
+function area() {
+  put($('#area'), h`<a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a>
+    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label></form>
+    <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>`);
+  $$('#aree a').forEach(a => a.addEventListener('click', () => api('PUT', '/settings', { area: a.dataset.area }).catch(fail)));
+  const form = $('#trova');
+  // the dashes and spaces printed in an ISBN are not in the library
+  const code = s => /^[\dXx][\dXx\s-]{6,16}$/.test(s) ? s.replace(/[\s-]/g, '') : '', said = () => form.q.value.trim();
+  let timer;
+  const look = () => {
+    const [path, qs] = location.hash.slice(1).split('?'), p = new URLSearchParams(path === '/catalogo' ? qs : ''), q = code(said()) || said();
+    if ((p.get('q') ?? '') === q && path === '/catalogo') return;
+    q ? p.set('q', q) : p.delete('q');
+    go('/catalogo' + (p.size ? '?' + p : ''));
+  };
+  form.q.oninput = () => { clearTimeout(timer); timer = setTimeout(look, 300); };
+  form.onsubmit = async e => {
+    e.preventDefault(); clearTimeout(timer);
+    const c = code(said());
+    if (c.length >= 8) {
+      const r = await get('/books', { q: c, desiderata: 0, per: 2 }).catch(() => ({ items: [] }));
+      if (r.items.length === 1) { form.q.blur(); go('/scheda/' + r.items[0].id); return; }
+    }
+    look();
+  };
+}
+/** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
+function follow(path, target, qs) {
+  const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
+  document.body.classList.toggle('pieno', front);
+  if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
+  $$('#aree a').forEach(a => {
+    const on = (a.dataset.area === 'consulta') === front;
+    on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
+    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : last[a.dataset.area]);
+  });
+  const box = $('#trova [name=q]');
+  if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
+  if (!front || (path === '/catalogo' && !$('.palco'))) paint(null);
+}
+
 const ROUTES = [
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
@@ -130,7 +174,7 @@ let here = null, shown = 0;
 export async function render() {
   const target = location.hash.slice(1) || '/';
   if (books.dirty() && target !== here && !await books.leave()) { history.replaceState(null, '', '#' + here); return; }
-  const same = here?.split('?')[0] === target.split('?')[0];
+  const same = here?.split('?')[0] === target.split('?')[0], before = here;
   here = target;
   const [path, qs] = target.split('?');
   const el = document.createElement('div'), me = ++shown;
@@ -149,12 +193,19 @@ export async function render() {
     console.error(e);
   }
   if (me !== shown) return;
-  const top = $('#main').scrollTop;
-  document.body.classList.toggle('pieno', path === '/catalogo' || path.startsWith('/scheda/'));
-  $('#main').replaceChildren(el);
-  $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
+  const top = $('#main').scrollTop, front = looks(path), move = same && front ? covers($('#main')) : null;
+  const item = [target, before].map(x => x?.match(/^\/scheda\/(\d+)/)?.[1]).find(Boolean);
+  const swap = () => {
+    if (me !== shown) return;
+    $('#main').replaceChildren(el);
+    follow(path, target, qs);
+    $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
+  };
+  if (before && target !== before && (front || looks(before.split('?')[0])) && !(same && path === '/catalogo')) await turn(item, swap); else swap();
+  if (me !== shown) return;
+  move?.(el);
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';
-  if (!same) { ($('[autofocus]', el) ?? $('#main')).focus({ preventScroll: true }); }
+  if (!same && !$('#trova')?.contains(document.activeElement)) { ($('[autofocus]', el) ?? $('#main')).focus({ preventScroll: true }); }
   late().catch(() => {});
 }
 export const go = p => { if (location.hash === '#' + p) render(); else location.hash = p; };
@@ -171,16 +222,20 @@ async function start() {
     return;
   }
   await setLocale(s.lingua);
-  $('#side').hidden = false;
+  $('#side').hidden = $('#area').hidden = false;
+  area();
   side();
   narrow(s.barra === 'icone');
   $('#stringi').onclick = fold;
+  // the first thing seen is the library, unless one was working on it; an empty one starts from its first steps
+  if (!location.hash && s.area !== 'gestione' && (await get('/books', { desiderata: 0, per: 1 })).total) history.replaceState(null, '', '#/catalogo');
   window.onhashchange = render;
   await render();
 }
 export const restart = start;
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input,textarea,select,dialog') || $('dialog[open]') || $('#side').hidden) return;
+  if (document.body.classList.contains('pieno')) { if (e.key === '/') { e.preventDefault(); $('#trova input').focus(); } if (e.key !== '?') return; }
   if (e.key === '/') { e.preventDefault(); const s = $('.cerca input'); if (s) s.focus(); else { go('/libri'); setTimeout(() => $('.cerca input')?.focus(), 200); } }
   if (e.key === '?') {
     e.preventDefault();

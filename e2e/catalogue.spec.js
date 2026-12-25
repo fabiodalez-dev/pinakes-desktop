@@ -1,4 +1,4 @@
-// The catalogue on a page of its own: no menu, every filter with its figures, more covers as one scrolls.
+// The front page of the area to look at things: no menu, the covers in front, every filter with its figures, more covers as one scrolls.
 const { test, expect } = require('./lib');
 test.describe.configure({ mode: 'serial' });
 const box = (app, k) => app.locator(`.tendina[data-f=${k}]`);
@@ -11,14 +11,17 @@ test.beforeAll(async ({ lib }) => {
   for (let i = 1; i <= 130; i++) await add({ titolo: `Volume ${String(i).padStart(3, '0')}`, autori: by(i <= 5 ? 'Élise Ährlich' : `Persona Numero${i}`), editori: [i % 2 ? 'Dispari' : 'Pari'], anno_pubblicazione: i <= 70 ? 1995 : 2005, genere_id: i <= 3 ? leaf : i <= 6 ? root : null, posizione_id: i === 1 ? s : null, preferito: i === 2 ? 1 : 0, collana: i < 3 ? 'Collana di casa' : '' });
   await add({ titolo: 'Un disco', tipo_media: 'disco', stato_lettura: 'letto' });
 });
-test('it opens from the menu and takes the whole window', async ({ app }) => {
+test('the switch in the corner leads there and back, and the page takes the whole window', async ({ app }) => {
   await app.open('/');
-  await app.locator('#side a.voce', { hasText: 'Catalogo' }).click();
+  await expect(app.locator('#side a.voce', { hasText: 'Catalogo' })).toHaveCount(0);
+  const where = async () => { const b = await app.locator('#aree').boundingBox(); return [Math.round(b.x), Math.round(b.y)]; }, corner = await where();
+  await app.locator('#aree').getByRole('link', { name: 'Consulta' }).click();
   await expect(app.locator('h1')).toHaveText('Catalogo');
+  expect(await where()).toEqual(corner);
   await expect(app.locator('#side')).toBeHidden();
   expect((await app.locator('main').boundingBox()).width).toBe(1280);
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 131');
-  await app.getByRole('link', { name: 'Menu' }).click();
+  await expect(app.locator('.esiti')).toContainText('Risultati: 131');
+  await app.locator('#aree').getByRole('link', { name: 'Gestisci' }).click();
   await expect(app.locator('#side')).toBeVisible();
   await expect(app.locator('h1')).toHaveText('La tua biblioteca');
 });
@@ -47,12 +50,12 @@ test('the filters work together, each with its figures', async ({ app }) => {
   await app.locator('.chips .chip', { hasText: 'Élise' }).click();
   await expect(app.locator('.chips .chip')).toHaveCount(2);
   await app.getByRole('link', { name: 'Rimuovi tutti i filtri' }).click();
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 131');
+  await expect(app.locator('.esiti')).toContainText('Risultati: 131');
 });
 test('kind, years, favourites and words', async ({ app }) => {
   await app.open('/catalogo');
   await choose(app, 'anno_da', '1990–1999');
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 70');
+  await expect(app.locator('.esiti')).toContainText('Risultati: 70');
   await app.locator('.chips .chip', { hasText: '1990–1999' }).click();
   await app.locator('[data-flag=preferiti]').click();
   await expect(app.locator('.volume')).toHaveCount(1);
@@ -69,13 +72,13 @@ test('kind, years, favourites and words', async ({ app }) => {
   await expect(app.locator('.generi-cat a')).toHaveCount(3);
   await app.locator('.generi-cat a', { hasText: 'Tutti' }).click();
   await expect(app.locator('.generi-cat a', { hasText: 'Tutti' })).toHaveAttribute('aria-current', 'true');
-  await app.locator('.cat-filtri [name=q]').pressSequentially('elise', { delay: 20 });
+  await app.locator('#trova [name=q]').pressSequentially('elise', { delay: 20 });
   await expect(app.locator('.volume')).toHaveCount(5);
-  await expect(app.locator('.cat-filtri [name=q]')).toBeFocused();
-  await app.locator('.cat-filtri [name=q]').fill('zzzz');
+  await expect(app.locator('#trova [name=q]')).toBeFocused();
+  await app.locator('#trova [name=q]').fill('zzzz');
   await expect(app.locator('.vuoto')).toContainText('Nessun libro corrisponde');
   await app.getByRole('link', { name: 'Mostra tutto' }).click();
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 131');
+  await expect(app.locator('.esiti')).toContainText('Risultati: 131');
 });
 test('more covers arrive while scrolling, and coming back finds the same place', async ({ app }) => {
   await app.open('/catalogo?sort=titolo');
@@ -105,7 +108,7 @@ test('by keyboard: open, move, choose, close', async ({ app }) => {
   await expect(box(app, 'editore').locator('li')).toHaveCount(2);
   await app.keyboard.press('ArrowDown'); await app.keyboard.press('ArrowDown'); await app.keyboard.press('ArrowUp'); await app.keyboard.press('Enter');
   await expect(app.locator('.chips')).toContainText('Dispari');
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 65');
+  await expect(app.locator('.esiti')).toContainText('Risultati: 65');
 });
 test('as a list, and in a narrow window', async ({ app }) => {
   await app.open('/catalogo?sort=titolo');
@@ -128,7 +131,7 @@ test('as a list, and in a narrow window', async ({ app }) => {
 test('two filters clicked one right after the other are both kept', async ({ app }) => {
   await app.open('/catalogo');
   await choose(app, 'anno_da', '1990–1999');
-  await expect(app.locator('.cat-testa')).toContainText('Risultati: 70');
+  await expect(app.locator('.esiti')).toContainText('Risultati: 70');
   // the answers are slow: the second click finds the page as it was before the first
   await app.route('**/api/overview*', async r => { await new Promise(f => setTimeout(f, 600)); await r.continue(); });
   await app.locator('.chips .chip', { hasText: '1990–1999' }).click();
@@ -136,7 +139,64 @@ test('two filters clicked one right after the other are both kept', async ({ app
   await expect(app.locator('.chips .chip')).toHaveText([/^Preferiti/]);
   await app.locator('[data-flag=preferiti]').click();
   await app.locator('.generi-cat a', { hasText: 'Dischi' }).click();
-  await expect(app.locator('.chips')).toHaveCount(0);
+  await expect(app.locator('.chips .chip')).toHaveCount(0);
   await expect(app.locator('.volume')).toHaveCount(1);
   await expect(app.locator('.volume')).toContainText('Un disco');
+});
+test('an ISBN, with its dashes or not, leads to its book; words to what they find', async ({ app, lib }) => {
+  const id = (await lib.api('POST', '/books', { titolo: 'Il libro col codice', isbn13: '9788845292613' })).id;
+  const box = app.locator('#trova [name=q]');
+  for (const code of ['978-88-452-9261-3', '9788845292613', '88-452-9261-4']) {
+    await app.open('/catalogo');
+    await box.fill(code); await box.press('Enter');
+    await expect(app).toHaveURL(new RegExp(`#/scheda/${id}$`));
+    await expect(app.locator('h1')).toHaveText('Il libro col codice');
+  }
+  // from the page of an item, without Enter
+  await box.pressSequentially('col codice', { delay: 30 });
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('col codice');
+  await expect(app.locator('.palco')).toHaveCount(0);
+  await box.fill('978-88-452-9261-3');
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await expect(app.locator('.volume')).toContainText('Il libro col codice');
+});
+test('the covers in front: arrows, a click at the side, a click on the one in front', async ({ app }) => {
+  await app.open('/catalogo');
+  const title = app.locator('.insegna h2'), names = await app.locator('.giostra a').evaluateAll(a => a.map(x => x.querySelector('.senza span').textContent));
+  expect(names.length).toBe(11);
+  await expect(title).toHaveText(names[2]);
+  await app.keyboard.press('ArrowRight');
+  await expect(title).toHaveText(names[3]);
+  await app.getByRole('button', { name: 'Precedente' }).click();
+  await expect(title).toHaveText(names[2]);
+  await expect(app.getByRole('button', { name: 'Precedente' })).toBeFocused();
+  await app.locator('.giostra a').nth(4).evaluate(a => a.click());
+  await expect(title).toHaveText(names[4]);
+  await expect(app).toHaveURL(/#\/catalogo$/);
+  await app.locator('.giostra a').nth(4).click();
+  await expect(app.locator('h1')).toHaveText(names[4]);
+  await app.goBack();
+  await expect(title).toHaveText(names[4]);
+});
+test('nothing here adds or changes: the keys of the other area are silent', async ({ app }) => {
+  await app.open('/catalogo');
+  await app.keyboard.press('n');
+  await app.keyboard.press('/');
+  await expect(app.locator('#trova [name=q]')).toBeFocused();
+  await expect(app).toHaveURL(/#\/catalogo$/);
+  await expect(app.locator('main input[type=checkbox], main a[href*="modifica"], main a[href^="#/libro/"], main a[href="#/aggiungi"]')).toHaveCount(0);
+});
+test('the app opens on the library, or where one was working', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { area: '' });
+  await app.goto(lib.url);
+  await expect(app.locator('.giostra')).toBeVisible();
+  const saved = app.waitForResponse(r => r.url().endsWith('/settings') && r.request().method() === 'PUT');
+  await app.locator('#aree').getByRole('link', { name: 'Gestisci' }).click();
+  await saved;
+  await expect(app.locator('h1')).toHaveText('La tua biblioteca');
+  await app.goto('about:blank'); await app.goto(lib.url);
+  await expect(app.locator('h1')).toHaveText('La tua biblioteca');
+  await expect(app.locator('#side')).toBeVisible();
 });

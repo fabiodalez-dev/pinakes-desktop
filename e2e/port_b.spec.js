@@ -144,7 +144,6 @@ test('the form: a title is needed, an ISSN is checked, both are kept', async ({ 
 test('more copies from the form', async ({ app }) => {
   await app.open('/libri?q=faro+uno');
   await app.locator('.volume a').click();
-  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('link', { name: 'Modifica' }).click();
   await box(app, 'Copie').fill('3');
   await app.getByRole('button', { name: 'Salva', exact: true }).click();
@@ -204,7 +203,6 @@ test('only the records', async ({ app, lib }) => {
   await app.getByRole('button', { name: 'Applica' }).click();
   await hits(app, 1);
   await app.locator('.volume a').click();
-  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('link', { name: 'Modifica' }).click();
   await box(app, 'Titolo').fill('Kind of Blue bis');
   await app.getByRole('button', { name: 'Salva', exact: true }).click();
@@ -244,7 +242,6 @@ test('from the wish list to the shelf', async ({ app, lib }) => {
   await hits(app, 0);
   await app.open('/desideri');
   await app.locator('.volume a', { hasText: 'Desiderato' }).click();
-  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('button', { name: 'L’ho comprato' }).click();
   await app.toast('Ora è nella tua collezione.');
   await app.open('/libri?q=desiderato');

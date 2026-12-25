@@ -21,15 +21,17 @@ test('from the catalogue: a click shows the book, and there is nothing to fill i
   await expect(app.locator('#side')).toBeHidden();
   const page = app.locator('main');
   for (const w of ['Ada Neri', 'Adelphi', '1992', 'Una storia di mare.', 'Il mare non dimentica.', 'p. 12', 'Da rileggere.', 'In treno', 'Marta']) await expect(page).toContainText(w);
-  await expect(page.locator('input, select, textarea, form')).toHaveCount(0);
+  await expect(page.locator('input, select, textarea, form, a[href^="#/libro/"]')).toHaveCount(0);
   // what is near it: the series first, then the rest of the author, never itself nor twice
   await expect(page.locator('.vicini')).toHaveCount(2);
   await expect(page.locator('.vicini').first().locator('.volume b')).toHaveText(['Opera 1', 'Opera 3', 'Opera 4']);
   await expect(page.locator('.vicini').last().locator('.volume b')).toHaveText(['Fuori collana']);
-  await page.getByRole('link', { name: 'Gestisci' }).click();
+  // the switch goes to the same book, and back
+  await app.locator('#aree').getByRole('link', { name: 'Gestisci' }).click();
+  await expect(app).toHaveURL(new RegExp(`#/libro/${ids[1]}$`));
   await expect(app.locator('[name=stato_lettura]')).toBeVisible();
   await expect(app.locator('#side')).toBeVisible();
-  await app.getByRole('link', { name: 'Torna alla scheda' }).click();
+  await app.locator('#aree').getByRole('link', { name: 'Consulta' }).click();
   await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
 });
 test('the pages turn in the order of the catalogue, with the filters it had', async ({ app }) => {

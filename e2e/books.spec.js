@@ -73,7 +73,6 @@ test('leaving with changes asks first', async ({ app }) => {
 test('edit keeps what is not touched, and suggests known authors', async ({ app }) => {
   await app.open('/libri?q=smorrebrod');
   await app.locator('.volume a').first().click();
-  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('link', { name: 'Modifica' }).click();
   await expect(box(app, 'Genere')).toHaveValue('Prova uno › Prova due › Prova tre');
   await app.getByRole('button', { name: 'Aggiungi una persona' }).click();
@@ -105,7 +104,6 @@ test('search: title, author, keyword, phrase, filter', async ({ app, lib }) => {
 test('reading state, stars and favourite from the page of the book', async ({ app }) => {
   await app.open('/libri?q=atlante');
   await app.locator('.volume a').first().click();
-  await app.getByRole('link', { name: 'Gestisci' }).click();
   await expect(app.locator('h1')).toHaveText('Atlante');
   await app.locator('[name=stato_lettura]').selectOption('letto');
   await expect(app.getByLabel('Finito il')).not.toHaveValue('');
