@@ -42,14 +42,22 @@ const fill = async lib => {
   await lib.api('PUT', `/books/${b.id}`, { tag: ['Estate'], campi: { [own.id]: 12 } });
   await lib.api('POST', '/tags', { nome: 'Regali', colore: 'giallo' });
   await fetch(`${lib.url}api/books/${b.id}/attachments?nome=scontrino.pdf`, { method: 'POST', body: '%PDF-1.4' });
+  const m = (await lib.api('POST', '/periodicals', { titolo: 'La Lanterna', periodicita: 'mensile', editori: [{ nome: 'Edizioni del Molo' }], parole_chiave: 'porti', descrizione: 'Racconti di mare.', sito_web: 'https://lanterna.example' })).id;
+  await lib.api('POST', `/periodicals/${m}/generate`, { anno: 2020 });
+  const n = (await lib.api('GET', `/periodicals/issues?testata=${m}`)).items.map(f => f.id);
+  await lib.api('PUT', '/periodicals/issues/state', { ids: n.slice(0, 8), stato: 'posseduto' }); await lib.api('PUT', '/periodicals/issues/state', { ids: [n[8]], stato: 'reclamato' });
+  await lib.api('POST', '/periodicals/subscriptions', { testata_id: m, fornitore: 'L’edicola', scadenza: '2020-12-31', costo: 40 });
+  const art = (await lib.api('POST', '/periodicals/articles', { titolo: 'Il guardiano', fascicolo_id: n[0], pagine: '3-9', autori: [{ nome: 'Umberto Eco' }], abstract: 'Un faro.', parole_chiave: 'fari', url: 'https://lanterna.example/1' })).id;
+  Object.assign(ids, { m, n: n[0], late: n[9], art });
   const gone = await lib.api('POST', '/books', { titolo: 'Buttato' }); await lib.api('DELETE', `/books/${gone.id}`);
   const { autori: [a], editori: [e] } = await lib.api('GET', `/books/${b.id}`);
+  await lib.api('PUT', `/authors/${a.id}`, await lib.api('GET', `/authors/${a.id}/people/Q12807`));
   Object.assign(ids, { b: b.id, s, a: a.id, e: e.id, p: (await lib.api('GET', '/people')).items[0].id });
 };
 /** What a page has wrong, in words short enough to be read. */
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
-const PAGES = { panoramica: '/', serie: '/serie/1', 'serie da vedere': '/catalogo/serie/1', prestito: () => `/prestiti/${ids.l}`, prenotazioni: '/prestiti/attese', 'calendario dei prestiti': '/prestiti/calendario?mese=2025-01', 'presi in prestito': '/prestiti/presi', 'numeri delle letture': '/statistiche/letture', 'arrivi e spese': '/statistiche/arrivi', 'prestiti in cifre': '/statistiche/prestiti', 'schede da completare': '/statistiche/schede', 'collane in cifre': '/statistiche/collane', persone: '/persone', persona: () => `/persone/${ids.p}`, banco: () => `/banco?persona=${ids.p}`, sposta: () => `/scaffali/sposta?posto=${ids.s}`, 'tipi e campi': '/tipi', tag: '/archivio/tag', 'nuovo gioco': '/nuovo?tipo=gioco', 'fumetti da cercare': '/aggiungi?tipo=fumetto', catalogo: '/catalogo', editori: '/archivio/editori', collane: '/archivio/collane', 'collane con le copertine': '/collane', 'collane da vedere': '/catalogo/collane', 'autori da vedere': '/catalogo/autori', 'editori da vedere': '/catalogo/editori', 'generi da vedere': '/catalogo/generi', autore: () => `/autore/${ids.a}`, editore: () => `/editore/${ids.e}`, genere: '/genere/1', 'autore da vedere': () => `/catalogo/autore/${ids.a}`, collezione: '/libri', 'quasi trovato': '/libri?q=nome+dela+rossa', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', 'statistiche di un anno': '/statistiche?anno=2025', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
+const PAGES = { serie: '/serie/1', 'serie da vedere': '/catalogo/serie/1', prestito: () => `/prestiti/${ids.l}`, prenotazioni: '/prestiti/attese', 'calendario dei prestiti': '/prestiti/calendario?mese=2025-01', 'presi in prestito': '/prestiti/presi', 'numeri delle letture': '/statistiche/letture', 'arrivi e spese': '/statistiche/arrivi', 'prestiti in cifre': '/statistiche/prestiti', 'schede da completare': '/statistiche/schede', 'collane in cifre': '/statistiche/collane', emeroteca: '/emeroteca', testata: () => `/emeroteca/${ids.m}`, fascicolo: () => `/emeroteca/fascicolo/${ids.n}`, 'fascicolo in ritardo': () => `/emeroteca/fascicolo/${ids.late}`, mancano: '/emeroteca/mancano', abbonamenti: '/emeroteca/abbonamenti', articoli: '/emeroteca/articoli', articolo: () => `/emeroteca/articolo/${ids.art}`, 'nuova testata': '/emeroteca/nuova', 'modifica fascicolo': () => `/emeroteca/fascicolo/${ids.n}/modifica`, 'modifica articolo': () => `/emeroteca/articolo/${ids.art}/modifica`, 'emeroteca da guardare': '/catalogo/emeroteca', 'testata da guardare': () => `/catalogo/emeroteca/${ids.m}`, 'fascicolo da guardare': () => `/catalogo/emeroteca/fascicolo/${ids.n}`, 'articolo da guardare': () => `/catalogo/emeroteca/articolo/${ids.art}`, panoramica: '/', persone: '/persone', persona: () => `/persone/${ids.p}`, banco: () => `/banco?persona=${ids.p}`, sposta: () => `/scaffali/sposta?posto=${ids.s}`, 'tipi e campi': '/tipi', tag: '/archivio/tag', 'nuovo gioco': '/nuovo?tipo=gioco', 'fumetti da cercare': '/aggiungi?tipo=fumetto', catalogo: '/catalogo', editori: '/archivio/editori', collane: '/archivio/collane', 'collane con le copertine': '/collane', 'collane da vedere': '/catalogo/collane', 'autori da vedere': '/catalogo/autori', 'editori da vedere': '/catalogo/editori', 'generi da vedere': '/catalogo/generi', autore: () => `/autore/${ids.a}`, editore: () => `/editore/${ids.e}`, genere: '/genere/1', 'autore da vedere': () => `/catalogo/autore/${ids.a}`, collezione: '/libri', 'quasi trovato': '/libri?q=nome+dela+rossa', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', 'statistiche di un anno': '/statistiche?anno=2025', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
 for (const colorScheme of ['light', 'dark']) for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}, ${colorScheme}: nothing in the way`, async ({ app }) => {
     await app.emulateMedia({ colorScheme });
@@ -78,6 +86,30 @@ for (const colorScheme of ['light', 'dark']) test(`dialogs, ${colorScheme}`, asy
   }
   await app.open('/prestiti');
   await app.getByRole('button', { name: 'Modifica' }).click();
+  expect(await wrong(app)).toEqual([]);
+});
+test('dialogs where one chooses what to take', async ({ app }) => {
+  const see = async title => { await expect(app.getByRole('dialog').getByRole('heading', { name: title })).toBeVisible(); expect(await wrong(app)).toEqual([]); };
+  await app.open(`/autore/${ids.a}`);
+  await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
+  await see('Chi è Umberto Eco?');
+  await app.getByRole('button', { name: 'Avanti' }).click();
+  await see('Umberto Eco');
+  await app.open('/sistemare');
+  await app.getByRole('button', { name: 'Trova e sostituisci' }).click();
+  await see('Trova e sostituisci');
+  await app.getByLabel('Testo da cercare').fill('rosa');
+  await app.getByRole('button', { name: 'Mostra le modifiche' }).click();
+  await see(/^Modifiche/);
+});
+test('what is exported, and a library that comes in', async ({ app }) => {
+  await app.open('/scambio');
+  await app.getByRole('button', { name: 'Stampa il catalogo' }).click();
+  for (const f of ['pdf', 'inventario', 'pagina', 'markdown', 'json', 'csv']) { await app.getByRole('dialog').getByLabel('Formato').selectOption(f); expect(await wrong(app)).toEqual([]); }
+  await app.keyboard.press('Escape');
+  const file = { formato: 'pinakes-desktop', tabelle: { libri: [{ titolo: 'Da fuori', copertina: '9-1.jpg' }], strana: [] } };
+  await app.locator('#imp input').setInputFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await expect(app.locator('#ant').getByRole('button', { name: 'Importa' })).toBeVisible();
   expect(await wrong(app)).toEqual([]);
 });
 for (const colorScheme of ['light', 'dark']) test(`a field can be told from the page, ${colorScheme}`, async ({ app }) => {

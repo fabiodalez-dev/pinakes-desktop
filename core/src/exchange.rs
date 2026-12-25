@@ -455,7 +455,7 @@ pub fn find(c: &Connection, r: &Row) -> Res<Option<i64>> {
     Ok(None)
 }
 
-fn genre(c: &Connection, name: &str) -> Res<i64> {
+pub(crate) fn genre(c: &Connection, name: &str) -> Res<i64> {
     let n = text::collapse(name).to_lowercase();
     if let Some(id) = c.prepare_cached("SELECT id FROM generi WHERE nome = ? ORDER BY parent_id IS NOT NULL, id LIMIT 1")?.query_row([text::collapse(name)], |r| r.get(0)).optional()? { return Ok(id); }
     let all = catalog::rows(c, "SELECT id, nome FROM generi ORDER BY parent_id IS NOT NULL, id", &[])?;
@@ -841,7 +841,7 @@ fn lt_out(c: &Connection, b: &Value) -> Res<Vec<String>> {
 const DB_NAME: &str = "biblioteca.db";
 const LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 /// No picture of the library is larger.
-const COVER: u64 = 10 * 1024 * 1024;
+pub(crate) const COVER: u64 = 10 * 1024 * 1024;
 
 fn unsaved(e: zip::result::ZipError) -> Error {
     Error::new(500, "Errore di lettura o scrittura su disco.").with(json!({ "detail": e.to_string() }))
@@ -856,7 +856,7 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
-    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
+    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
@@ -910,32 +910,12 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         if n > limit { return Err(big()); }
         let mut left = limit - n;
         let src = db::open_existing(&tmp.0)?;
-        // a file made by others must not point outside the folder of the covers
-        for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
-            if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
-        }
-        for f in catalog::rows(&src, "SELECT id, file FROM foto", &[])? {
-            if !f["file"].as_str().is_some_and(safe_name) { src.execute("DELETE FROM foto WHERE id = ?", [f["id"].as_i64()])?; }
-        }
-        for f in catalog::rows(&src, "SELECT id, foto FROM persone WHERE foto IS NOT NULL", &[])? {
-            if !f["foto"].as_str().is_some_and(safe_name) { src.execute("UPDATE persone SET foto = NULL WHERE id = ?", [f["id"].as_i64()])?; }
-        }
-        for f in catalog::rows(&src, "SELECT id, file FROM archivio_file", &[])? {
-            if !f["file"].as_str().is_some_and(archives::is_file) { src.execute("DELETE FROM archivio_file WHERE id = ?", [f["id"].as_i64()])?; }
-        }
-        for f in catalog::rows(&src, "SELECT id, file FROM allegati", &[])? {
-            if !f["file"].as_str().is_some_and(attachments::is_file) { src.execute("DELETE FROM allegati WHERE id = ?", [f["id"].as_i64()])?; }
-        }
-        types::mend(&src)?;
-        // nor hold genres that stand under one another in a ring
-        let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
-        src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
-        crate::places::mend(&src)?;
+        tidy_up(&src)?;
         // only the covers a book names: whatever else the file carries stays in it
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
         for n in names {
-            let (whole, any) = (archives::is_file(&n), attachments::is_file(&n));
+            let (whole, any) = (archives::is_file(&n) || crate::emeroteca::is_file(&n), attachments::is_file(&n));
             let most = if whole || any { archives::LARGEST as u64 } else { COVER }.min(left);
             let mut img = vec![];
             z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(most + 1).read_to_end(&mut img)?;
@@ -954,6 +934,25 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
     done
 }
 
+/// Takes out of a library what somebody else may have put in it.
+pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
+    // a file made by others must not point outside the folder of the covers
+    for (t, col) in copies::PICTURES {
+        for x in catalog::rows(c, &format!("SELECT id, {col} AS n FROM {t} WHERE {col} IS NOT NULL"), &[])? {
+            if x["n"].as_str().is_some_and(|n| match t { "archivio_file" => archives::is_file(n), "allegati" => attachments::is_file(n), _ if col == "pdf" => crate::emeroteca::is_file(n), _ => safe_name(n) }) { continue; }
+            let id = [x["id"].as_i64()];
+            // a row that is nothing but its picture goes with it
+            if c.execute(&format!("UPDATE {t} SET {col} = NULL WHERE id = ?"), id).is_err() { c.execute(&format!("DELETE FROM {t} WHERE id = ?"), id)?; }
+        }
+    }
+    types::mend(c)?;
+    // nor hold genres that stand under one another in a ring
+    let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
+    c.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
+    crate::emeroteca::mend(c)?;
+    crate::places::mend(c)
+}
+
 /// Puts `src` in place of the library in use, which is copied first. What belongs to this computer stays.
 pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
     let mut c = app.db();
@@ -968,7 +967,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

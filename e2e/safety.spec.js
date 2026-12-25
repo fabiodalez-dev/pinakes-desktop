@@ -7,7 +7,7 @@ test.describe.configure({ mode: 'serial' });
 test('an import that went wrong is taken back from the list of copies', async ({ app, lib }) => {
   await lib.api('POST', '/books', { titolo: 'Atlante', isbn13: '9788845292613' });
   await app.open('/scambio');
-  await expect(app.getByText('Non ce n’è ancora nessuna')).toBeVisible();
+  await expect(app.getByText('Nessuna copia presente')).toBeVisible();
   await fetch(lib.url + 'api/import?esegui=1', { method: 'POST', body: 'titolo;isbn13\nSbagliato;9788845292613\n' });
   await app.open('/scambio');
   const row = app.locator('#copie tbody tr').first();
@@ -55,7 +55,7 @@ test('a trash of 201 books is seen whole and emptied knowingly', async ({ app, l
   }
   expect(seen.size).toBe(201);
   await app.getByRole('button', { name: 'Svuota il cestino' }).click();
-  await expect(app.getByRole('dialog')).toContainText('Spariscono 201 libri');
+  await expect(app.getByRole('dialog')).toContainText('Vengono eliminati 201 libri');
   await app.getByRole('dialog').getByRole('button', { name: 'Elimina per sempre' }).click();
   await expect(app.getByText('Il cestino è vuoto')).toBeVisible();
 });

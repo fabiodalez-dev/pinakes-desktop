@@ -101,3 +101,39 @@ pub fn normalize_ean(s: &str) -> Option<String> {
     let d = digits(&c);
     (check13(&d) == d[12]).then_some(c)
 }
+
+/// The codes in a text pasted from anywhere: as it was written, and the code when it is a good one.
+/// What only looks like a code is told too: a digit mistyped is worth knowing. Numbers that are plainly
+/// something else (a year, a price, a telephone) are left out.
+pub fn in_text(text: &str, most: usize) -> Vec<(String, Option<String>)> {
+    let mut out = vec![];
+    // on one line: digits in groups, with a space, a dash or a dot between one group and the next
+    for run in re!(r"\d(?:[\p{Pd}\x{AD}\x{A0}\x{2009}\x{202F} .]{0,3}\d)*(?:[\p{Pd}\x{AD}\x{A0}\x{2009}\x{202F} .]{0,3}[xX]\b)?").find_iter(text) {
+        let (s, said) = (run.as_str(), &text[..run.start()]);
+        let named = re!(r"(?i)isbn(?:[\s-]*1[03])?[\s:.]*\z").is_match(&said[said.char_indices().rev().nth(19).map_or(0, |x| x.0)..]);
+        let g: Vec<regex::Match> = re!(r"[\dxX]+").find_iter(s).collect();
+        let mut i = 0;
+        while i < g.len() {
+            if out.len() >= most { return out; }
+            // the groups from this one on that make a code: the longest first, or an ISBN-10 would be seen inside a longer number
+            let (mut good, mut wrong, mut n) = (None, None, 0);
+            for j in i..g.len() {
+                n += g[j].len();
+                if n > 14 { break; }
+                let (piece, all) = (&s[g[i].start()..g[j].end()], g[i..=j].iter().map(|x| x.as_str()).collect::<String>().to_uppercase());
+                // spaces also part two numbers that have nothing to do with each other
+                let loose = piece.chars().any(char::is_whitespace);
+                let whole = !loose || all.starts_with("978") || all.starts_with("979") || (j - i == 3 && g[j].len() == 1);
+                if !whole { continue; }
+                if let Some(c) = typed(&all).or_else(|| normalize_ean(&all)) { good = Some((j, piece, c)); }
+                else if n >= 9 && (!loose || named || all.starts_with("97")) { wrong = Some((j, piece)); }
+            }
+            match (good, wrong) {
+                (Some((j, p, c)), _) => { out.push((p.to_string(), Some(c))); i = j + 1; }
+                (None, Some((j, p))) => { out.push((p.to_string(), None)); i = j + 1; }
+                _ => i += 1,
+            }
+        }
+    }
+    out
+}

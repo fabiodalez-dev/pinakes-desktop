@@ -292,8 +292,16 @@ fn what_is_kept_back_does_not_show_through() {
     let c = ask(&app, "POST", "/api/collections", json!({ "nome": "Mare", "libri": [b] }))["id"].clone();
     ask(&app, "PUT", &format!("/api/collections/{c}/books/{b}"), json!({ "nota": "SOLO MIO" }));
 
+    let a = ask(&app, "POST", "/api/authors", json!({ "nome": "Umberto Eco" }))["id"].as_i64().unwrap();
+    let known = ask(&app, "GET", &format!("/api/authors/{a}/people/Q12807"), Value::Null);
+    let face = ask(&app, "PUT", &format!("/api/authors/{a}"), known)["ritratto"].as_str().unwrap().to_string();
+    std::fs::write(dir.path().join("copertine/r1-2.png"), png()).unwrap();
+
     let p = invited(&app, 18480, false);
     let seen = |u: &str| { let (s, v) = p.get(u); (s, v.to_string()) };
+    // the portrait of an author is seen, a picture nobody has any more is not; and nobody asks Wikidata from outside
+    assert_eq!((seen(&format!("/api/covers/r{a}?v={face}")).0, seen("/api/covers/r1?v=r1-2.png").0), (200, 404));
+    assert_eq!(seen(&format!("/api/authors/{a}/people")).0, 403);
     for u in ["/api/archives/agents".to_string(), format!("/api/archives/agents/{both}"), format!("/api/archives/units/{top}"), "/api/archives/units?tutti=1".into(), format!("/api/collections/{c}")] {
         let (s, v) = seen(&u);
         assert!(s == 200 && !["SEGRETA", "COMPRATO", "Chiuso", "SOLO MIO"].iter().any(|x| v.contains(x)), "{u}: {s} {v}");

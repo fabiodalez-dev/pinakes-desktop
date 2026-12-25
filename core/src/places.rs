@@ -217,7 +217,7 @@ fn by_columns(c: &Connection, old: Option<&Value>, b: &Value) -> Res<i64> {
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
     let up = entity_get(c, "shelves", id)?["parent_id"].as_i64();
     let kids: Vec<i64> = c.prepare("SELECT id FROM posizioni WHERE parent_id = ?")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Qui dentro c’è un posto con lo stesso nome di uno accanto: cambiane uno, poi elimina."))?;
+    clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", params![up, id])).map_err(|_| Error::new(409, "Un posto contenuto ha lo stesso nome di uno del livello superiore: rinominane uno prima di eliminare."))?;
     c.execute("DELETE FROM posizioni WHERE id = ?", [id])?;
     kids.into_iter().try_for_each(|k| down(c, k))
 }
@@ -227,7 +227,7 @@ pub fn merge(c: &Connection, keep: i64, o: i64) -> Res<()> {
     if within(c, o, keep)? { return Err(Error::new(422, "Un posto non può essere unito a uno che sta al suo interno.")); }
     fits(c, Some(keep), height(c, o)? - 1)?;
     for k in rows(c, "SELECT a.id AS da, b.id AS a FROM posizioni a JOIN posizioni b ON b.nome = a.nome AND b.tipo = a.tipo AND b.parent_id = ?1 WHERE a.parent_id = ?2 AND b.id <> ?2", &[Sql::Integer(keep), Sql::Integer(o)])? { merge(c, k["a"].as_i64().unwrap_or(0), k["da"].as_i64().unwrap_or(0))?; }
-    for t in ["libri", "copie"] { c.execute(&format!("UPDATE {t} SET posizione_id = ? WHERE posizione_id = ?"), [keep, o])?; }
+    for t in ["libri", "copie", "emeroteca_testate", "emeroteca_annate", "emeroteca_fascicoli"] { c.execute(&format!("UPDATE {t} SET posizione_id = ? WHERE posizione_id = ?"), [keep, o])?; }
     clash(c.execute("UPDATE posizioni SET parent_id = ? WHERE parent_id = ?", [keep, o]))?;
     c.execute("DELETE FROM posizioni WHERE id = ?", [o])?;
     down(c, keep)

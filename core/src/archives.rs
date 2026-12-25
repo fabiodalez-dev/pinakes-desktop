@@ -12,7 +12,7 @@ const DEEP: usize = 200;
 enum Is { Text(usize), Number(i64, i64), Real(f64), One(&'static [&'static str]), Yes, Same, Other(&'static str), Link }
 use Is::*;
 
-pub struct Kind { table: &'static str, name: &'static str, short: &'static str, fields: &'static [(&'static str, Is)], index: &'static str }
+pub struct Kind { pub(crate) table: &'static str, name: &'static str, short: &'static str, fields: &'static [(&'static str, Is)], index: &'static str }
 
 const ACCRUALS: &[&str] = &["none", "completed", "ongoing", "irregular"];
 const MATERIAL: &[&str] = &["text", "photograph", "poster", "postcard", "drawing", "audio", "video", "other", "map", "picture", "object", "film", "microform", "electronic", "mixed"];
@@ -350,7 +350,7 @@ pub(crate) fn safe_title(name: &str, or: &str) -> String {
 
 pub fn attach(app: &App, unit: i64, name: &str, bytes: &[u8]) -> Res<Value> {
     if bytes.len() > LARGEST { return Err(Error::new(413, "Il file supera i 100 MB.")); }
-    let (ext, mime) = file_kind(bytes).ok_or_else(|| Error::new(422, "Non riconosco questo file: accetto immagini, PDF, audio e video."))?;
+    let (ext, mime) = file_kind(bytes).ok_or_else(|| Error::new(422, "Formato non supportato. Sono ammessi immagini, PDF, audio e video."))?;
     row(&app.db(), &UNITS, unit)?;
     let file = keep(app, &format!("a{unit}"), ext, bytes)?;
     let c = app.db();

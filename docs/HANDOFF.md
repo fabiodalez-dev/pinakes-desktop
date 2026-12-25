@@ -140,6 +140,11 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Copies** (`exemplars.rs`). An item with one copy has no row of its own for it: its place and state are those of the item, as before. The rows begin with the second. The spreadsheet of everything has the other copies in a column to be read; an import does not read it back.
 - **Collections and series** (`collections.rs`, `ui/js/groups.js`). Lists made by hand keep their own order. Series follow the web version: one can stand inside another, and an item can be in more than one.
 - **Archives** (`archives.rs`, `archive_xml.rs`, `ui/js/archives.js`). The model is that of the archives plugin of the web, and so are the formats. Thirteen defects of the plugin were found while porting it: issues 575 to 587 there, corrected in pull request 588.
+- **Periodicals** (`emeroteca.rs`, `emeroteca_io.rs`, `ui/js/emeroteca.js`). The model is that of the emeroteca plugin of the web: masthead, year, issue, and articles that may belong to an issue, to a masthead or to a paper that is not here.
+  - **Missing** has one meaning everywhere (`mancante`, `smarrito`, `reclamato`, or `atteso` with its date gone by): the badge, the filter, the list and the summary must go on giving the same number. An issue still to come is not missing.
+  - Being damaged is a condition, not a state: a damaged issue is owned. A lent one is owned too.
+  - An article in an issue takes year, volume and number from it; when the issue or the masthead goes, those words are written into the article.
+  - The pictures and PDFs are in `copertine` with the other covers (`et`, `ef`, `ep`, `ea` before the id). A deleted one goes with the sweep, when no copy names it any more.
 - **Camera** (`scan.rs`, `ui/js/camera.js`). The picture is read by the core, not by the page, because the web view of macOS has no reader of its own. A page opened over plain http has no live camera: a phone at home takes a photograph instead.
 - **Home network** (`home.rs`, `ui/js/home.js`). Off by default. `App::handle` trusts whoever calls it, so everything that comes from the network goes through `home.rs` first:
   - who only looks reaches a short list of GET addresses, and `hush` takes the private fields out of the answers. **A new address is closed to them until it is added there; a new private field must be added to `hush`.**
@@ -176,12 +181,22 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **Sizes of text** are written `calc(14px*var(--t))`; `e2e/look.spec.js` fails on a bare one and has the command that puts them right.
 - **Near results** (`core/src/near.rs`) come only with five exact results or fewer and never with quotes: one letter wrong in words up to 6 letters, two in longer ones, none in a number; a word of 3 letters or fewer is near only to another small one, and looks for nothing by itself.
 
+## Codes, comparisons, authors, exports (0.5.0)
+
+- `isbn::in_text` finds codes in any text; `POST codes` says which are wrong, repeated or owned, and the page of *To tidy up* hands the rest to its queue.
+- `GET books/{id}/compare` puts present and found side by side; `ui/js/changes.js` has the dialog (`pickFields`), used for authors too. Filling the gaps (`enrich`) is another road and has not changed.
+- `replace.rs` tries the change inside a transaction and rolls it back for the preview. Authors, publishers and series are not among its fields: they are renamed in *Authors and genres*.
+- `authors.rs` asks Wikidata, Wikipedia and Commons. Text and portrait are kept with source and licence, and a portrait without a known licence is not offered. The button is in the box above a collection narrowed to that author (`heading` in `ui/js/names.js`). Portraits are files `r<id>-….jpg` in the folder of the covers.
+- `services::links` makes the links to Goodreads, WorldCat, LibraryThing and Google Books from the numbers or the ISBN. Europeana (`europeana.rs`) needs a key and is asked last; its fixtures are made up from the documentation.
+- `whole.rs` is the library as JSON, read from the schema: see `docs/json.md`. A new table is in it by itself, and `core/tests/whole.rs` fails until that test puts a row in it, or the table is named in `LEFT_OUT`. A new column that is worked out from others goes in `DERIVED`. A new column that names a file in the folder of the covers goes in `copies::PICTURES`, from which copies, restore and JSON all read. References that are not foreign keys, as in `archivio_relazioni`, need a line of their own in `join`.
+- `markdown.rs` writes the notes: see `docs/markdown.md`. `print.rs` makes catalogue and inventory, laid on pages first and drawn after; the letters are those of the labels, which have no Chinese or Japanese.
+- `words.rs` gives the library the translations of `ui/i18n` for what it writes itself. Use `.say("…")` with the sentence in full: the test on the languages looks for it.
+
 ## Series, loans, statistics (library file 7)
 
 - **Series** (`collections.rs`, `ui/js/groups.js`). `gruppo`, `ciclo` and `ordine_ciclo` only bring series side by side; the tree stays `parent_id`. `progress` counts numbers from 1 to the greater of `volumi` and the last one owned; a wish does not fill a gap, but is no longer proposed. Numbers are written all together by `PUT /series/ID/numbers`, or none.
 - **Loans** (`loans.rs`, `ui/js/loans.js`). `rinnovi` holds one row for each time the due date moved later, whichever page moved it. `prenotazioni` is a queue for each item, and lending to somebody in it closes their booking. `presi` is what belongs to others: it touches no other table but the people, and is never counted in the collection.
 - **Statistics** (`figures.rs`, `ui/js/figures.js`). Every row carries `q`, the filter of `/books` or `/loans` that finds what it counted; the page only turns it into a link, and `e2e/figures.spec.js` clicks all of them. A new figure needs its filter first. An item comes in on its purchase date, or else on the day its record was made.
-- **Tables on a narrow window.** `class="piega"` turns rows into cards; `data-l` on a cell is the heading shown beside its value.
 - A looker on the home network sees the series with their gaps; loans, bookings, borrowed things and figures stay closed, and so do the filters on prices.
 
 ## Traps already met

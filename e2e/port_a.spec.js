@@ -215,7 +215,7 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   const { id } = await lib.api('POST', '/books', { titolo: 'Nel genere', genere_id: c });
   await app.open('/archivio/generi');
   await app.getByRole('button', { name: 'Elimina ParentA' }).click();
-  await expect(app.getByRole('dialog')).toContainText('Spariscono anche i sottogeneri: 1. Restano senza genere: 1.');
+  await expect(app.getByRole('dialog')).toContainText('Vengono eliminati anche i sottogeneri: 1. Restano senza genere: 1.');
   await press(app, 'Annulla');
   await app.getByRole('button', { name: 'Modifica ChildX' }).click();
   await expect(dlg(app, 'Nome')).toHaveValue('ChildX');

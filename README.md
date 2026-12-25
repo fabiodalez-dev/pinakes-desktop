@@ -19,6 +19,7 @@ There is no server, no account and no database to install. The application goes 
 - **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.
 - **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss. Volumes are numbered in one go, two series joined, a missing number becomes a wish with one click.
 - **Archives.** Letters, photographs and family papers, described from the fonds down to the single item, with people, places, activities and files. They come and go as MARCXML, EAD3, EAC-CPF, METS, RiC-O and Dublin Core, like those of Pinakes on the web.
+- **Periodicals.** Magazines and newspapers with their years and issues: prepare the numbers of a year from how often they come out, mark each one arrived with a click, see what is missing, be warned before a subscription ends, and index the articles with their authors, PDF, citations and RIS.
 - **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
 - **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy. Renewals, a queue of who asked for it, reminders for the mail program, a calendar, a receipt as PDF, and what you borrowed from others.
@@ -29,6 +30,11 @@ There is no server, no account and no database to install. The application goes 
 - **As you like it.** Light or dark, larger text and covers, closer lists, a colour of your own.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
 - **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.
+- **A list of ISBNs, pasted.** In any form, with words around them: it says which are wrong, repeated or already yours, and looks up the rest.
+- **Compare and correct.** What the catalogues say beside what you have, field by field; find and replace a text in many items, seeing every change first.
+- **Pages of the authors.** Life, dates and portrait from Wikipedia when you ask, with source and licence, and all their works you own or want.
+- **On paper.** A PDF catalogue by author, place or genre, and an inventory with the values for an insurer.
+- **Open formats.** The whole library as [JSON](docs/json.md), there and back; a page to read or print; [Markdown notes](docs/markdown.md) for Obsidian, where what you add stays.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match. A slip of the fingers is forgiven: the nearest titles and authors are offered, apart from the results.
 - **In five languages:** Italian, English, French, German and Danish.
 

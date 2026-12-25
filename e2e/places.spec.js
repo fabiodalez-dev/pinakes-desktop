@@ -64,14 +64,14 @@ test('the label of a shelf, then the items, then a change of mind', async ({ app
   const code = n => String(n).padStart(6, '0'), at = async i => { const x = await lib.api('GET', '/books/' + i); return [x.posizione_id, x.posizione_progressiva]; };
   await app.open('/scaffali');
   await app.getByRole('link', { name: 'Sposta leggendo i codici' }).click();
-  const f = app.getByRole('textbox', { name: 'Codice dello scaffale o della cosa' }), says = app.locator('main [role=status]');
+  const f = app.getByRole('textbox', { name: 'Codice dello scaffale o del titolo' }), says = app.locator('main [role=status]');
   await expect(f).toBeFocused();
   // a reader types the code and presses Enter
   const read = async c => { await f.pressSequentially(c); await app.keyboard.press('Enter'); };
   await read('9788807900389');
   await expect(app.locator('#toasts')).toContainText('Leggi prima l’etichetta di uno scaffale.');
   await read(`POS-${code(id.shelf)}`);
-  await expect(app.getByLabel('Metto in')).toHaveValue(String(id.shelf));
+  await expect(app.getByLabel('Destinazione')).toHaveValue(String(id.shelf));
   await read(`LIB-${code(b)}`); await read('9788807900389');
   await expect(app.locator('#mosse tbody tr')).toHaveCount(2);
   await expect(app.locator('#mosse tbody tr').first()).toContainText('senza posto');

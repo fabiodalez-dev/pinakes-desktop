@@ -51,7 +51,7 @@ test('pictures and documents are kept with it', async ({ app }) => {
   await app.locator('#file').getByRole('button', { name: 'Salva una copia' }).click();
   expect((await down).suggestedFilename()).toBe('Prima lettera.pdf');
   await app.locator('#carica').setInputFiles({ name: 'pagina.html', mimeType: 'text/html', buffer: Buffer.from('<b>no</b>') });
-  await app.toast('Non riconosco questo file');
+  await app.toast('Formato non supportato');
 });
 
 test('a place is made and linked, and leads back', async ({ app }) => {
@@ -115,7 +115,7 @@ test('an archive goes out and comes back', async ({ app, lib }) => {
   await app.toast('Esportato.');
   await app.open(`/archivi/${fonds}`);
   await app.locator('#via').click();
-  await expect(app.locator('dialog')).toContainText('Se ne va anche l’elemento che contiene');
+  await expect(app.locator('dialog')).toContainText('Viene eliminato anche l’elemento contenuto');
   await app.locator('dialog').getByRole('button', { name: 'Elimina' }).click();
   await app.toast('Eliminato.');
   expect((await lib.api('GET', '/archives/units?tutti=1')).total).toBe(0);

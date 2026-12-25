@@ -24,6 +24,8 @@ const test = base.extend({
     page.on('pageerror', e => wrong.push(e.message));
     page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && !/ApiError/.test(m.text()) && !(leaving && /Failed to fetch/.test(m.text())) && wrong.push(m.text()));
     page.open = async h => { leaving = true; await page.goto('about:blank'); leaving = false; await page.goto(lib.url + '#' + h); await expect(page.locator('main h1').first()).toBeVisible(); };
+    const again = page.reload.bind(page);
+    page.reload = async o => { leaving = true; const r = await again(o); leaving = false; return r; };
     page.toast = t => expect(page.locator('#toasts')).toContainText(t);
     page.save_ = async f => { const [d] = await Promise.all([page.waitForEvent('download'), f()]); return fs.readFileSync(await d.path()); };
     await use(page);

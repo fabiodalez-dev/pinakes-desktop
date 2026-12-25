@@ -46,11 +46,11 @@ export function scan({ many, got }) {
   $('[type=file]', d).onchange = async e => {
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
-    say(t('Cerco i codici nella foto…'));
+    say(t('Ricerca dei codici nella foto…'));
     try {
       const all = await inPhotos(files);
       if (!open) return;
-      if (!all.length) return say(t('Non trovo un codice in questa foto. Prova più da vicino, con le barre a fuoco.'));
+      if (!all.length) return say(t('Nessun codice trovato in questa foto. Prova più da vicino, con le barre a fuoco.'));
       for (const c of many ? all : all.slice(0, 1)) take(c);
     } catch (x) { say(x.message); }
   };
@@ -88,8 +88,8 @@ export function scan({ many, got }) {
       // the one used last time may have been unplugged
       if (id) { localStorage.removeItem(KEY); return start(); }
       $('.mirino', d).hidden = true;
-      say(e.name === 'NotAllowedError' ? t('Non ho il permesso di usare la fotocamera. Lo dai nelle impostazioni del sistema, oppure scegli una foto del codice.')
-        : e.name === 'NotFoundError' ? t('Non trovo una fotocamera. Puoi scegliere una foto del codice.')
+      say(e.name === 'NotAllowedError' ? t('Accesso alla fotocamera non consentito. Abilitalo nelle impostazioni del sistema, oppure scegli una foto del codice.')
+        : e.name === 'NotFoundError' ? t('Nessuna fotocamera disponibile. Puoi scegliere una foto del codice.')
           : t('La fotocamera non si apre: forse la usa un altro programma. Puoi scegliere una foto del codice.'));
     }
   }

@@ -5,7 +5,16 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 const val = v => v == null || v === false || v === true ? '' : v instanceof Html ? v.s : Array.isArray(v) ? v.map(val).join('') : String(v).replace(/[&<>"']/g, c => ESC[c]);
 /** Every interpolated value is escaped unless it is itself an h`` template. */
 export const h = (s, ...v) => new Html(s.reduce((o, x, i) => o + x + (i < v.length ? val(v[i]) : ''), ''));
-export const put = (el, x) => { el.innerHTML = val(x); return el; };
+export const put = (el, x) => {
+  el.innerHTML = val(x);
+  // on a narrow window a row with buttons is a card: each cell carries the name of its column
+  for (const tb of $$('.tabw>.tab', el)) if ($('td .azioni', tb)) {
+    const names = $$('thead th', tb).map(c => $('.sr', c) || [t('Titolo'), t('Nome')].includes(c.textContent) ? '' : c.textContent);
+    tb.classList.add('schede');
+    for (const r of $$('tbody tr', tb)) [...r.children].forEach((c, i) => { if ($('.azioni', c)) c.classList.add('fai'); else if ($('input', c)) c.classList.add('scegli'); else if (names[i] && c.textContent.trim()) c.dataset.nome = names[i]; });
+  }
+  return el;
+};
 export const $ = (s, e = document) => e.querySelector(s);
 export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 
@@ -83,6 +92,7 @@ const P = {
   foglio: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
   casa_editrice: 'M4 21V6l8-3 8 3v15M2 21h20M9 21v-5h6v5M8 9h2M14 9h2M8 12.500h2M14 12.500h2', albero: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
   collane: 'M4 4h4v16H4zM8 4h4v16H8zM13.2 5.2l3.8-1 3.9 14.6-3.8 1z', pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
+  giornale: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 8h7M7 12h3v4H7zM12.500 12H14M12.500 15.500H14',
   barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', fumetto: 'M4 4h16v12h-8l-5 5v-5H4zM8 8h8M8 12h5', pad: 'M7 8h10a5 5 0 0 1 4.800 6.400l-.8 2.800a2 2 0 0 1-3.500.7L15 15H9l-2.500 2.900a2 2 0 0 1-3.500-.7l-.8-2.800A5 5 0 0 1 7 8zM8 10v3M6.500 11.500h3M15.500 10.500h.01M17.500 12.500h.01', dado: 'M4 4h16v16H4zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
   bollo: 'M5 4h14v16H5zM8 7h8v7H8zM8 17h5', moneta: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.500 9a3.500 3.500 0 1 0 0 6', mappa: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14', attrezzo: 'M14.500 6a4 4 0 0 1 5-3L17 5.500 18.500 7 21 4.500a4 4 0 0 1-5 5l-9 10a2 2 0 0 1-3-3z',
   sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
@@ -117,15 +127,21 @@ export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? 
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
 /** The face of a person. */
 export const faceUrl = p => `${base}p${p.id}?v=${p.foto}&mini=1`;
+/** The portrait keeps the name it was born with, also when its author has become another one. */
+export const portrait = a => a.ritratto ? `${base}${a.ritratto.split('-')[0]}?v=${a.ritratto}` : '';
 /** A picture of an archive. */
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** A picture of a periodical: the first two letters of its name say whether of a masthead or of an issue. */
+export const issueUrl = (file, small) => `${base}${file.split('-')[0]}?v=${file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
 /** The frame of the window goes with the pages. */
 export const frameTheme = tema => native && call('set_theme', { tema });
 export const openFile = id => call('open_file', { id });
+/** The PDF of an issue (`p`) or of an article (`a`). */
+export const openPdf = (what, id) => call('open_pdf', { what, id });
 export const openAttachment = id => call('open_attachment', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
-export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
+export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini k${(b.id ?? 0) % 5}"></div>`;
 
 export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };
 const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' }, videogioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' }, gioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' } };

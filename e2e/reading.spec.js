@@ -33,7 +33,7 @@ test('half a star, with the mouse and with the keyboard', async ({ app, lib }) =
 test('a sitting written by hand moves the bookmark, and tells the pace', async ({ app, lib }) => {
   const b = await lib.api('POST', '/books', { titolo: 'Da misurare', numero_pagine: 300 });
   await app.open(`/libro/${b.id}`);
-  await expect(app.locator('#tempo')).toContainText('Si legge in circa 7 h 30 min. È una stima a 40 pagine l’ora');
+  await expect(app.locator('#tempo')).toContainText('Si legge in circa 7 h 30 min. Stima basata su 40 pagine l’ora');
   await expect(app.locator('#sedute')).toHaveCount(0); // not begun: the page is as simple as it was
   await app.getByLabel('Lettura', { exact: true }).selectOption({ label: 'In lettura' });
   await app.locator('#sedute').getByRole('button', { name: 'Aggiungi una sessione' }).click();
@@ -48,7 +48,7 @@ test('a sitting written by hand moves the bookmark, and tells the pace', async (
   await expect(app.getByLabel('Pagina', { exact: true })).toHaveValue('60');
   await expect(app.locator('#tempo')).toHaveText('Restano circa 4 h 0 min. A 60 pagine l’ora, il tuo passo con questo titolo.');
   // the same point as a percentage
-  await app.getByLabel('Tengo il segno in').selectOption('percento');
+  await app.getByLabel('Unità di avanzamento').selectOption('percento');
   await expect(app.getByLabel('Percentuale', { exact: true })).toHaveValue('20');
   // a second day draws how it goes, with its numbers in a table
   await lib.api('POST', `/books/${b.id}/sessions`, { giorno: '2026-01-05', pagine: 12 });

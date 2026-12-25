@@ -628,6 +628,8 @@ Not run, because they need the network or another program: real downloads and re
 
 ### `plugin-dropped` (142)
 
+This table was made before archives and periodicals were brought into the program. They are now tested by suites of their own: `core/tests/archives*.rs`, `core/tests/emeroteca.rs`, `core/tests/emeroteca_network.rs`, `e2e/archives.spec.js`, `e2e/emeroteca.spec.js`.
+
 plugin system and plugins not kept (archives, emeroteca, book club, digital library, desiderata, discogs, musicbrainz, deezer, goodlib, frbr-lrm, dewey-editor, viaf).
 
 | file | what it tests |

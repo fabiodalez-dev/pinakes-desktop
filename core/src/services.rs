@@ -15,7 +15,7 @@ pub struct Service {
 }
 const fn free(id: &'static str, hosts: &'static [&'static str]) -> Service { Service { id, hosts, key: None, pause: 0 } }
 
-pub const ALL: [Service; 18] = [
+pub const ALL: [Service; 19] = [
     free("sbn", &["opac.sbn.it"]),
     free("openlibrary", &["openlibrary.org", "covers.openlibrary.org"]),
     Service { id: "google", hosts: &["www.googleapis.com"], key: Some("google_key"), pause: 0 },
@@ -31,9 +31,10 @@ pub const ALL: [Service; 18] = [
     Service { id: "musicbrainz", hosts: &["musicbrainz.org", "coverartarchive.org"], key: None, pause: 1100 },
     free("deezer", &["api.deezer.com"]),
     Service { id: "tmdb", hosts: &["api.themoviedb.org"], key: Some("tmdb_key"), pause: 50 },
-    free("wikidata", &["www.wikidata.org", "wikipedia.org"]),
+    free("wikidata", &["www.wikidata.org", "wikipedia.org", "wikimedia.org"]),
     Service { id: "omdb", hosts: &["www.omdbapi.com"], key: Some("omdb_key"), pause: 200 },
     Service { id: "comicvine", hosts: &["comicvine.gamespot.com"], key: Some("comicvine_key"), pause: 1100 },
+    Service { id: "europeana", hosts: &["api.europeana.eu"], key: Some("europeana_key"), pause: 200 },
 ];
 /// The setting with the services turned off, by name, separated by commas.
 pub const OFF: &str = "servizi_spenti";
@@ -70,7 +71,7 @@ impl Fetch for Chosen {
 struct Site { id: &'static str, name: &'static str, page: &'static str, tail: &'static str, before: &'static str, form: &'static str }
 const UUID: &str = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /// `page` + number + `tail` is the page of the item; `before` recognises the number in an address somebody pasted.
-const SITES: [Site; 13] = [
+const SITES: [Site; 17] = [
     Site { id: "imdb", name: "IMDb", page: "https://www.imdb.com/title/", tail: "/", before: r"imdb\.com/(?:[a-z]{2}/)?title/", form: r"tt\d{7,10}" },
     Site { id: "rotten", name: "Rotten Tomatoes", page: "https://www.rottentomatoes.com/", tail: "", before: r"rottentomatoes\.com/", form: r"(?:m|tv)/[\w-]+(?:/s\d{1,3})?" },
     Site { id: "metacritic", name: "Metacritic", page: "https://www.metacritic.com/", tail: "/", before: r"metacritic\.com/", form: r"(?:movie|tv)/[\w!+.-]+" },
@@ -83,6 +84,10 @@ const SITES: [Site; 13] = [
     Site { id: "comicvine", name: "Comic Vine", page: "https://comicvine.gamespot.com/issue/", tail: "/", before: r"comicvine\.gamespot\.com/(?:[^/]+/)?", form: r"4000-\d{1,9}" },
     Site { id: "bgg", name: "BoardGameGeek", page: "https://boardgamegeek.com/boardgame/", tail: "", before: r"boardgamegeek\.com/boardgame/", form: r"\d{1,9}" },
     Site { id: "ol_opera", name: "Open Library", page: "https://openlibrary.org/works/", tail: "", before: r"openlibrary\.org/works/", form: r"OL\d{1,12}W" },
+    Site { id: "goodreads", name: "Goodreads", page: "https://www.goodreads.com/book/show/", tail: "", before: r"goodreads\.com/(?:[a-z]{2}/)?book/show/", form: r"\d{1,12}" },
+    Site { id: "worldcat", name: "WorldCat", page: "https://search.worldcat.org/title/", tail: "", before: r"worldcat\.org/(?:[\w%-]+/)*", form: r"\d{1,14}" },
+    Site { id: "librarything", name: "LibraryThing", page: "https://www.librarything.com/work/", tail: "", before: r"librarything\.[a-z.]{2,6}/work/", form: r"\d{1,12}" },
+    Site { id: "google_books", name: "Google Books", page: "https://books.google.com/books?id=", tail: "", before: r"google\.[a-z.]{2,6}/books(?:/edition/[^/?#]*/|[^?#]*\?(?:[^#]*&)?id=)", form: r"[\w-]{12}" },
     Site { id: "wikidata", name: "Wikidata", page: "https://www.wikidata.org/wiki/", tail: "", before: r"wikidata\.org/wiki/", form: r"Q\d{1,12}" },
 ];
 
@@ -90,7 +95,7 @@ const SITES: [Site; 13] = [
 pub fn number(site: &str, typed: &str) -> Option<String> {
     let (s, v) = (SITES.iter().find(|s| s.id == site)?, typed.trim());
     // an address may go on with a slug: "movie/439-la-dolce-vita"
-    [format!(r"\A({})\z", s.form), format!(r"{}({})(?:[/?#-]|$)", s.before, s.form)].iter().find_map(|r| regex::Regex::new(r).ok()?.captures(v).map(|m| m[1].to_string()))
+    [format!(r"\A({})\z", s.form), format!(r"{}({})(?:[/?#.&-]|$)", s.before, s.form)].iter().find_map(|r| regex::Regex::new(r).ok()?.captures(v).map(|m| m[1].to_string()))
 }
 
 /// The numbers an item does not have yet.
@@ -121,9 +126,22 @@ pub fn numbers(c: &Connection, id: i64) -> Res<Value> {
     }
     Ok(v)
 }
-/// The pages of the item on the other sites.
-pub fn links(numbers: &Value) -> Vec<Value> {
-    SITES.iter().filter_map(|s| Some(json!({ "schema": s.id, "nome": s.name, "url": format!("{}{}{}", s.page, numbers[s.id].as_str()?, s.tail) }))).collect()
+/// Where a site of books answers to an ISBN: the page of an item nobody has written the number of.
+fn by_isbn(site: &str) -> Option<&'static str> {
+    Some(match site {
+        "goodreads" => "https://www.goodreads.com/book/isbn/",
+        "worldcat" => "https://search.worldcat.org/search?q=bn%3A",
+        "librarything" => "https://www.librarything.com/isbn/",
+        "google_books" => "https://books.google.com/books?vid=ISBN",
+        _ => return None,
+    })
+}
+/// The pages of the item on the other sites: from its number there, else from its ISBN.
+pub fn links(numbers: &Value, isbn: Option<&str>) -> Vec<Value> {
+    SITES.iter().filter_map(|s| {
+        let url = match numbers[s.id].as_str() { Some(n) => format!("{}{n}{}", s.page, s.tail), None => format!("{}{}", by_isbn(s.id)?, isbn?) };
+        Some(json!({ "schema": s.id, "nome": s.name, "url": url }))
+    }).collect()
 }
 
 // ---- votes -----------------------------------------------------------------

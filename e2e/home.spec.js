@@ -115,7 +115,7 @@ test('an Excel sheet: preview, import, then the catalogues fill it', async ({ ap
   const a = app.locator('#ant');
   await expect(a).toContainText('Foglio di calcolo. Nuovi:');
   await expect(a).toContainText('Righe con il solo codice: 1');
-  await expect(a).toContainText('ISBN non validi, che non importo: 1');
+  await expect(a).toContainText('ISBN non validi, non importati: 1');
   await expect(a.getByLabel('Poi cerca copertine')).toBeChecked();
   await a.getByRole('button', { name: 'Importa' }).click();
   await expect(a).toContainText('Importazione finita.');
@@ -158,7 +158,7 @@ test('the Discogs token: where to get it, and whether it is good', async ({ app 
   expect(await app.evaluate(() => window.opened)).toBe('https://www.discogs.com/settings/developers');
   let stato, asked = 0;
   await app.route('**/api/settings/discogs', r => { asked++; return r.fulfill({ json: { stato } }); });
-  for (const [k, w] of [['rifiutato', 'Discogs rifiuta il token'], ['muto', 'Discogs ora non risponde'], ['ok', 'Discogs accetta il token.']]) {
+  for (const [k, w] of [['rifiutato', 'Discogs rifiuta il token'], ['muto', 'Discogs non risponde'], ['ok', 'Discogs accetta il token.']]) {
     stato = k;
     await app.getByLabel('Token di Discogs').fill('prova-' + k);
     await app.locator('form button.p').click();
@@ -227,7 +227,7 @@ test('a server of one’s own is set, tried, and says what it gave', async ({ ap
   await expect(card.locator('.err')).toHaveText('Serve un indirizzo pubblico, senza porta né password.');
   await card.getByLabel('Indirizzo del server').fill('https://libri.example.org/{isbn}'); await card.getByLabel('Chiave del server').fill('segreta'); await card.getByLabel('Attesa massima, in secondi').fill('30');
   const c = '9788807900389';
-  for (const [r, word, said] of [[{ stato: 'rifiutato' }, 'Chiave rifiutata', null], [{ stato: 'muto' }, 'Non risponde', null], [{ stato: 'strano' }, 'Risposta non valida', 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.'], [{ stato: 'sconosciuto' }, 'Collegato', `Risponde, ma non conosce ${c}, il libro che ho usato per la prova.`], [{ stato: 'ok', titolo: true, copertina: true }, 'Collegato', `Per ${c} ha dato: titolo, copertina.`]]) {
+  for (const [r, word, said] of [[{ stato: 'rifiutato' }, 'Chiave rifiutata', null], [{ stato: 'muto' }, 'Non risponde', null], [{ stato: 'strano' }, 'Risposta non valida', 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.'], [{ stato: 'sconosciuto' }, 'Collegato', `Il server risponde, ma non trova ${c}, il libro usato per la prova.`], [{ stato: 'ok', titolo: true, copertina: true }, 'Collegato', `Per ${c} ha dato: titolo, copertina.`]]) {
     await app.route('**/api/settings/custom', x => x.fulfill({ json: { codice: c, ...r } }));
     await go(); await expect(card.locator('.stato')).toHaveText(word);
     if (said) await expect(card.locator('.esito')).toHaveText(said); else await expect(card.locator('.esito')).toBeHidden();
@@ -241,7 +241,7 @@ test('a book found without its title is completed by hand, not added nameless', 
   await app.route('**/api/lookup?*', r => r.fulfill({ json: { libro: { isbn13: '9780306406157', descrizione: 'Solo il testo' }, fonti: ['Fonte personale'], copertine: [], errori: [], posseduto: null } }));
   await app.open('/aggiungi');
   await app.getByLabel('ISBN, titolo o autore').fill('9780306406157'); await app.keyboard.press('Enter');
-  await expect(app.locator('#ris')).toContainText('Ho trovato altri dati, ma non il titolo.');
+  await expect(app.locator('#ris')).toContainText('Trovati altri dati, ma non il titolo.');
   await expect(app.getByRole('button', { name: 'Aggiungi alla biblioteca' })).toHaveCount(0);
   await app.getByRole('button', { name: 'Scrivi il titolo' }).click();
   await expect(app.getByLabel('Descrizione', { exact: true })).toHaveValue('Solo il testo');

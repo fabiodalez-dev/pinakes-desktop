@@ -17,7 +17,7 @@ export const genreDialog = (all, x, parent, name = '') => ask({
 const below = (x, kids) => (kids[x.id] || []).reduce((n, g) => n + 1 + below(g, kids), 0);
 async function remove(x, kids) {
   const under = below(x, kids);
-  const text = [under && t('Spariscono anche i sottogeneri: {n}.', { n: count(under) }), x.libri && t('Restano senza genere: {n}.', { n: count(x.libri) }), t('L’operazione non si può annullare.')].filter(Boolean).join(' ');
+  const text = [under && t('Vengono eliminati anche i sottogeneri: {n}.', { n: count(under) }), x.libri && t('Restano senza genere: {n}.', { n: count(x.libri) }), t('L’operazione non si può annullare.')].filter(Boolean).join(' ');
   if (!await sure(t('Eliminare «{t}»?', { t: x.nome }), text, t('Elimina'))) return false;
   try { await api('DELETE', `/genres/${x.id}${under || x.libri ? '?tutto=1' : ''}`); toast(t('Eliminato.')); return true; } catch (e) { fail(e); }
 }
@@ -49,7 +49,7 @@ export async function genreList(el, m, q) {
   const line = (g, over) => h`<div class="${g.in_casa ? '' : 'zero'}">${g.opere && !over ? fan(g) : ''}<a href="#${look ? '/catalogo' : '/libri'}?genere=${g.id}">${over ? h`<small>${over} › </small>` : ''}${g.nome}</a><small>${count(g.in_casa)}<span class="sr"> ${t('Libri')}</span></small>${tools(g)}</div>`;
   const branch = pid => h`<ul class="albero ${pid ? '' : 'radici'}">${kids[pid].map(k => by.get(k.id)).map(g => { const on = kids[g.id]?.length && isOpen(g); return h`<li>${kids[g.id]?.length ? h`<button type="button" class="b ico q apre" data-apri="${g.id}" aria-expanded="${String(!!on)}" aria-label="${t('Sottogeneri di {t}', { t: g.nome })}">${icon('giu')}</button>` : ''}${line(g)}${kids[g.id]?.length ? h`<div class="rami" ${on ? '' : h`hidden`}>${branch(g.id)}</div>` : ''}</li>`; })}</ul>`;
   const main = known.filter(g => g.parent_id == null).length;
-  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Generi')}</h1><p>${t('Come si divide quello che hai: apri una voce per vedere cosa c’è dentro.')} <span role="status">${t('{n} generi: {a} principali, {b} sottogeneri.', { n: count(known.length), a: count(main), b: count(known.length - main) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="gruppi">${icon('pila')}${t('Aggiungi altri generi')}</button></div>`}</div>
+  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Generi')}</h1><p>${t('Classificazione della collezione. Apri una voce per vederne il contenuto.')} <span role="status">${t('{n} generi: {a} principali, {b} sottogeneri.', { n: count(known.length), a: count(main), b: count(known.length - main) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="gruppi">${icon('pila')}${t('Aggiungi altri generi')}</button></div>`}</div>
     ${look ? '' : genreTabs('generi')}
     <form class="barra" role="search" aria-label="${t('Generi')}"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Cerca un genere')}"></label>
       ${look ? '' : h`<label><span class="sr">${t('Mostra')}</span><select name="usati">${[['', t('Tutti i generi')], ['1', t('Solo quelli usati')]].map(([v, l]) => h`<option value="${v}" ${v === (p.usati || '') ? h`selected` : ''}>${l}</option>`)}</select></label>`}
