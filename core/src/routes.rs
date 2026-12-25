@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{catalog, copies, db, dewey, diary, discogs, exchange, isbn, items, labels, lang, media, pictures, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -20,6 +20,9 @@ fn num(s: &str) -> Res<i64> {
     s.parse().map_err(|_| not_found())
 }
 
+/// The numbers in a list of the request.
+fn list_of(b: &Value, k: &str) -> Vec<i64> { b[k].as_array().into_iter().flatten().filter_map(Value::as_i64).collect() }
+
 /// Runs one change as a whole: it is either all kept or all undone.
 fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
     let c = app.db();
@@ -39,7 +42,7 @@ fn settings(c: &Connection) -> Res<Value> {
 
 /// Deletes pictures no book has any more. One that a copy still names goes later, with the last such copy.
 fn drop_covers(app: &App, names: &[&Value]) {
-    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n)).collect();
+    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n)).collect();
     if names.is_empty() { return; }
     // when a copy cannot be read, better a picture too many than one too few
     let Ok(kept) = copies::named(app) else { return };
@@ -404,6 +407,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [format!("obiettivo_{year}")])?; Ok(()) } else { db::set_setting(c, &format!("obiettivo_{year}"), &n.to_string()) })?;
             ok(json!({}))
         }
+        // the codes in a frame of the camera, or in a photograph
+        ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
+        // the library on the phones at home
+        (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
         ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
         // ---- the diary of an item: readings, notes, photographs
         ("GET", ["books", id, "diary"]) => ok(diary::of(&app.db(), num(id)?)?),
@@ -432,6 +439,29 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let img = std::fs::read(app.dir.join("copertine").join(name)).map_err(|_| not_found())?;
             ok(set_cover(app, f["libro_id"].as_i64().unwrap_or(0), &img)?)
         }
+        // ---- the single copies ("copies" are the ones of the whole library)
+        ("POST", ["books", id, "exemplars"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| exemplars::add(c, id, &b))? }))) }
+        ("PUT", ["exemplars", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| exemplars::edit(c, id, &b))?; ok(json!({})) }
+        ("DELETE", ["exemplars", id]) => { let id = num(id)?; tx(app, |c| exemplars::delete(c, id))?; ok(json!({})) }
+
+        // ---- collections and series
+        ("GET", ["collections"]) => ok(collections::list(&app.db())?),
+        ("POST", ["collections"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| { let i = collections::save(c, None, &b)?; collections::put(c, i, &list_of(&b, "libri"))?; Ok(i) })? }))) }
+        ("PUT", ["collections", "order"]) => { let b = r.json()?; tx(app, |c| collections::order(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("GET", ["collections", id]) => ok(collections::get(&app.db(), num(id)?)?),
+        ("PUT", ["collections", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::save(c, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["collections", id]) => { let id = num(id)?; tx(app, |c| collections::delete(c, id))?; ok(json!({})) }
+        ("POST", ["collections", id, "books"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "aggiunti": tx(app, |c| collections::put(c, id, &list_of(&b, "ids")))? })) }
+        ("PUT", ["collections", id, "order"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::arrange(c, id, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("PUT", ["collections", id, "books", x]) => { let (id, x, b) = (num(id)?, num(x)?, r.json()?); tx(app, |c| collections::note(c, id, x, &b))?; ok(json!({})) }
+        ("DELETE", ["collections", id, "books", x]) => { let (id, x) = (num(id)?, num(x)?); tx(app, |c| collections::take(c, id, &[x]))?; ok(json!({})) }
+        ("PUT", ["books", id, "collections"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::of_book(c, id, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("GET", ["series", "tree"]) => ok(json!({ "items": collections::series(&app.db(), None)? })),
+        ("PUT", ["series", "order"]) => { let b = r.json()?; tx(app, |c| collections::order_series(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("GET", ["series", id, "inside"]) => ok(collections::one_series(&app.db(), num(id)?)?),
+        ("PUT", ["series", id, "books", x]) => { let (id, x, b) = (num(id)?, num(x)?, r.json()?); tx(app, |c| collections::number(c, id, x, Some(b["numero_serie"].as_str().unwrap_or(""))))?; ok(json!({})) }
+        ("DELETE", ["series", id, "books", x]) => { let (id, x) = (num(id)?, num(x)?); tx(app, |c| collections::number(c, id, x, None))?; ok(json!({})) }
+
         // ---- loans
         ("GET", ["loans"]) => ok(catalog::loans(&app.db(), r)?),
         ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT persona, max(contatto) AS contatto FROM prestiti GROUP BY lower(persona) ORDER BY max(id) DESC", &[])? })),
@@ -457,6 +487,43 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["stats"]) => {
             use chrono::Datelike;
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
+        }
+        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)? })) },
+        // ---- archives
+        ("POST", ["archives", "import"]) => {
+            let dry = r.q("esegui") != "1";
+            if !dry { copies::make(app, &app.db(), "importazione")?; }
+            ok(tx(app, |c| archive_xml::import(c, &r.body, dry))?)
+        }
+        ("GET", ["archives", "export"]) => {
+            let ids: Vec<i64> = r.q("ids").split(',').filter_map(|i| i.parse().ok()).collect();
+            let (name, mime, bytes) = archive_xml::export(&app.db(), &ids, r.q("formato"))?;
+            Ok(Reply::File { name, mime: mime.into(), bytes })
+        }
+        ("PUT", ["archives", "units", "order"]) => { let b = r.json()?; tx(app, |c| archives::order(c, "archivio_unita", &list_of(&b, "ids")))?; ok(json!({})) }
+        ("PUT", ["archives", "files", "order"]) => { let b = r.json()?; tx(app, |c| archives::order(c, "archivio_file", &list_of(&b, "ids")))?; ok(json!({})) }
+        ("GET", ["archives", "files", id]) => { let (name, mime, bytes) = archives::read(app, num(id)?)?; Ok(Reply::File { name, mime, bytes }) }
+        ("PUT", ["archives", "files", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| archives::rename(c, id, b["nome"].as_str().unwrap_or("")))?; ok(json!({})) }
+        ("DELETE", ["archives", "files", id]) => {
+            let f = archives::file(&app.db(), num(id)?)?;
+            tx(app, |c| diary::drop_row(c, "archivio_file", f["id"].as_i64().unwrap_or(0)))?;
+            drop_covers(app, &[&f["file"]]);
+            ok(json!({}))
+        }
+        ("POST", ["archives", "units", id, "files"]) => Ok(Reply::Json(201, archives::attach(app, num(id)?, r.q("nome"), &r.body)?)),
+        ("GET", ["archives", "units", id, "under"]) => ok(json!({ "n": archives::under(&app.db(), num(id)?)? })),
+        ("POST", ["archives", "relations"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| archives::relate(c, &b))? }))) }
+        ("DELETE", ["archives", "relations", id]) => { let id = num(id)?; tx(app, |c| archives::unrelate(c, id))?; ok(json!({})) }
+        ("GET", ["archives", k]) => ok(archives::list(&app.db(), archives::kind(k)?, r)?),
+        ("POST", ["archives", k]) => { let (k, b) = (archives::kind(k)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| archives::save(c, k, None, &b))? }))) }
+        ("GET", ["archives", k, id]) => ok(archives::get(&app.db(), archives::kind(k)?, num(id)?, r.q("pubblici") == "1")?),
+        ("PUT", ["archives", k, id]) => { let (k, id, b) = (archives::kind(k)?, num(id)?, r.json()?); tx(app, |c| archives::save(c, k, Some(id), &b))?; ok(json!({ "id": id })) }
+        ("DELETE", ["archives", k, id]) => {
+            let (k, id) = (archives::kind(k)?, num(id)?);
+            copies::make(app, &app.db(), "eliminazione")?;
+            let gone = tx(app, |c| archives::delete(c, k, id))?;
+            drop_covers(app, &gone.iter().collect::<Vec<_>>());
+            ok(json!({}))
         }
         ("GET", ["overview"]) => ok(catalog::overview(&app.db(), r)?),
         ("GET", ["overview", kind]) => ok(catalog::facet(&app.db(), kind, r)?),

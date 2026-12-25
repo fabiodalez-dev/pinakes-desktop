@@ -9,6 +9,8 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (port, data, ui) = (&a[1], &a[2], Arc::new(a[3].clone()));
     let app = Arc::new(App::open(Path::new(data)).expect("open library"));
+    let pages = ui.clone();
+    pinakes_core::home::attach(&app, Box::new(move |p| std::fs::read(Path::new(&*pages).join(p)).ok()));
     let server = TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind");
     println!("ready http://127.0.0.1:{port}");
     // A thread for each connection and a connection for each request: a browser opens connections it does not

@@ -387,3 +387,47 @@ body.stretta:not(.pieno){grid-template-columns:76px minmax(0,1fr)}
 .stretta #side a.voce[aria-current]::after{display:none}.stretta #side a.voce[aria-current] svg{color:var(--magenta)}
 .stretta #side .n{position:absolute;top:5px;right:7px;margin:0;font-size:11px;font-weight:600}
 }
+/* what there is to look at besides the catalogue */
+#parti{display:none;gap:4px;flex:none}body.pieno #parti:not(:empty){display:flex}
+#parti a{min-height:40px;display:flex;align-items:center;padding:6px 14px;border-radius:999px;font-size:15px;font-weight:500;color:var(--ink2);text-decoration:none}
+#parti a:hover{background:rgb(255 255 255/.6)}#parti a[aria-current]{text-decoration:underline;text-decoration-color:var(--magenta);text-decoration-thickness:2px;text-underline-offset:7px}
+.dove{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:14px;font-size:14px}.dove a{display:inline-flex;align-items:center;gap:4px;min-height:32px;text-decoration:none;color:var(--text)}.dove a:hover{text-decoration:underline;text-underline-offset:3px}
+.dove a+a::before{content:"/";color:var(--muted);margin-right:10px}
+/* a group shows itself with the covers it holds, fanned out like books pulled from a box */
+.gruppi{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:34px 28px;list-style:none;margin:0;padding:0}
+.gruppo a{display:block;text-decoration:none;color:var(--ink)}
+.mazzo{position:relative;display:block;height:176px;margin-bottom:14px;border-radius:14px;background:var(--soft);overflow:hidden}
+.mazzo .cop{position:absolute;bottom:-14px;left:16px;width:104px;transform-origin:50% 100%}
+.mazzo .cop.quadra{aspect-ratio:1;width:112px}
+.mazzo .cop:nth-child(1){z-index:4}.mazzo .cop:nth-child(2){z-index:3;transform:translateX(38px) translateY(-6px) rotate(4deg)}.mazzo .cop:nth-child(3){z-index:2;transform:translateX(74px) translateY(-8px) rotate(8deg)}.mazzo .cop:nth-child(4){z-index:1;transform:translateX(106px) translateY(-6px) rotate(12deg)}
+.gruppo a:hover .cop:nth-child(2){transform:translateX(46px) translateY(-10px) rotate(5deg)}.gruppo a:hover .cop:nth-child(3){transform:translateX(88px) translateY(-12px) rotate(10deg)}.gruppo a:hover .cop:nth-child(4){transform:translateX(126px) translateY(-8px) rotate(15deg)}
+.gruppo b{display:block;font:500 19px/1.25 Fraunces,Georgia,serif;overflow-wrap:anywhere}.gruppo a>span:last-child{font-size:14px;color:var(--text)}
+.volume .numero{position:absolute;top:8px;right:8px;z-index:2;min-width:28px;padding:3px 8px;border-radius:999px;background:#fff;color:var(--ink);font-size:13px;font-weight:500;text-align:center;box-shadow:var(--lift)}
+@media(max-width:1180px){body.pieno #area{flex-wrap:wrap;gap:10px 20px;padding-block:14px}body.pieno #parti:not(:empty){order:3}#trova{order:4;flex:1 1 320px}}
+@media(max-width:900px){.gruppi{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:24px 16px}}
+/* a tree of papers: each level opens in its place */
+.fondi{list-style:none;margin:0;padding:0}.fondi .fondi{margin-left:30px;border-left:1px solid var(--line);padding-left:14px}
+.ramo_{display:grid;grid-template-columns:40px 48px minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.fondi .ramo_ a{font-weight:500;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.fondi .ramo_ a:hover{text-decoration:underline;text-underline-offset:3px}
+.ramo_ small{display:block;font-size:14px;color:var(--text);margin-top:2px}.ramo_ [data-apri] svg{transition:transform .2s var(--ease)}.ramo_ [data-apri][aria-expanded=true] svg{transform:rotate(90deg)}
+.volto{display:grid;place-items:center;width:48px;height:48px;border-radius:8px;background:var(--soft);color:var(--ink2);overflow:hidden}.volto img{width:100%;height:100%;object-fit:cover}
+.quanti{display:inline-flex;align-items:center;gap:5px;font-size:14px;color:var(--text)}
+.interno.archivio{margin:0}.archivio .testa{margin-bottom:14px}.archivio .testa h2{font:500 27px/1.25 Fraunces,Georgia,serif}.archivio .righe li{align-items:center}
+.ruolo{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 44px;align-items:end;margin-bottom:14px}details.blocco>summary{cursor:pointer}details.blocco>summary h2{display:inline;margin:0}details.blocco[open]>summary{margin-bottom:16px}
+dialog details{margin:6px 0 14px}dialog summary{min-height:36px;cursor:pointer;color:var(--ink);font-weight:500}
+label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:900px){.fondi .fondi{margin-left:10px;padding-left:8px}.ruolo{grid-template-columns:minmax(0,1fr) 44px}.ruolo .f{grid-column:1}.ruolo .b{grid-column:2;grid-row:1}}
+#scheda .blocco>.f,#scheda .blocco>.griglia{margin-bottom:18px}
+/* the camera, and the buttons that open it */
+.mirino{position:relative;border-radius:12px;overflow:hidden;background:var(--ink);margin-bottom:14px}.mirino video{display:block;width:100%;max-height:52vh;object-fit:cover}
+.mirino::after{content:"";position:absolute;inset:28% 12%;border:2px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgb(27 23 32/.32)}
+.lettore [role=status]{min-height:3em;overflow-wrap:anywhere}.lettore .azioni{justify-content:space-between;margin-top:18px}
+.colto{display:flex;gap:8px}.colto input{flex:1;min-width:0}
+#trova{position:relative}#trova [data-scan]{position:absolute;right:5px;top:4px;border:0;background:none;box-shadow:none;border-radius:999px}#trova [data-scan] svg{position:static}#trova input{padding-right:56px}
+.sopra{outline:2px dashed var(--ink);outline-offset:8px;border-radius:12px}.leggo{cursor:progress}
+/* the library on the phones at home */
+.qr{background:#fff;border-radius:12px;padding:8px;width:min(300px,100%);margin:0 auto 12px}.qr svg{display:block;width:100%}.qr path{fill:#000}
+.indirizzo{overflow-wrap:anywhere}.invito p.indirizzo{text-align:center;font-size:14px;margin-bottom:14px}.invito .azioni{justify-content:space-between;margin-top:18px}
+#rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
+/* whole archives come in and go out only at the computer of the library */
+.fuori #esp,.fuori #imp{display:none}

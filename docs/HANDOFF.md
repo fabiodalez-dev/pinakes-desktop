@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever takes this project over, person or agent, without having seen how it was made. Written on 25 December 2026, at version 0.3.0. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
+For whoever takes this project over, person or agent, without having seen how it was made. Written on 25 December 2026, at version 0.4.0. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
 
 ## In one minute
 
@@ -42,7 +42,7 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 | `e2e/` | the browser tests |
 | `tools/` | golden answers, sample library, screenshots, check of the export |
 
-A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`, whose commands have tests of their own on Tauri's mock window. The ones that open a system dialog (`save`, `backup`, `restore`, `choose_folder`) are not covered by any.
+A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened unless the owner turns on the home network (`home.rs`). The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`, whose commands have tests of their own on Tauri's mock window. The ones that open a system dialog (`save`, `backup`, `restore`, `choose_folder`) are not covered by any.
 
 In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `services.rs` the register of the services (hosts, pauses, keys, switches), the numbers an item has on other sites and the votes; `tmdb.rs` films and series; `discogs.rs` prices and the import of an account; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `diary.rs` readings, notes and photographs; `tidy.rs` duplicates and names to merge; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
 
@@ -98,10 +98,10 @@ The macOS runners for Apple silicon sometimes never start and the job ends as `c
 
 ## Decisions, and why
 
-- **No open port, no account, no telemetry.** The application goes out only to ask the catalogues.
+- **No account, no telemetry, and no open port unless asked for.** The application goes out only to ask the catalogues. Since 0.4.0 the owner can open it to the phones at home, which they asked for: see below.
 - **A change that cannot be undone makes a copy first** (`copies::make`), and stops if the copy fails. The copy of the day is made before the first change of any kind, and a failure there is only logged. Copies hold no pictures: a cover file is deleted only when no copy names it.
 - **Personal keys never leave the computer in a backup, and are never taken from one.** The same holds for the address of the user's own catalogue: a backup made by someone else could otherwise send the key somewhere else.
-- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So a change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, now 4: version 4 added the numbers on other sites and the votes, version 2 added the order of names and titles, version 3 the readings, notes, photographs and the fields of loans and copies. A copy of the library is set aside before it is updated, and `core/tests/update.rs` does it on libraries written by the earlier versions.
+- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So a change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, now 5: version 5 added copies, collections, series and archives; version 4 added the numbers on other sites and the votes, version 2 added the order of names and titles, version 3 the readings, notes, photographs and the fields of loans and copies. A copy of the library is set aside before it is updated, and `core/tests/update.rs` does it on libraries written by the earlier versions.
 - **Import never erases.** An empty cell changes nothing, and the catalogues fill in only what is missing. The web version differs on purpose.
 - **The export for the web is two files, to be imported in order.** No single format of Pinakes web carries everything. Covers do not travel: the web looks them up again by ISBN.
 - **The requests to the catalogues carry the public address of Pinakes** (`https://github.com/fabiodalez-dev/Pinakes`), with the owner's consent. Without a contact address Wikidata allows about ten requests a minute.
@@ -128,8 +128,23 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 - **The answers of TMDB, OMDb and Discogs in the tests are made up** from their documentation, since they answer only to a key. They were never tried with a real one.
 - The owner asked to remove no source for now. To be weighed one day: Deezer's terms on copies, Goodreads read from its pages, the pictures of Amazon.
 
+## Copies, collections, archives, camera, home network (0.4.0)
+
+- **Copies** (`exemplars.rs`). An item with one copy has no row of its own for it: its place and state are those of the item, as before. The rows begin with the second. The spreadsheet of everything has the other copies in a column to be read; an import does not read it back.
+- **Collections and series** (`collections.rs`, `ui/js/groups.js`). Lists made by hand keep their own order. Series follow the web version: one can stand inside another, and an item can be in more than one.
+- **Archives** (`archives.rs`, `archive_xml.rs`, `ui/js/archives.js`). The model is that of the archives plugin of the web, and so are the formats. Thirteen defects of the plugin were found while porting it: issues 575 to 587 there, corrected in pull request 588.
+- **Camera** (`scan.rs`, `ui/js/camera.js`). The picture is read by the core, not by the page, because the web view of macOS has no reader of its own. A page opened over plain http has no live camera: a phone at home takes a photograph instead.
+- **Home network** (`home.rs`, `ui/js/home.js`). Off by default. `App::handle` trusts whoever calls it, so everything that comes from the network goes through `home.rs` first:
+  - who only looks reaches a short list of GET addresses, and `hush` takes the private fields out of the answers. **A new address is closed to them until it is added there; a new private field must be added to `hush`.**
+  - who manages reaches the items, never settings, keys, copies, import, export or the network itself.
+  - only addresses of the house are answered, and only when the request names one in `Host`: a page elsewhere cannot reach the library through the browser of somebody at home.
+  - nothing is encrypted: a home computer has no certificate a phone would trust. The settings say so.
+  - devices, password (PBKDF2 with SHA-512) and port are in `exchange::KEYS`: they never enter a backup and are never taken from one.
+
 ## Traps already met
 
+- `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
+- A Mac with its screen locked stops the animations of the window: a photograph of it taken then shows pages half drawn.
 - An Enter pressed twice reached the button *Add* when the catalogues answered at once, and added the book. The button ignores the keyboard for its first half second.
 - A lookup waits at most three seconds more once a catalogue has given a complete record (`Hurried` in `scrape.rs`).
 - Wikidata, when busy, answers 200 with an error inside (`cirrussearch-too-busy-error`). It is not "no results".
@@ -149,9 +164,10 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 Not finished or not verified:
 
-- **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. For 0.2.0 and 0.3.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
+- **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. 0.2.0 is published. 0.3.0 has no release: its checks found a defect (the cursor taken away from who was already writing), corrected in 0.4.0, which holds all of it. For 0.4.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
 - **Discogs, TMDB and OMDb with a real key** were never tried: only the owner can enter theirs. A wrong one is refused correctly.
 - **The dialogs of the system** (choosing a file or a folder, saving a backup) were never pressed in the real window, nor were two restores at the same instant.
+- **The camera and the home network in the installed application**: the system asks for its permission the first time, and only the owner can give it. The reading of codes and the network itself are tested, the first with a made-up camera, the second with a browser as narrow as a phone. No real phone was used.
 - **StoryGraph**: its columns are written from what is published about them, and were never tried on a file somebody really exported.
 - **Updates**: the program says when there is a newer version. It does not install it: that needs a signed updater, which can be made now that the repository is public.
 - **One security alert stays open**: `glib` 0.18 comes with the window of Tauri on Linux, which has no newer one yet. The part at fault (`VariantStrIter`) is not used here.
@@ -163,6 +179,7 @@ In the web project, born from this work:
 - [572](https://github.com/fabiodalez-dev/Pinakes/pull/572), merged: the author filter of the catalogue finds every author (issue 569), and the requests to SBN carry the right address.
 - [570](https://github.com/fabiodalez-dev/Pinakes/pull/570), merged: an update of a frontend library that also closes a security alert.
 - [574](https://github.com/fabiodalez-dev/Pinakes/pull/574), merged on 2026-12-25: covers, authors and series number in the plugin API Book Scraper. It is on main, not yet in a published release.
+- [588](https://github.com/fabiodalez-dev/Pinakes/pull/588), open: the thirteen defects of the archives (issues 575 to 587).
 - No release of the web version was started for these: that is the owner's decision.
 
 ## What it looks like

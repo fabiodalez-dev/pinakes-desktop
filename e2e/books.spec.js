@@ -159,3 +159,16 @@ test('genres: open the branch, add below, merge', async ({ app }) => {
   await app.toast('Voci unite.');
   await expect(app.getByRole('link', { name: 'Prova quattro' })).toHaveCount(0);
 });
+
+test('the cursor is not taken away from who is already writing', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Per passare dal catalogo' });
+  await app.open('/catalogo');
+  // as quick as it can be: the field is chosen the moment the form is there
+  await app.evaluate(() => {
+    new MutationObserver((_, o) => { const i = document.querySelector('#main [name=proprietario]'); if (i) { o.disconnect(); i.focus(); } }).observe(document.querySelector('#main'), { childList: true, subtree: true });
+    location.hash = '/nuovo';
+  });
+  await expect(app.locator('[name=proprietario]')).toBeFocused();
+  await app.waitForTimeout(700);
+  await expect(app.locator('[name=proprietario]')).toBeFocused();
+});

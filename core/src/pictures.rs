@@ -18,7 +18,11 @@ pub fn small(app: &App, name: &str) -> Option<Vec<u8>> {
     if std::fs::metadata(&from).ok()?.len() <= LIGHT { return None; }
     let to = place(app, name);
     if let Ok(b) = std::fs::read(&to) { return Some(b); }
-    let i = decode(std::io::BufReader::new(std::fs::File::open(&from).ok()?))?;
+    let open = || std::fs::File::open(&from).ok().map(std::io::BufReader::new);
+    let _one = turn(open()?);
+    // somebody may have made it in the meantime
+    if let Ok(b) = std::fs::read(&to) { return Some(b); }
+    let i = decode(open()?)?;
     if i.width() <= WIDE { return None; }
     let out = jpeg(i.resize(WIDE, WIDE * 4, image::imageops::FilterType::Triangle), 82)?;
     // kept if there is room for it, by a name nobody reads until it is whole
@@ -27,6 +31,13 @@ pub fn small(app: &App, name: &str) -> Option<Vec<u8>> {
     let kept = std::fs::create_dir_all(to.parent()?).and_then(|_| std::fs::write(&tmp, &out)).and_then(|_| std::fs::rename(&tmp, &to));
     if kept.is_err() { let _ = std::fs::remove_file(&tmp); }
     Some(out)
+}
+
+/// Unfolded, a large picture takes hundreds of megabytes: they wait for one another, whoever asks for them.
+fn turn(from: impl std::io::BufRead + std::io::Seek) -> Option<std::sync::MutexGuard<'static, ()>> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let (w, h) = image::ImageReader::new(from).with_guessed_format().ok()?.into_dimensions().ok()?;
+    (w as u64 * h as u64 > 4_000_000).then(|| ONE.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
 /// A picture the right way up: a telephone writes how it was held instead of turning it.
@@ -64,6 +75,7 @@ fn jpeg(i: image::DynamicImage, quality: u8) -> Option<Vec<u8>> {
 pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {
     const LONG: u32 = 2400;
     crate::scrape::image_kind(bytes)?;
+    let _one = turn(std::io::Cursor::new(bytes));
     let i = decode(std::io::Cursor::new(bytes))?;
     jpeg(if i.width().max(i.height()) > LONG { i.resize(LONG, LONG, image::imageops::FilterType::Triangle) } else { i }, 86)
 }
@@ -72,4 +84,11 @@ pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {
 pub fn remove(app: &App, name: &str) {
     let _ = std::fs::remove_file(app.dir.join("copertine").join(name));
     let _ = std::fs::remove_file(place(app, name));
+}
+
+/// The shades of a picture, not larger than `most` on a side: what a barcode is read from.
+pub fn gray(bytes: &[u8], most: u32) -> Option<image::GrayImage> {
+    let _one = turn(std::io::Cursor::new(bytes));
+    let i = decode(std::io::Cursor::new(bytes))?;
+    Some(if i.width().max(i.height()) > most { i.resize(most, most, image::imageops::FilterType::Triangle) } else { i }.to_luma8())
 }

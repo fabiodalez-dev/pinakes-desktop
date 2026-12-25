@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Desktop shell. It opens no network port: the interface talks to the library through
-//! Tauri commands, and covers are read through a private protocol.
+//! Desktop shell. The interface talks to the library through Tauri commands, and covers are read
+//! through a private protocol: no network port is open, unless the person opens the library at home (core/src/home.rs).
 use pinakes_core::{copies, App, Error, Reply, Req};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -94,6 +94,18 @@ fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Opens a file of an archive with the program of this computer: a copy of it, so that the one kept here stays as it is.
+#[tauri::command(async)]
+fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+    // the kind was told by what the file holds: only pictures, PDF, sound and video are ever kept
+    let (name, _, bytes) = pinakes_core::archives::read(&lib, id).map_err(|e| e.msg)?;
+    let dir = std::env::temp_dir().join(format!("pinakes-{id}"));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let to = dir.join(name);
+    std::fs::write(&to, bytes).map_err(|e| e.to_string())?;
+    app.opener().open_path(to.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// What the page asks through `cover:`.
 fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
     let path = format!("/api/covers{}", uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
@@ -135,7 +147,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link])
+        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link, open_file])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -144,6 +156,8 @@ fn main() {
 fn ready(app: &tauri::AppHandle, lib: App) {
     let lib = Arc::new(lib);
     app.manage(lib.clone());
+    let pages = app.clone();
+    pinakes_core::home::attach(&lib, Box::new(move |p| pages.asset_resolver().get(p.into()).map(|a| a.bytes)));
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
         lib.handle(Req::new("POST", "/api/copies/external", vec![]));

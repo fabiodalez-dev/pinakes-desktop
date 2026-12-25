@@ -23,10 +23,15 @@ export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minim
 export const count = n => new Intl.NumberFormat(locale).format(n ?? 0);
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
+/** `is`: the page is open in another device of the house, and has been let in. `looks`: only to look. */
+export const inside = { is: false, looks: false };
 export class ApiError extends Error {
   constructor(status, b) { super(t(b?.error || 'Operazione non riuscita.')); this.status = status; this.data = b?.data; }
 }
-const check = (status, body) => { if (status >= 400) throw new ApiError(status, body); return body; };
+const check = (status, body) => {
+  // from a phone at home: this device was taken off the list
+  if (status === 401 && inside.is) location.reload();
+  if (status >= 400) throw new ApiError(status, body); return body; };
 export async function api(method, path, body) {
   if (TAURI) { const r = await TAURI.core.invoke('api', { method, path: '/api' + path, body }); return check(r.status, r.body); }
   const r = await fetch('/api' + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -65,6 +70,9 @@ const P = {
   luogo: 'M4 3v18M20 3v18M4 8h16M4 15h16M8 8V5M11 8V4M15 15v-4', grafico: 'M4 20V10M10 20V4M16 20v-7M22 20H2', file: 'M12 3v12M7 10l5 5 5-5M4 20h16', ruota: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   cestino: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', cerca: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4', matita: 'M4 20l1-4L16 5l3 3L8 19z', x: 'M6 6l12 12M18 6 6 18', filtro: 'M3 5h18l-7 8v6l-4-2v-4z',
   cuffie: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H4zM16.500 14H20v6h-3.500z', scatola: 'M4 8l8-4 8 4v8.500l-8 4-8-4zM4 8l8 4 8-4M12 12v8.500',
+  esci: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9',
+  foglio: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
   barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', sopra: 'M6 15l6-6 6 6', sotto: 'M6 9l6 6 6-6', unisci: 'M6 3v5c0 4 6 4 6 8v5M18 3v5c0 4-6 4-6 8',
 };
 /** After a choice the page is drawn again: the keyboard stays on the same field of the new one. */
@@ -87,6 +95,10 @@ export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tip
 export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? '&mini=1' : ''}`;
 /** A photograph of a copy at home, whole or small. */
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** A picture of an archive. */
+export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** Opens a file of an archive with the program this computer uses for it. */
+export const openFile = id => call('open_file', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
 
@@ -138,13 +150,15 @@ export function ask({ title, body, ok = t('Salva'), danger, submit, ready }) {
 export const sure = (title, text, ok) => ask({ title, body: h`<p>${text}</p>`, ok, danger: true });
 export const values = f => { const o = Object.fromEntries(new FormData(f)); $$('input[type=checkbox][name]', f).forEach(c => { o[c.name] = c.checked ? 1 : 0; }); return o; };
 
+/** The button that stands next to a field for a code. `how`: "cerca" sends the form, "molti" keeps reading, "scrivi" only fills the field. */
+export const scanButton = (how, name = 'q') => h`<button type="button" class="b ico" data-scan="${how}" data-nome="${name}" aria-label="${t('Leggi un codice con la fotocamera')}" title="${t('Leggi un codice con la fotocamera')}">${icon('camera')}</button>`;
 let seq = 0;
 export function field(name, label, v, o = {}) {
   const id = `f${++seq}`;
   const at = new Html(`id="${id}" name="${val(name)}"${o.ph ? ` placeholder="${val(o.ph)}"` : ''}${o.type ? ` type="${o.type}"` : ''}${o.attrs ? ' ' + o.attrs : ''}`);
   const el = o.options ? h`<select ${at}>${o.options.map(([k, l]) => h`<option value="${k}" ${new Html(String(k) === String(v ?? '') ? 'selected' : '')}>${l}</option>`)}</select>`
     : o.area ? h`<textarea ${at}>${v ?? ''}</textarea>` : h`<input ${at} value="${v ?? ''}">`;
-  return h`<div class="f ${o.cls || ''}"><label for="${id}">${label}</label>${o.sugg ? h`<span class="sugg">${el}</span>` : el}${o.help ? h`<small>${o.help}</small>` : ''}</div>`;
+  return h`<div class="f ${o.cls || ''}"><label for="${id}">${label}</label>${o.sugg ? h`<span class="sugg">${el}</span>` : o.scan ? h`<span class="colto">${el}${scanButton('scrivi', name)}</span>` : el}${o.help ? h`<small>${o.help}</small>` : ''}</div>`;
 }
 export const checkbox = (name, label, on) => h`<label class="check"><input type="checkbox" name="${name}" ${new Html(on ? 'checked' : '')}> ${label}</label>`;
 

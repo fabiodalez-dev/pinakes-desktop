@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 4;
+pub const VERSION: i64 = 5;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
@@ -52,7 +52,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 }
 
 /// The tables of each version before this one, kept to recognise its files.
-const OLD: [&str; 3] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql")];
+const OLD: [&str; 4] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql")];
 
 /// Brings a library of an older version to this one, all or nothing: every table is made again as in a new
 /// library and takes the rows of the old one, so that an updated file and a new one cannot be told apart.
@@ -63,7 +63,7 @@ fn update(c: &Connection, from: i64) -> Res<()> {
     c.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON;")?;
     let tx = c.unchecked_transaction()?;
     let had = texts(&tx, tables)?;
-    let last: Option<i64> = tx.query_row("SELECT seq FROM sqlite_sequence WHERE name = 'libri'", [], |r| r.get(0)).optional()?;
+    let last: Vec<(String, i64)> = tx.prepare("SELECT name, seq FROM sqlite_sequence")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for i in texts(&tx, "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")? { tx.execute_batch(&format!("DROP INDEX \"{i}\""))?; }
     for t in &had { tx.execute_batch(&format!("ALTER TABLE \"{t}\" RENAME TO \"prima_{t}\""))?; }
     tx.execute_batch(include_str!("schema.sql"))?;
@@ -75,13 +75,19 @@ fn update(c: &Connection, from: i64) -> Res<()> {
     }
     for t in &had { tx.execute_batch(&format!("DROP TABLE \"prima_{t}\""))?; }
     // a number once used is never given to another item, not even one that is gone
-    if let Some(n) = last {
-        tx.execute("DELETE FROM sqlite_sequence WHERE name = 'libri'", [])?;
-        tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('libri', ?)", [n])?;
+    for (t, n) in last {
+        tx.execute("DELETE FROM sqlite_sequence WHERE name = ?", [&t])?;
+        tx.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", rusqlite::params![t, n])?;
     }
     if from < 3 {
         // version 2 had the table but never wrote in it: the diary begins with the dates of each item
         tx.execute_batch("DELETE FROM letture; INSERT INTO letture (libro_id, inizio, fine, abbandonata, voto) SELECT id, date_started, CASE WHEN stato_lettura <> 'in_lettura' AND date_read >= coalesce(date_started, date_read) THEN date_read END, stato_lettura = 'abbandonato', rating FROM libri WHERE stato_lettura <> 'da_leggere' AND (date_started IS NOT NULL OR date_read IS NOT NULL) ORDER BY id")?;
+    }
+    if from < 5 {
+        // until now the copies were only a number: each has its row, and whoever has one out has the first, the second...
+        tx.execute_batch("INSERT INTO copie (libro_id, numero) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT l.id, n.i FROM libri l JOIN n ON n.i <= l.copie_totali ORDER BY l.id, n.i;
+            UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id AND k.numero = (SELECT count(*) FROM prestiti p WHERE p.libro_id = prestiti.libro_id AND p.data_restituzione IS NULL AND p.id <= prestiti.id)) WHERE data_restituzione IS NULL;
+            UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;

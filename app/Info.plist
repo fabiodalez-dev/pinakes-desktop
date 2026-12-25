@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>To read the barcodes of your books. The pictures stay on this computer and are not kept.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To show your library on the phones and tablets at home, when you turn it on.</string>
+</dict>
+</plist>

@@ -110,6 +110,10 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
         if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
             c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;
         }
+        crate::exemplars::moved(c, id.unwrap_or(0), keep)?;
+        c.execute("INSERT OR IGNORE INTO libri_collane SELECT ?1, collana_id, numero_serie FROM libri_collane WHERE libro_id = ?2", params![keep, id])?;
+        c.execute("INSERT OR IGNORE INTO libri_collane SELECT ?1, collana_id, numero_serie FROM libri WHERE id = ?2 AND collana_id IS NOT NULL", params![keep, id])?;
+        c.execute("INSERT OR IGNORE INTO raccolte_libri SELECT raccolta_id, ?1, ordine, nota FROM raccolte_libri WHERE libro_id = ?2", params![keep, id])?;
         catalog::delete(c, id.unwrap_or(0))?;
     }
     set.insert("is_desiderata".into(), json!(!owned as i64));

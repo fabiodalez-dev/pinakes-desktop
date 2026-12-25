@@ -3,11 +3,16 @@
 #![allow(clippy::regex_creation_in_loops)]
 #[macro_use]
 pub mod text;
+pub mod archives;
+pub mod archive_xml;
 pub mod catalog;
+pub mod collections;
 pub mod copies;
 pub mod db;
 pub mod dewey;
 pub mod exchange;
+pub mod exemplars;
+pub mod home;
 pub mod isbn;
 pub mod items;
 pub mod labels;
@@ -16,6 +21,7 @@ pub mod media;
 pub mod names;
 mod pictures;
 mod routes;
+pub mod scan;
 pub mod scrape;
 pub mod search;
 pub mod services;
@@ -105,6 +111,7 @@ pub struct App {
     /// The day whose first change has already been seen.
     day: Mutex<Option<chrono::NaiveDate>>,
     pub(crate) web: std::sync::Arc<dyn scrape::Fetch>,
+    pub(crate) home: home::Home,
 }
 
 impl App {
@@ -123,7 +130,7 @@ impl App {
     pub fn with(dir: &Path, web: Box<dyn scrape::Fetch>) -> Res<App> {
         std::fs::create_dir_all(dir.join("copertine"))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into() })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default() })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
@@ -150,7 +157,7 @@ impl App {
     }
     pub fn handle(&self, r: Req) -> Reply {
         let run = || {
-            if r.method != "GET" { self.first_of_the_day(); }
+            if r.method != "GET" && r.path != "/api/scan" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
             routes::route(self, &r)
         };
         let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {

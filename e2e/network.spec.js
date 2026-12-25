@@ -1,0 +1,100 @@
+// The library on the phones at home: opened from the settings, entered with the code or the password, by a small screen.
+const { test, expect } = require('./lib.js');
+test.describe.configure({ mode: 'serial' });
+let at, phone, door;
+
+test.beforeAll(async ({ browser, lib }, info) => {
+  at = 8700 + info.parallelIndex; door = `http://127.0.0.1:${at}/`;
+  await lib.api('PUT', '/net', { porta: at });
+  await lib.api('POST', '/books', { titolo: 'Il nome della rosa', autori: [{ nome: 'Umberto Eco' }], private_comment: 'Solo mio' });
+  phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'it-IT', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' })).newPage();
+});
+test.afterAll(async ({ lib }) => { await phone.context().close(); await lib.api('PUT', '/net', { accesa: false }); });
+
+test('it is shut until somebody turns it on, and says where to go', async ({ app }) => {
+  await expect(phone.goto(door)).rejects.toThrow();
+  await app.open('/impostazioni');
+  await app.getByRole('button', { name: 'Accendi' }).click();
+  await expect(app.locator('#rete .stato')).toHaveText('Accesa');
+  await expect(app.locator('#rete')).toContainText('Finché non scegli una password');
+  await phone.goto(door);
+  await expect(phone.locator('main')).toContainText('inquadra il codice');
+  await expect(phone.locator('input')).toHaveCount(0);
+});
+
+test('a phone reads the code, comes in and only looks', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  await app.getByRole('button', { name: 'Fai entrare un dispositivo' }).click();
+  await expect(app.locator('.qr svg')).toBeVisible();
+  await expect(app.locator('dialog .indirizzo')).toHaveText(new RegExp(`^http://[\\d.]+:${at}/#/entra/\\w{32}$`));
+  // the code is a real one: it is read back from the picture, as a phone would
+  const url = await app.locator('dialog .indirizzo').textContent(), shot = await app.locator('.qr').screenshot({ type: 'png' });
+  const read = await (await fetch(lib.url + 'api/scan', { method: 'POST', body: shot })).json();
+  expect(read.codici).toEqual([url]);
+  await phone.goto('about:blank');
+  await phone.goto(door + url.slice(url.indexOf('#')));
+  await expect(phone.locator('main')).toContainText('Il nome della rosa');
+  await expect(phone).toHaveURL(door + '#/catalogo');
+  await app.toast('È entrato: iPhone');
+  await expect(app.locator('dialog')).toHaveCount(0);
+  await expect(app.locator('#dispositivi tbody tr')).toHaveCount(1);
+  // no way to the other area, not even by writing its address
+  await expect(phone.locator('#aree')).toBeHidden();
+  for (const p of ['/libri', '/impostazioni', '/aggiungi']) { await phone.goto('about:blank'); await phone.goto(door + '#' + p); await expect(phone).toHaveURL(door + '#/catalogo'); }
+  await phone.locator('.volume').first().click();
+  await expect(phone.locator('main h1')).toHaveText('Il nome della rosa');
+  await expect(phone.locator('main')).not.toContainText('Solo mio');
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('from the computer it is allowed to change things, then taken off', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  await app.getByLabel('iPhone può modificare').check();
+  await expect.poll(async () => (await lib.api('GET', '/net')).dispositivi[0].gestisce).toBe(true);
+  await phone.goto('about:blank');
+  await phone.goto(door + '#/aggiungi');
+  await expect(phone.locator('#aree')).toBeVisible();
+  await expect(phone.locator('#side a[href="#/impostazioni"]')).toHaveCount(0);
+  await phone.goto(door + '#/nuovo');
+  await phone.getByLabel('Titolo', { exact: true }).fill('Dal telefono');
+  await phone.getByRole('button', { name: 'Aggiungi alla biblioteca' }).click();
+  await expect.poll(async () => (await lib.api('GET', '/books', undefined)).total).toBe(2);
+  await app.locator('#dispositivi').getByRole('button', { name: 'Togli' }).click();
+  await app.locator('dialog').getByRole('button', { name: 'Togli' }).click();
+  await expect(app.locator('#dispositivi')).toHaveCount(0);
+  await phone.goto('about:blank');
+  await phone.goto(door);
+  await expect(phone.locator('main')).toContainText('inquadra il codice');
+});
+
+test('with a password one types it, and gives a name to the device', async ({ app }) => {
+  await app.open('/impostazioni');
+  await app.getByRole('button', { name: 'Scegli una password' }).click();
+  await app.locator('dialog').getByLabel('Password').fill('corta');
+  await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
+  await expect(app.locator('dialog [role=alert]')).toContainText('almeno 8 caratteri');
+  await app.locator('dialog').getByLabel('Password').fill('una password di casa');
+  await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
+  await expect(app.getByRole('button', { name: 'Cambia la password' })).toBeVisible();
+  await phone.goto('about:blank');
+  await phone.goto(door);
+  await phone.getByLabel('Password').fill('sbagliata');
+  await phone.getByRole('button', { name: 'Entra' }).click();
+  await expect(phone.locator('[role=alert]')).toHaveText('Password sbagliata.');
+  await phone.getByLabel('Password').fill('una password di casa');
+  await phone.getByLabel('Come si chiama questo dispositivo?').fill('Telefono di Anna');
+  await phone.getByRole('button', { name: 'Entra' }).click();
+  await expect(phone.locator('main')).toContainText('Il nome della rosa');
+  await app.open('/impostazioni');
+  await expect(app.locator('#dispositivi')).toContainText('Telefono di Anna');
+  await phone.getByRole('button', { name: 'Esci dalla biblioteca' }).click();
+  await expect(phone.getByRole('button', { name: 'Entra' })).toBeVisible();
+});
+
+test('turned off, it is shut', async ({ app }) => {
+  await app.open('/impostazioni');
+  await app.getByRole('button', { name: 'Spegni' }).click();
+  await expect(app.getByRole('button', { name: 'Accendi' })).toBeVisible();
+  await phone.goto('about:blank');
+  await expect(phone.goto(door)).rejects.toThrow();
+});

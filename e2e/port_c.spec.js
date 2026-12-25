@@ -28,11 +28,11 @@ test('2.2 the overview counts the books', async ({ app, lib }) => {
 test('2.3 the side menu opens every page', async ({ app, lib }) => {
   await lib.api('POST', '/books', { titolo: 'Per il menu', autori: people(['Autore Menu']) });
   await app.open('/');
-  for (const [voice, h1] of [['Collezione', 'Collezione'], ['Aggiungi', 'Aggiungi un libro'], ['Desideri', 'Desideri'], ['Prestiti', 'Prestiti'], ['Archivio', 'Autori'], ['Scaffali', 'Scaffali'], ['Statistiche', 'Statistiche'], ['Importa ed esporta', 'Importa ed esporta'], ['Impostazioni', 'Impostazioni'], ['Panoramica', 'La tua biblioteca']]) {
+  for (const [voice, h1] of [['Collezione', 'Collezione'], ['Aggiungi', 'Aggiungi un libro'], ['Desideri', 'Desideri'], ['Prestiti', 'Prestiti'], ['Autori e generi', 'Autori'], ['Scaffali', 'Scaffali'], ['Statistiche', 'Statistiche'], ['Importa ed esporta', 'Importa ed esporta'], ['Impostazioni', 'Impostazioni'], ['Panoramica', 'La tua biblioteca']]) {
     await app.locator('#side a.voce', { hasText: voice }).first().click();
     await expect(app.locator('main h1')).toHaveText(h1);
   }
-  await app.locator('#side a.voce', { hasText: 'Archivio' }).click();
+  await app.locator('#side a.voce', { hasText: 'Autori e generi' }).click();
   await expect(app.locator('tbody')).toContainText('Autore Menu');
   await app.locator('main .chips').getByRole('link', { name: 'Generi' }).click();
   await expect(app.locator('.albero li').first()).toBeVisible();

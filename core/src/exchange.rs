@@ -1,5 +1,5 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
-use crate::{catalog, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
+use crate::{archives, catalog, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
 use rusqlite::{OptionalExtension, params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
@@ -662,11 +662,22 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    let mut of: std::collections::HashMap<i64, String> = Default::default();
+    if full {
+        for x in catalog::rows(c, "SELECT j.libro_id, r.nome FROM raccolte_libri j JOIN raccolte r ON r.id = j.raccolta_id ORDER BY r.ordine, r.id", &[])? {
+            let s = of.entry(x["libro_id"].as_i64().unwrap_or(0)).or_default();
+            if !s.is_empty() { s.push(';'); }
+            s.push_str(x["nome"].as_str().unwrap_or(""));
+        }
+    }
     let rows = books.into_iter().map(|b| head.iter().map(|k| match *k {
         // numbers of this computer mean nothing in another library
         "id" => String::new(),
         "stanza" | "scaffale" | "mensola" => b["scaffale_"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|p| cell(&p[*k])).unwrap_or_default(),
+        "raccolte" => of.get(&b["id"].as_i64().unwrap_or(0)).cloned().unwrap_or_default(),
+        // to be read, not to be read back: the number of copies has its own column
+        "altre_copie" if b["copie_totali"].as_i64() > Some(1) => others(c, b["id"].as_i64().unwrap_or(0)),
         // the web shows the tracks where a book has its summary
         "descrizione" if !full && b["descrizione"].is_null() => cell(&b["tracce"]),
         "autori" => by_role(b, "principale").join(";"),
@@ -674,6 +685,15 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         k => match ROLES.iter().find(|(_, col, _)| *col == k) { Some((role, _, _)) => by_role(b, role).join(";"), None => cell(&b[k]) },
     }).collect()).collect();
     Ok(Reply::File { name: format!("pinakes_{day}.csv"), mime: "text/csv; charset=utf-8".into(), bytes: write(b';', &head, rows)? })
+}
+
+/// The copies after the first, one after the other: number, code, state and place.
+fn others(c: &Connection, id: i64) -> String {
+    let l = crate::exemplars::list(c, id).unwrap_or_default();
+    l.iter().filter(|k| k["prima"] != 1).map(|k| {
+        let p = &k["scaffale_"];
+        [format!("{}", k["numero"]), cell(&k["etichetta"]), cell(&k["stato"]), cell(&p["stanza"]), cell(&p["scaffale"]), cell(&p["mensola"]), cell(&k["nota"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }).collect::<Vec<_>>().join("; ")
 }
 
 /// Pinakes has no single format for everything: its CSV lacks votes, notes and reading dates, the
@@ -772,7 +792,7 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
-    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n)).collect();
+    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n)).collect();
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
@@ -833,6 +853,9 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         for f in catalog::rows(&src, "SELECT id, file FROM foto", &[])? {
             if !f["file"].as_str().is_some_and(safe_name) { src.execute("DELETE FROM foto WHERE id = ?", [f["id"].as_i64()])?; }
         }
+        for f in catalog::rows(&src, "SELECT id, file FROM archivio_file", &[])? {
+            if !f["file"].as_str().is_some_and(archives::is_file) { src.execute("DELETE FROM archivio_file WHERE id = ?", [f["id"].as_i64()])?; }
+        }
         // nor hold genres that stand under one another in a ring
         let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
         src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
@@ -840,14 +863,15 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
         for n in names {
-            let most = COVER.min(left);
+            let whole = archives::is_file(&n);
+            let most = if whole { archives::LARGEST as u64 } else { COVER }.min(left);
             let mut img = vec![];
             z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(most + 1).read_to_end(&mut img)?;
             if img.len() as u64 > most { return Err(big()); }
             left -= img.len() as u64;
             let to = app.dir.join("copertine").join(n);
             // the name of a picture is never used twice: one already here is the same
-            if crate::scrape::image_kind(&img).is_some() && !to.exists() {
+            if (crate::scrape::image_kind(&img).is_some() || whole && archives::file_kind(&img).is_some()) && !to.exists() {
                 wrote.push(to.clone());
                 std::fs::write(to, img)?;
             }
@@ -872,7 +896,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

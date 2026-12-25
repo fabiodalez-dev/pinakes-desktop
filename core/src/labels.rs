@@ -21,20 +21,27 @@ enum Block { Text(String, bool), Bars(Vec<u8>) }
 /// What a label says, each line with its share of the height.
 type Label = Vec<(Block, f32)>;
 
-/// The bars a reader understands: the ISBN when there is one, else the number of the item here.
+fn code128(own: String) -> (String, Vec<u8>) {
+    let e = barcoders::sym::code128::Code128::new(format!("\u{181}{own}")).map(|e| e.encode()).unwrap_or_default();
+    (own, e)
+}
+/// The bars a reader understands: the ISBN when there is one, else the number of the item here. One copy among
+/// others has its own code, or all of them would answer to the same.
 pub fn bars(b: &Value) -> (String, Vec<u8>) {
+    if let Some(e) = b["copia"]["etichetta"].as_str().filter(|e| e.is_ascii()) { return code128(e.into()); }
+    if b["copie_totali"].as_i64().is_some_and(|n| n > 1) { if let Some(k) = b["copia"]["codice"].as_str() { return code128(k.into()); } }
     let code = b["isbn13"].as_str().or(b["ean"].as_str()).filter(|c| c.len() == 13).map(String::from).or_else(|| b["isbn10"].as_str().and_then(isbn::to13));
     // EAN13 takes the twelve digits and adds the check digit itself
     if let Some((c, e)) = code.and_then(|c| barcoders::sym::ean13::EAN13::new(&c[..12]).ok().map(|e| (c, e))) {
         return (c, e.encode());
     }
-    let own = format!("LIB-{:06}", b["id"].as_i64().unwrap_or(0));
-    let e = barcoders::sym::code128::Code128::new(format!("\u{181}{own}")).map(|e| e.encode()).unwrap_or_default();
-    (own, e)
+    code128(format!("LIB-{:06}", b["id"].as_i64().unwrap_or(0)))
 }
 
 fn place(b: &Value) -> String {
     let p = b["posizione"].as_str().unwrap_or("");
+    // the number on the shelf is the one of the first copy
+    if b["copia"]["prima"] == 0 { return if b["copia"]["propria"].is_null() { p.into() } else { ["stanza", "scaffale", "mensola"].iter().filter_map(|k| b["copia"]["scaffale_"][*k].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") }; }
     match b["posizione_progressiva"].as_i64() { Some(n) if !p.is_empty() => format!("{p} · {n}"), _ => p.into() }
 }
 
@@ -152,10 +159,17 @@ pub fn pdf(app: &App, r: &Req) -> Res<Reply> {
     } else {
         let show = |k: &str| r.query.get("mostra").is_none_or(|m| m.split(',').any(|x| x == k));
         let name = db::setting(&c, "nome")?.unwrap_or_default();
-        catalog::list(&c, r, true)?["items"].as_array().unwrap().iter().filter(|b| b["is_desiderata"] != 1).flat_map(|b| {
-            let n = if r.q("copie") == "1" { b["copie_totali"].as_i64().unwrap_or(1).max(1) } else { 1 };
-            (0..n).map(|_| book(b, &show, &name)).collect::<Vec<_>>()
-        }).filter(|l| !l.is_empty()).collect()
+        let one = r.q("copia").parse::<i64>().ok();
+        let mut v = vec![];
+        for b in catalog::list(&c, r, true)?["items"].as_array_mut().unwrap().iter_mut().filter(|b| b["is_desiderata"] != 1) {
+            let copies = crate::exemplars::list(&c, b["id"].as_i64().unwrap_or(0))?;
+            for k in copies.into_iter().filter(|k| match one { Some(i) => k["id"] == i, None => k["prima"] == 1 || r.q("copie") == "1" }) {
+                b["copia"] = k;
+                v.push(book(b, &show, &name));
+            }
+        }
+        v.retain(|l| !l.is_empty());
+        v
     };
     if labels.is_empty() {
         return Err(Error::new(422, "Non c'è nessuna etichetta da stampare."));

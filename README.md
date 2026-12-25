@@ -2,7 +2,7 @@
 
 Your own library, on your own computer: books, records and films, the shelves they stand on, who has borrowed them, what you have read. It is the home edition of [Pinakes](https://github.com/fabiodalez-dev/Pinakes), the library system for the web, rewritten in Rust as an application for macOS, Windows and Linux.
 
-There is no server, no account and no database to install. The application opens no network port; it goes out to the internet only to ask the catalogues about a book you are adding.
+There is no server, no account and no database to install. The application goes out to the internet only to ask the catalogues about a book you are adding. It opens no network port, unless you turn on *On the phones at home* in the settings.
 
 ## What it does
 
@@ -14,6 +14,11 @@ There is no server, no account and no database to install. The application opens
 - **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
 - **Shelves.** Room, bookcase, shelf; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
 - **Labels.** PDF labels with barcode for books and shelves, on label printers or on A4 sheets.
+- **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.
+- **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss.
+- **Archives.** Letters, photographs and family papers, described from the fonds down to the single item, with people, places, activities and files. They come and go as MARCXML, EAD3, EAC-CPF, METS, RiC-O and Dublin Core, like those of Pinakes on the web.
+- **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
+- **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
 - **Loans and wishes.** Who has a book and since when, how it left and came back, what you want to buy.
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.

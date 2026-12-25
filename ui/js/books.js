@@ -1,7 +1,10 @@
-import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
 import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere } from './services.js';
+import { dropPhotos, waiting } from './camera.js';
+import { copySection, wireCopies } from './exemplars.js';
+import { groupSection, putDialog, wireGroups } from './groups.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
 
 /** Covers and rows lead to the page to work on an item; in the area to look at things, to the one to look at it. */
@@ -10,7 +13,7 @@ export const table = (items, pick, to = 'libro') => h`<div class="tabw"><table c
 
 const picked = new Set();
 let view = null;
-const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare'];
+const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare'];
 
 export async function list(el, _m, q, wish) {
   view ??= (await get('/settings')).vista || 'griglia';
@@ -18,14 +21,14 @@ export async function list(el, _m, q, wish) {
   const ask_ = { per: view === 'lista' ? 60 : 48, ...p, desiderata: wish ? 1 : p.desiderata ?? 0 };
   const [r, genres, shelves, opt] = await Promise.all([get('/books', ask_), get('/genres'), get('/shelves'), get('/options')]);
   const names_ = {};
-  await Promise.all([['autore', 'authors'], ['editore', 'publishers'], ['collana', 'series']].filter(([k]) => p[k]).map(async ([k, e]) => { names_[k] = (await get(`/${e}/${p[k]}`).catch(() => ({}))).nome; }));
+  await Promise.all([['autore', 'authors'], ['editore', 'publishers'], ['collana', 'series'], ['raccolta', 'collections']].filter(([k]) => p[k]).map(async ([k, e]) => { names_[k] = (await get(`/${e}/${p[k]}`).catch(() => ({}))).nome; }));
   const base = wish ? '/desideri' : '/libri';
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = FILTERS.filter(k => p[k]);
   const label = { stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: v => t(MEDIA[v] || v), lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: v }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Quello che vorresti: non conta nella collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a></div></div>
-    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}" aria-describedby="virg"></label>
+    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}" aria-describedby="virg"></label>${scanButton('cerca')}
       <button type="button" class="b" id="filt" aria-expanded="false" aria-controls="filtri">${icon('filtro')}${t('Filtri')}${active.length ? h` (${active.length})` : ''}</button>
       <label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       ${p.sort ? h`<button type="button" class="b ico" id="dir" aria-label="${p.dir === 'desc' ? t('Ordine decrescente') : t('Ordine crescente')}">${p.dir === 'desc' ? '↓' : '↑'}</button>` : ''}
@@ -63,7 +66,7 @@ export async function list(el, _m, q, wish) {
   const draw = () => {
     box.hidden = !picked.size;
     $('#esito', el).classList.toggle('scegli', !!picked.size);
-    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
+    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="raccolta">${t('Metti in una raccolta')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
     $$('[data-a]', box).forEach(b => b.onclick = () => ACT[b.dataset.a]());
   };
   const ACT = {
@@ -71,6 +74,7 @@ export async function list(el, _m, q, wish) {
     ogni: async () => { const f = Object.fromEntries(Object.entries(ask_).filter(([k]) => !['page', 'per', 'sort', 'dir'].includes(k))); try { (await get('/books/ids', f)).ids.forEach(i => picked.add(i)); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = picked.has(+c.value); }); draw(); } catch (e) { fail(e); } },
     niente: () => { picked.clear(); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = false; }); draw(); },
     esporta: () => exportDialog([...picked]), etichette: () => labelDialog({ ids: [...picked] }), completa: () => complete([...picked]),
+    raccolta: async () => { if (await putDialog([...picked])) { picked.clear(); render(); } },
     modifica: () => bulkEdit(genres.items, shelves.items),
     elimina: async () => {
       if (!await sure(t('Eliminare i libri selezionati?'), t('Finiscono nel cestino: da lì puoi recuperarli.'), t('Elimina'))) return;
@@ -149,7 +153,7 @@ export async function complete(ids, stay) {
   $$('a,button', w).forEach(x => x.addEventListener('click', () => w.close()));
 }
 /** Labels to print: `ids` of books, or `scaffali` true with the ids of the shelves (none: all). */
-export async function labelDialog({ ids = [], scaffali = false, posizione }) {
+export async function labelDialog({ ids = [], scaffali = false, posizione, copia }) {
   const [shapes, s] = await Promise.all([get('/labels/shapes'), get('/settings')]);
   const mm = n => new Intl.NumberFormat(locale).format(n);
   const KEEP = 'pinakes-etichette', old = JSON.parse(localStorage.getItem(KEEP) || '{}'), on = k => !old.mostra || old.mostra.includes(k);
@@ -160,12 +164,12 @@ export async function labelDialog({ ids = [], scaffali = false, posizione }) {
     body: h`${field('misura', t('Misura'), old.misura || (scaffali ? '70x36' : '25x38'), { options: [...shapes.items.map(x => [x.misura, x.foglio ? t('Foglio A4 da {n}: {l} × {a} mm', { n: x.foglio, l: mm(x.larghezza), a: mm(x.altezza) }) : `${mm(x.larghezza)} × ${mm(x.altezza)} mm`]), ['altra', t('Altra misura')]] })}
       <div class="griglia" data-altra>${field('larghezza', t('Larghezza (mm)'), old.larghezza || 40, { attrs: 'inputmode="decimal"' })}${field('altezza', t('Altezza (mm)'), old.altezza || 30, { attrs: 'inputmode="decimal"' })}</div>
       <div data-foglio>${field('salta', t('Etichette già usate sul foglio'), 0, { type: 'number', attrs: 'min="0" max="64"' })}</div>
-      ${scaffali ? '' : h`<div class="spunte">${SHOW.map(([k, l]) => checkbox('m_' + k, l, on(k) && (k !== 'nome' || s.nome)))}</div>${checkbox('copie', t('Una per ogni copia'), old.copie)}`}<p>${t('Stampa al 100%, senza adattare alla pagina.')}</p>`,
+      ${scaffali ? '' : h`<div class="spunte">${SHOW.map(([k, l]) => checkbox('m_' + k, l, on(k) && (k !== 'nome' || s.nome)))}</div>${copia ? '' : checkbox('copie', t('Una per ogni copia'), old.copie)}`}<p>${t('Stampa al 100%, senza adattare alla pagina.')}</p>`,
     ready: d => { const f = $('form', d), see = () => { $('[data-altra]', d).hidden = f.misura.value !== 'altra'; $('[data-foglio]', d).hidden = !sheets.has(f.misura.value); }; f.misura.onchange = see; see(); },
     submit: async v => {
       const mostra = SHOW.map(x => x[0]).filter(k => v['m_' + k]);
-      const q = { misura: v.misura, ...(v.misura === 'altra' ? { larghezza: v.larghezza, altezza: v.altezza } : {}), ...(sheets.has(v.misura) ? { salta: v.salta || 0 } : {}), ...(ids.length ? { ids: ids.join(',') } : {}), ...(posizione ? { posizione, sort: 'posizione' } : {}), ...(scaffali ? { cosa: 'scaffali' } : { mostra: mostra.join(','), copie: v.copie }) };
-      if (await save('/labels?' + new URLSearchParams(q))) { localStorage.setItem(KEEP, JSON.stringify({ misura: v.misura, larghezza: v.larghezza, altezza: v.altezza, ...(scaffali ? { mostra: old.mostra, copie: old.copie } : { mostra, copie: v.copie }) })); toast(t('Etichette pronte.')); }
+      const q = { misura: v.misura, ...(v.misura === 'altra' ? { larghezza: v.larghezza, altezza: v.altezza } : {}), ...(sheets.has(v.misura) ? { salta: v.salta || 0 } : {}), ...(ids.length ? { ids: ids.join(',') } : {}), ...(posizione ? { posizione, sort: 'posizione' } : {}), ...(scaffali ? { cosa: 'scaffali' } : { mostra: mostra.join(','), ...(copia ? { copia } : { copie: v.copie }) }) };
+      if (await save('/labels?' + new URLSearchParams(q))) { localStorage.setItem(KEEP, JSON.stringify({ misura: v.misura, larghezza: v.larghezza, altezza: v.altezza, ...(scaffali || copia ? { mostra: old.mostra, copie: old.copie } : { mostra, copie: v.copie }) })); toast(t('Etichette pronte.')); }
     },
   });
 }
@@ -191,11 +195,12 @@ export async function show(el, m) {
     <div><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
       <p class="firme">${kind === 'dvd' && people(b, 'principale').length ? t('Regia') + ': ' : ''}${join(people(b, 'principale').map(a => link('autore', a)))}</p>
       ${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
-      <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_totali || b.non_prestare ? h`disabled` : ''} ${b.non_prestare ? h`title="${t('Da non prestare')}"` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
+      <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_presenti || b.non_prestare ? h`disabled` : ''} ${b.non_prestare ? h`title="${t('Da non prestare')}"` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
       ${b.is_desiderata ? '' : h`<section class="blocco"><h2>${kind === 'disco' ? t('Il mio ascolto') : kind === 'dvd' ? t('La mia visione') : t('La mia lettura')}</h2><div class="griglia">${field('stato_lettura', kind === 'libro' ? t('Lettura') : t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(kind)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${b.stato_lettura === 'in_lettura' && kind !== 'disco' && kind !== 'dvd' ? field('pagina_corrente', t('Pagina'), b.pagina_corrente, { type: 'number', attrs: 'min="0"' }) : ''}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>
         ${b.review ? h`<br><h3>${t('Recensione')}</h3><p class="testo">${b.review}</p>` : ''}${b.private_comment ? h`<br><h3>${t('Note')}</h3><p class="testo">${b.private_comment}</p>` : ''}</section>`}
       ${b.is_desiderata ? '' : h`<section class="blocco" id="posto"><h2>${t('Dove si trova')}</h2>${b.posizione ? h`<p><a class="link" href="#/scaffali/${b.posizione_id}">${place(b)}</a></p>` : h`<p>${shelves.length ? t('Scegli la mensola dove lo tieni.') : t('Crea il primo posto: stanza, scaffale e mensola.')}</p>`}
         <div class="barra">${shelves.length ? h`<label><span class="sr">${t('Posizione')}</span><select name="posizione_id"><option value="">${t('Nessuna')}</option>${shelves.map(s => h`<option value="${s.id}" ${s.id === b.posizione_id ? h`selected` : ''}>${shelf(s)}</option>`)}</select></label>` : ''}<button class="b" id="npos">${icon('piu')}${t('Nuova posizione')}</button>${b.posizione ? h`<button class="b" id="mpos">${icon('matita')}${t('Modifica posizione')}</button>` : ''}</div></section>`}
+      ${copySection(b)}${groupSection(b)}
       ${diarySections(b, diary)}
       ${tracks.length ? h`<section class="blocco"><h2>${t('Tracce')}</h2><ol class="tracce">${tracks.map(track)}</ol></section>` : ''}
       ${b.descrizione ? h`<section class="blocco"><h2>${t('Descrizione')}</h2><p class="testo">${b.descrizione}</p></section>` : ''}
@@ -231,7 +236,7 @@ export async function show(el, m) {
     try { await api('DELETE', `/books/${id}`); go('/libri'); toast(t('Libro nel cestino.'), false, [t('Annulla'), async () => { try { await api('POST', `/books/${id}/restore`); go(`/libro/${id}`); } catch (e) { fail(e); } }]); } catch (e) { fail(e); }
   };
   $('#cop', el).onclick = () => coverDialog(b);
-  wireLoans(el); wireDiary(el, b, diary); wireElsewhere(el, b, render);
+  wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireDiary(el, b, diary); wireElsewhere(el, b, render);
 }
 function coverDialog(b) {
   return ask({
@@ -266,9 +271,11 @@ export async function add(el, _m, q) {
   }[kind];
   put(el, h`<div class="testa"><div><h1>${wish ? t('Aggiungi un desiderio') : X[0]}</h1><p>${X[1]}</p></div><a class="b" href="#/nuovo?${new URLSearchParams({ ...(kind === 'libro' ? {} : { tipo: kind }), ...(wish ? { desiderio: 1 } : {}) })}">${t('Inserisci a mano')}</a></div>
     ${kind === 'libro' && !wish ? h`<p><a class="link" href="#/aggiungi/raffica">${t('Ne hai molti? Aggiungili a raffica')}</a></p>` : ''}<div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}</div>
-    <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" autofocus autocomplete="off" placeholder="${X[2]}"></label><button class="b p">${t('Cerca')}</button></form>${hint ? h`<p>${t('Con un token gratuito cerco i dischi prima su Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>` : film ? h`<p>${t('Con una chiave gratuita di TMDB trovo più film e serie, con trama e locandina.')} <a href="#/impostazioni">${t('Aggiungi la chiave')}</a></p>` : ''}<div id="ris" aria-live="polite"></div>`);
+    <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" data-primo autocomplete="off" placeholder="${X[2]}"></label>${kind === 'dvd' ? '' : scanButton('cerca')}<button class="b p">${t('Cerca')}</button></form>${hint ? h`<p>${t('Con un token gratuito cerco i dischi prima su Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>` : film ? h`<p>${t('Con una chiave gratuita di TMDB trovo più film e serie, con trama e locandina.')} <a href="#/impostazioni">${t('Aggiungi la chiave')}</a></p>` : ''}<div id="ris" aria-live="polite"></div>`);
   const f = $('form', el), box = $('#ris', el);
   let run = 0, asking = null;
+  // one code in the pictures is looked for here; several go to the page that adds many
+  if (kind !== 'dvd') dropPhotos(el, all => { if (!all.length) toast(t('Non trovo un codice in questa foto. Prova più da vicino, con le barre a fuoco.'), true); else if (all.length === 1 || wish) { f.q.value = all[0]; lookup(all[0]); } else { waiting.push(...all); go('/aggiungi/raffica'); } });
   const lookup = async (code, rif) => {
     // a barcode reader, or an impatient finger, presses Enter twice
     const what = rif || code;
@@ -338,9 +345,9 @@ async function editor(el, b) {
   const pers = a => h`<div class="persona"><span class="sugg"><input data-nome value="${a.nome}" data-id="${a.id}" data-old="${a.nome}" aria-label="${t('Nome')}" placeholder="${t('Nome e cognome')}"></span><select data-ruolo aria-label="${t('Ruolo')}">${Object.entries(ROLES).map(([k, l]) => h`<option value="${k}" ${k === a.ruolo ? h`selected` : ''}>${t(l)}</option>`)}</select><button type="button" class="b ico" data-via aria-label="${t('Rimuovi')}">${icon('x')}</button></div>`;
   put(el, h`<div class="testa"><h1>${isNew ? { disco: t('Nuovo disco'), dvd: t('Nuovo film') }[b.tipo_media] || t('Nuovo libro') : t('Modifica')}</h1></div><form novalidate>
     ${b.copertina_url ? h`<fieldset><legend>${t('Copertina')}</legend><div style="width:130px">${cover(b)}</div>${checkbox('usa_cop', t('Salva questa copertina'), true)}</fieldset>` : ''}
-    <fieldset><legend>${t('Titolo e autori')}</legend><div class="griglia">${field('titolo', t('Titolo'), b.titolo, { cls: 'due', attrs: 'required' + (isNew ? ' autofocus' : '') })}${field('sottotitolo', t('Sottotitolo'), b.sottotitolo, { cls: 'due' })}
+    <fieldset><legend>${t('Titolo e autori')}</legend><div class="griglia">${field('titolo', t('Titolo'), b.titolo, { cls: 'due', attrs: 'required' + (isNew ? ' data-primo' : '') })}${field('sottotitolo', t('Sottotitolo'), b.sottotitolo, { cls: 'due' })}
       <div class="f due" id="persone"><span>${t('Autori e collaboratori')}</span>${(b.autori?.length ? b.autori : [{ nome: '', ruolo: 'principale' }]).map(pers)}<button type="button" class="b q" id="altra">${icon('piu')}${t('Aggiungi una persona')}</button></div>
-      ${field('tipo_media', t('Tipo'), b.tipo_media, { options: opt.media.map(m => [m, t(MEDIA[m])]) })}${field('ean', t('Codice a barre (EAN)'), b.ean)}${field('isbn13', 'ISBN-13', b.isbn13, { cls: 'carta' })}${field('isbn10', 'ISBN-10', b.isbn10, { cls: 'carta' })}</div></fieldset>
+      ${field('tipo_media', t('Tipo'), b.tipo_media, { options: opt.media.map(m => [m, t(MEDIA[m])]) })}${field('ean', t('Codice a barre (EAN)'), b.ean, { scan: 1 })}${field('isbn13', 'ISBN-13', b.isbn13, { cls: 'carta' })}${field('isbn10', 'ISBN-10', b.isbn10, { cls: 'carta' })}</div></fieldset>
     <fieldset><legend>${t('Edizione')}</legend><div class="griglia">${field('editore', t('Editore'), (b.editori || []).map(e => e.nome ?? e).join('; '), { sugg: 1, help: t('Più editori: separali con un punto e virgola') })}${field('anno_pubblicazione', t('Anno'), b.anno_pubblicazione, { type: 'number' })}${field('luogo_pubblicazione', t('Luogo di pubblicazione'), b.luogo_pubblicazione, { attrs: 'maxlength="255"' })}${field('edizione', t('Edizione'), b.edizione)}${field('collana', t('Collana'), b.collana, { sugg: 1 })}${field('numero_serie', t('Numero nella collana'), b.numero_serie)}${field('lingua', t('Lingua'), b.lingua, { sugg: 1 })}${field('original_languages', t('Lingua originale'), b.original_languages, { sugg: 1 })}${field('numero_pagine', t('Pagine'), b.numero_pagine, { type: 'number', attrs: 'min="0"', cls: 'carta' })}${field('formato', t('Formato'), b.formato, { sugg: 1 })}${field('issn', 'ISSN', b.issn, { cls: 'carta' })}${field('dimensioni', t('Dimensioni'), b.dimensioni)}</div></fieldset>
     <fieldset id="film"><legend>${t('Film e audio')}</legend><div class="griglia">${field('numero_catalogo', t('Numero di catalogo'), b.numero_catalogo, { ph: 'SHVL 804' })}${field('paese', t('Paese'), b.paese)}${field('durata_minuti', t('Durata (minuti)'), b.durata_minuti, { type: 'number', attrs: 'min="0"' })}${field('interpreti', t('Interpreti'), b.interpreti)}${field('sottotitoli', t('Sottotitoli'), b.sottotitoli)}${field('classificazione_eta', t('Età consigliata'), b.classificazione_eta)}${field('codice_regione', t('Codice regione'), b.codice_regione)}${field('tracce', t('Tracce'), b.tracce, { cls: 'due', area: 1, help: t('Una per riga, per esempio: A1. So What (9:25)') })}</div></fieldset>
     ${numberFields(b)}

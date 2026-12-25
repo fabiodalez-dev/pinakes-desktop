@@ -1,14 +1,16 @@
 import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { homeBox } from './home.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
+import { copyChoice } from './exemplars.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
 // ---- loans -----------------------------------------------------------------
 const status = l => l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`;
 /** What was written about a loan, under the person. */
 const about = l => [l.note, l.stato_uscita && t('Uscito: {s}', { s: l.stato_uscita }), l.stato_rientro && t('Rientrato: {s}', { s: l.stato_rientro }), l.nota_rientro].filter(Boolean);
-export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a></td>` : ''}<td>${l.persona}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a>${l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}</td>` : ''}<td>${l.persona}${!title && l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
 const LATER = days => new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const loanDays = async () => +(await get('/settings')).giorni_prestito || 30;
 /** How it came back: after the fact, so that giving a book back stays one click. */
@@ -21,11 +23,11 @@ async function backDialog(l) {
   if (r) { toast(t('Salvato.')); render(); }
 }
 async function loanDialog(l) {
-  const open = !l.data_restituzione, days = await loanDays();
+  const open = !l.data_restituzione, days = await loanDays(), b = open && l.copie_totali > 1 ? await get(`/books/${l.libro_id}`) : {};
   return !!await ask({
     title: t('Modifica prestito'),
     body: h`${open ? h`${field('persona', t('A chi'), l.persona, { attrs: 'required' })}<div class="griglia">${field('data_prestito', t('Dal'), l.data_prestito, { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), l.data_scadenza, { type: 'date', help: h`<button type="button" class="link" data-proroga>${t('Altri {n} giorni da oggi', { n: days })}</button>` })}</div>` : h`<p>${l.persona}, ${day(l.data_prestito)} – ${day(l.data_restituzione)}</p>`}
-      ${field('contatto', t('Contatto'), l.contatto)}${field('stato_uscita', t('Condizioni all’uscita'), l.stato_uscita, { sugg: 1 })}${open ? '' : h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro, { sugg: 1 })}${field('nota_rientro', t('Nota al rientro'), l.nota_rientro)}`}${field('note', t('Note'), l.note, { area: 1 })}${photoField(open ? t('Foto all’uscita') : t('Foto al rientro'))}`,
+      ${copyChoice(b, l.copia_id)}${field('contatto', t('Contatto'), l.contatto)}${field('stato_uscita', t('Condizioni all’uscita'), l.stato_uscita, { sugg: 1 })}${open ? '' : h`${field('stato_rientro', t('Condizioni al rientro'), l.stato_rientro, { sugg: 1 })}${field('nota_rientro', t('Nota al rientro'), l.nota_rientro)}`}${field('note', t('Note'), l.note, { area: 1 })}${photoField(open ? t('Foto all’uscita') : t('Foto al rientro'))}`,
     ready: d => { $$('[name=stato_uscita],[name=stato_rientro]', d).forEach(suggestCondition); $('[data-proroga]', d)?.addEventListener('click', () => { $('[name=data_scadenza]', d).value = LATER(days); }); },
     submit: async ({ foto, ...v }, f) => { await api('PUT', `/loans/${l.id}`, v); await sendPhotos(l.libro_id, [...f.foto.files], { prestito: l.id, momento: open ? 'uscita' : 'rientro' }); },
   });
@@ -44,11 +46,11 @@ export function wireLoans(el) {
       submit: async v => { try { await navigator.clipboard.writeText(v.testo); } catch { $('dialog [name=testo]').select(); document.execCommand('copy'); } toast(t('Messaggio copiato.')); } });
   });
 }
-export async function lendDialog(b) {
+export async function lendDialog(b, copia) {
   const due = LATER(await loanDays());
   return ask({
     title: b ? t('Presta «{t}»', { t: b.titolo }) : t('Nuovo prestito'), ok: t('Presta'),
-    body: h`${b ? '' : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('stato_uscita', t('Condizioni all’uscita'), b?.condition_lt, { sugg: 1 })}${field('note', t('Note'), '', { area: 1 })}${photoField(t('Foto all’uscita'))}`,
+    body: h`${b ? copyChoice(b, copia) : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('stato_uscita', t('Condizioni all’uscita'), b?.condition_lt, { sugg: 1 })}${field('note', t('Note'), '', { area: 1 })}${photoField(t('Foto all’uscita'))}`,
     ready: d => {
       const f = $('form', d);
       if (!b) suggest(f.libro, async q => (await get('/books', { q, desiderata: 0, per: 12 })).items.map(x => ({ label: x.titolo + (x.sottotitolo ? `. ${x.sottotitolo}` : ''), note: by(x), id: x.id })), x => { f.libro.dataset.id = x.id; f.libro.dataset.v = f.libro.value; });
@@ -85,7 +87,7 @@ export async function archive(el, m, q) {
   if (k === 'generi') return genres(el, head, r.items);
   const MAX = 300;
   put(el, h`${head}<form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${q.get('q')}" placeholder="${t('Cerca')}"></label><button class="b" type="button" id="unisci" disabled>${icon('unisci')}${t('Unisci')}</button></form>
-    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.slice(0, MAX).map(x => h`<tr><td><input type="checkbox" value="${x.id}" aria-label="${t('Seleziona')} ${x.nome}"></td><td><a href="#/libri?${filter}=${x.id}${k === 'collane' ? '&sort=collana' : ''}">${k === 'autori' ? shown(x) : x.nome}</a>${x.descrizione || x.note ? h`<br>${x.descrizione || x.note}` : ''}</td><td class="num">${count(x.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>${r.items.length > MAX ? h`<p class="avviso">${t('Mostro i primi {n}: cerca un nome per trovare gli altri.', { n: MAX })}</p>` : ''}` : h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p></p></div>`}`);
+    ${r.items.length ? h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${r.items.slice(0, MAX).map(x => h`<tr><td><input type="checkbox" value="${x.id}" aria-label="${t('Seleziona')} ${x.nome}"></td><td><a href="${k === 'collane' ? `#/serie/${x.id}` : `#/libri?${filter}=${x.id}`}">${k === 'autori' ? shown(x) : x.nome}</a>${x.descrizione || x.note ? h`<br>${x.descrizione || x.note}` : ''}</td><td class="num">${count(x.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>${r.items.length > MAX ? h`<p class="avviso">${t('Mostro i primi {n}: cerca un nome per trovare gli altri.', { n: MAX })}</p>` : ''}` : h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p></p></div>`}`);
   const f = $('form', el);
   f.onsubmit = e => { e.preventDefault(); go(`/archivio/${k}?q=${encodeURIComponent(f.q.value)}`); };
   const FORM = x => k === 'autori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('pseudonimo', t('Pseudonimo'), x?.pseudonimo)}<div class="griglia">${field('data_nascita', t('Nascita'), x?.data_nascita)}${field('data_morte', t('Morte'), x?.data_morte)}</div>${field('nazionalita', t('Nazionalità'), x?.nazionalita)}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('biografia', t('Biografia'), x?.biografia, { area: 1 })}`
@@ -122,7 +124,7 @@ function genres(el, head, items) {
   of('uni', x => ask({ title: t('Unisci «{t}»', { t: x.nome }), ok: t('Unisci'), body: h`<p>${t('I libri e i sottogeneri passano al genere che scegli.')}</p>${field('tieni', t('Voce da tenere'), '', { options: flat.filter(g => g.id !== x.id).map(g => [g.id, g.path.join(' › ')]) })}`, submit: v => api('POST', '/genres/merge', { tieni: +v.tieni, altri: [x.id] }) }).then(o => { if (o) { toast(t('Voci unite.')); render(); } }));
 }
 /** Moves a row with the pointer; the arrow buttons do the same from the keyboard. */
-function sortable(body, done) {
+export function sortable(body, done) {
   let row = null;
   $$('tr', body).forEach(r => { r.draggable = true; r.ondragstart = e => { row = r; e.dataTransfer.effectAllowed = 'move'; r.classList.add('presa'); }; r.ondragend = () => { r.classList.remove('presa'); if (row) done(); row = null; }; });
   body.ondragover = e => { const over = e.target.closest('tr'); if (!row || !over || over.parentElement !== body) return; e.preventDefault(); if (over !== row) { const b = over.getBoundingClientRect(); over[e.clientY > b.top + b.height / 2 ? 'after' : 'before'](row); } };
@@ -134,7 +136,7 @@ function sortable(body, done) {
     b.focus(); done();
   });
 }
-const arrows = n => h`<button class="b ico q" data-su aria-label="${t('Sposta su')} ${n}">${icon('sopra')}</button><button class="b ico q" data-giu aria-label="${t('Sposta giù')} ${n}">${icon('sotto')}</button>`;
+export const arrows = n => h`<button class="b ico q" data-su aria-label="${t('Sposta su')} ${n}">${icon('sopra')}</button><button class="b ico q" data-giu aria-label="${t('Sposta giù')} ${n}">${icon('sotto')}</button>`;
 export async function shelves(el) {
   const [{ items }, genres] = await Promise.all([get('/shelves'), get('/genres')]), rooms = [...new Set(items.map(s => s.stanza))];
   put(el, h`<div class="testa"><div><h1>${t('Scaffali')}</h1><p>${t('Stanza, scaffale e mensola: per ritrovare un libro senza cercarlo.')}</p></div><div class="azioni">${items.length ? h`<button class="b" id="et">${icon('tag')}${t('Etichette')}</button>` : ''}<a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a><button class="b p" id="n">${icon('piu')}${t('Nuova posizione')}</button></div></div>
@@ -150,9 +152,13 @@ export async function oneShelf(el, m) {
   const id = +m[1], s = await get(`/shelves/${id}`), q = { posizione: id, sort: 'posizione', per: 200 };
   let items = [], r;
   do { r = await get('/books', { ...q, page: r ? r.page + 1 : 1 }); items = items.concat(r.items); } while (items.length < r.total && r.items.length);
+  // the other copies kept here follow no order of their own: they are said apart
+  const others = items.filter(b => b.posizione_id !== id);
+  items = items.filter(b => b.posizione_id === id);
+  const also = others.length ? h`<section class="sez" id="altre-copie"><h2>${t('Altre copie che stanno qui')}</h2><ul class="righe">${others.map(b => h`<li><div><a href="#/libro/${b.id}"><b>${b.titolo}</b></a><br><small>${by(b)}</small></div></li>`)}</ul></section>` : '';
   put(el, h`<div class="testa"><div><h1>${shelf(s)}</h1><p>${t('Risultati: {n}', { n: count(items.length) })}. ${t('Trascina le righe per metterle nell’ordine in cui stanno sullo scaffale.')}</p></div><div class="azioni"><a class="b" href="#/scaffali">${t('Tutti gli scaffali')}</a>${items.length ? h`<button class="b" id="et">${icon('tag')}${t('Etichette')}</button><button class="b" id="inv">${icon('file')}${t('Inventario')}</button>` : ''}</div></div>
     ${items.length ? h`<div class="barra"><span>${t('Riordina per')}</span>${[['autore', t('Autore')], ['titolo', t('Titolo')], ['anno', t('Anno')], ['dewey', 'Dewey']].map(([k, l]) => h`<button class="b" data-per="${k}">${l}</button>`)}</div>
-    <div class="tabw"><table class="tab"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Dewey')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map((b, i) => h`<tr data-id="${b.id}"><td class="num">${i + 1}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.classificazione_dewey}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}</div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Assegna i libri dalla loro scheda, o selezionali nell’elenco e scegli Modifica.')}</p><div class="azioni"><a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a></div></div>`}`);
+    <div class="tabw"><table class="tab"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Dewey')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map((b, i) => h`<tr data-id="${b.id}"><td class="num">${i + 1}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.classificazione_dewey}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}</div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Assegna i libri dalla loro scheda, o selezionali nell’elenco e scegli Modifica.')}</p><div class="azioni"><a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a></div></div>`}${also}`);
   const body = $('tbody', el);
   if (!body) return;
   sortable(body, () => { const rows = $$('tr', body); rows.forEach((r, i) => { r.cells[0].textContent = i + 1; }); api('PUT', `/shelves/${id}/order`, { ids: rows.map(r => +r.dataset.id) }).catch(fail); });
@@ -268,9 +274,11 @@ export async function settings(el) {
         ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un tuo server, come il plugin API Book Scraper di Pinakes web. Lo interrogo prima degli altri.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('Al posto di {isbn} metto il codice. Se non c’è, lo aggiungo in fondo come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('La mando nell’intestazione X-API-Key. Lasciala vuota se il server non la chiede.'), attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
       ${switches((s.servizi_spenti || '').split(','))}</fieldset>
     <button class="b p">${t('Salva')}</button></form>
+    <section class="blocco" id="rete"></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+  homeBox($('#rete', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself
   $('#agg', el).onclick = async e => {

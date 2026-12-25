@@ -127,7 +127,35 @@ fn a_library_of_0_2_0_has_room_for_numbers_and_votes() {
     let live = l.1.join("biblioteca.db");
     assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
     let (was, is) = (all(&f), all(&live));
-    for (t, rows) in &was { assert_eq!(rows, &is[t], "{t}"); }
+    for (t, rows) in &was {
+        assert_eq!(rows.len(), is[t].len(), "{t}");
+        for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+    }
     assert!(is["identificatori"].is_empty() && is["valutazioni"].is_empty());
     assert_eq!(l.put("/api/books/2", serde_json::json!({ "identificatori": { "imdb": "tt0053779" } }))["identificatori"]["imdb"], "tt0053779");
+}
+
+#[test]
+fn a_library_of_0_3_0_has_a_row_for_each_copy() {
+    let f = fixtures().join("library-0.3.0.db");
+    let (l, new) = (opened_from(&f), lib());
+    let live = l.1.join("biblioteca.db");
+    assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
+    let (was, is) = (all(&f), all(&live));
+    for (t, rows) in &was {
+        assert_eq!(rows.len(), is[t].len(), "{t}");
+        for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+    }
+    // three copies, one, none for the wish, one for the item in the bin
+    let n = |b: i64| is["copie"].iter().filter(|k| k["libro_id"] == format!("Integer({b})")).count();
+    assert_eq!([n(1), n(2), n(3), n(4)], [3, 1, 0, 1]);
+    // the two that are out are the first and the second; the loan already closed was of the only copy there is
+    let k = l.get("/api/books/1")["esemplari"].clone();
+    assert_eq!((&k[0]["persona"], &k[1]["persona"], &k[2]["persona"]), (&json!("Bruno"), &json!("Carla"), &Value::Null));
+    assert_eq!((&k[0]["condizione"], &k[0]["proprietario"], &k[0]["prezzo"], &k[1]["condizione"], &k[1]["propria"], &k[1]["scaffale_"]["stanza"]), (&json!("Buono"), &json!("Anna"), &json!(10.0), &Value::Null, &Value::Null, &json!("Studio")));
+    assert_ne!(is["prestiti"][2]["copia_id"], "Null");
+    assert_eq!(l.get("/api/stats")["totali"]["copie"], 4);
+    assert_eq!(l.no("POST", "/api/loans", json!({ "libro_id": 1, "persona": "Elio", "copia_id": k[0]["id"] })).0, 409);
+    l.post("/api/loans", json!({ "libro_id": 1, "persona": "Elio" }));
+    assert_eq!(l.get("/api/books/1")["esemplari"][2]["persona"], "Elio");
 }

@@ -1,0 +1,308 @@
+//! The library open at home, asked through a real connection.
+use pinakes_core::{home, scrape::Recorded, App, Reply, Req};
+use serde_json::{json, Value};
+use std::{io::{Read, Write}, net::TcpStream, sync::Arc};
+
+fn library(port: u16) -> (Arc<App>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Arc::new(App::with(dir.path(), Box::new(Recorded("tests/fixtures".into()))).unwrap());
+    home::attach(&app, Box::new(|p| (p == "index.html").then(|| b"<h1>".to_vec())));
+    ask(&app, "PUT", "/api/settings", json!({ "lingua": "it", "discogs_token": "segreto" }));
+    let s = ask(&app, "PUT", "/api/net", json!({ "porta": port }));
+    assert!(s["accesa"] == false && s["porta"] == port);
+    (app, dir)
+}
+fn ask(app: &App, m: &str, p: &str, b: Value) -> Value {
+    match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!("a file") }
+}
+/// What comes back: the number, the headers and the body.
+fn wire(port: u16, text: &str) -> (u16, String, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(text.as_bytes()).unwrap();
+    let mut out = vec![];
+    s.read_to_end(&mut out).unwrap();
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(out.len());
+    let head = String::from_utf8_lossy(&out[..at]).to_string();
+    (head.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0), head, out.get(at + 4..).unwrap_or(&[]).to_vec())
+}
+struct Phone { port: u16, cookie: String }
+impl Phone {
+    fn send(&self, m: &str, p: &str, b: Value) -> (u16, Value, String) {
+        let b = if b.is_null() { String::new() } else { b.to_string() };
+        let (port, c) = (self.port, &self.cookie);
+        let (s, h, v) = wire(port, &format!("{m} {p} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nUser-Agent: Mozilla/5.0 (iPhone; x)\r\nCookie: {c}\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
+        (s, serde_json::from_slice(&v).unwrap_or(Value::Null), h)
+    }
+    fn get(&self, p: &str) -> (u16, Value) { let (s, v, _) = self.send("GET", p, Value::Null); (s, v) }
+    fn enter(port: u16, b: Value) -> Result<Phone, (u16, Value)> {
+        let (s, v, h) = Phone { port, cookie: String::new() }.send("POST", "/api/net/enter", b);
+        if s != 200 { return Err((s, v)); }
+        assert!(h.contains("HttpOnly") && h.contains("SameSite=Strict"), "{h}");
+        Ok(Phone { port, cookie: h.split("Set-Cookie: ").nth(1).unwrap().split(';').next().unwrap().into() })
+    }
+}
+fn invited(app: &App, port: u16, manages: bool) -> Phone {
+    Phone::enter(port, json!({ "codice": code(app, manages) })).unwrap_or_else(|e| panic!("{e:?}"))
+}
+/// The code of an invitation, for a machine with no network too.
+fn code(app: &App, manages: bool) -> String {
+    let v = ask(app, "POST", "/api/net/invite", json!({ "gestisce": manages }));
+    let c = &v["codici"][0];
+    assert!(c["disegno"].as_str().unwrap().starts_with("M0 0"), "the corner of a QR code is black");
+    c["url"].as_str().unwrap().rsplit('/').next().unwrap().to_string()
+}
+/// A machine that is in no network at all has no address to write in a code.
+fn alone(app: &App) -> bool { ask(app, "GET", "/api/net", Value::Null)["indirizzi"].as_array().unwrap().is_empty() }
+
+#[test]
+fn it_is_shut_until_it_is_opened_and_shut_again() {
+    let (app, dir) = library(18471);
+    assert!(TcpStream::connect(("127.0.0.1", 18471)).is_err());
+    let s = ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    assert!(s["accesa"] == true && s["aperta"] == true && s["password"] == false);
+    let (n, h, b) = wire(18471, "GET / HTTP/1.1\r\nHost: 127.0.0.1:18471\r\n\r\n");
+    assert!(n == 200 && b == b"<h1>" && h.contains("Content-Security-Policy") && h.contains("X-Frame-Options: DENY"));
+    // another port: the first is left
+    ask(&app, "PUT", "/api/net", json!({ "porta": 18472 }));
+    assert_eq!(wire(18472, "GET / HTTP/1.1\r\nHost: 127.0.0.1:18472\r\n\r\n").0, 200);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(TcpStream::connect(("127.0.0.1", 18471)).is_err());
+    // a taken port is said, and nothing changes
+    let _other = std::net::TcpListener::bind(("0.0.0.0", 18473)).unwrap();
+    let Reply::Json(409, e) = app.handle(Req::new("PUT", "/api/net", br#"{"porta":18473}"#.to_vec())) else { panic!() };
+    assert_eq!(e["data"]["field"], "porta");
+    assert_eq!(ask(&app, "GET", "/api/net", Value::Null)["porta"], 18472);
+    // open when the program starts again
+    ask(&app, "PUT", "/api/net", json!({ "accesa": false }));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(TcpStream::connect(("127.0.0.1", 18472)).is_err());
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    ask(&app, "PUT", "/api/net", json!({ "accesa": false }));
+    pinakes_core::db::set_setting(&app.db(), "rete_accesa", "1").unwrap();
+    drop(app);
+    let again = Arc::new(App::with(dir.path(), Box::new(Recorded("x".into()))).unwrap());
+    home::attach(&again, Box::new(|_| None));
+    assert_eq!(ask(&again, "GET", "/api/net", Value::Null)["aperta"], true);
+}
+
+#[test]
+fn a_stranger_gets_nothing() {
+    let (app, _dir) = library(18474);
+    ask(&app, "POST", "/api/books", json!({ "titolo": "Segreto" }));
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true, "password": "lunga abbastanza" }));
+    let out = Phone { port: 18474, cookie: String::new() };
+    for (m, p) in [("GET", "/api/books"), ("GET", "/api/settings"), ("GET", "/api/net"), ("GET", "/api/backup"), ("GET", "/api/covers/1"), ("POST", "/api/scan"), ("DELETE", "/api/books/1")] {
+        let (s, v, _) = out.send(m, p, Value::Null);
+        assert!(s == 401 && !v.to_string().contains("Segreto") && !v.to_string().contains("segreto"), "{m} {p}: {s} {v}");
+    }
+    assert_eq!(out.send("GET", "/api/books", Value::Null).1["data"], json!({ "lingua": "it", "nome": "", "password": true }));
+    assert_eq!(Phone { port: 18474, cookie: format!("pinakes={}", "a".repeat(64)) }.get("/api/books").0, 401);
+    // a name given to this address by a site, another site in the same browser, a page that is not there
+    let bad = |h: &str| wire(18474, h).0;
+    assert_eq!(bad("GET / HTTP/1.1\r\nHost: cattivo.example:18474\r\n\r\n"), 403);
+    assert_eq!(bad("GET / HTTP/1.1\r\nHost: 8.8.8.8:18474\r\n\r\n"), 403);
+    assert_eq!(bad("GET / HTTP/1.1\r\n\r\n"), 403);
+    assert_eq!(bad("POST /api/net/enter HTTP/1.1\r\nHost: 127.0.0.1:18474\r\nOrigin: http://cattivo.example\r\nContent-Length: 0\r\n\r\n"), 403);
+    assert_eq!(bad("POST /api/net/enter HTTP/1.1\r\nHost: 127.0.0.1:18474\r\nContent-Length: 0\r\n\r\n"), 403);
+    assert_eq!(bad("GET / HTTP/1.1\r\nHost: 127.0.0.1:18474\r\nHost: 127.0.0.1:18474\r\n\r\n"), 400);
+    assert_eq!(bad("GET /../Cargo.toml HTTP/1.1\r\nHost: 127.0.0.1:18474\r\n\r\n"), 404);
+}
+
+#[test]
+fn a_wrong_password_waits_after_five_times() {
+    let (app, dir) = library(18475);
+    let Reply::Json(422, _) = app.handle(Req::new("PUT", "/api/net", br#"{"password":"corta"}"#.to_vec())) else { panic!("a short password") };
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true, "password": "quella giusta" }));
+    let kept: String = app.db().query_row("SELECT valore FROM impostazioni WHERE chiave = 'rete_password'", [], |r| r.get(0)).unwrap();
+    assert!(!kept.contains("giusta"));
+    // the right one opens, and only to look
+    let p = Phone::enter(18475, json!({ "password": "quella giusta", "nome": " Telefono  di Anna " })).ok().unwrap();
+    assert_eq!(p.get("/api/settings").1["rete"], "guarda");
+    let d = ask(&app, "GET", "/api/net", Value::Null)["dispositivi"].clone();
+    assert!(d[0]["nome"] == "Telefono di Anna" && d[0]["gestisce"] == false && d[0]["chiave"].is_null() && d.as_array().unwrap().len() == 1, "{d}");
+    for _ in 0..5 { assert_eq!(Phone::enter(18475, json!({ "password": "sbagliata" })).err().unwrap().0, 403); }
+    assert_eq!(Phone::enter(18475, json!({ "password": "quella giusta" })).err().unwrap().0, 429);
+    // who is in stays in; without a password nobody enters by leaving it empty
+    assert_eq!(p.get("/api/books").0, 200);
+    // nothing of this goes in a copy
+    ask(&app, "POST", "/api/books", json!({ "titolo": "Per la copia" }));
+    let zip = dir.path().join("fuori.zip");
+    pinakes_core::exchange::backup_to(&app, &zip).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+    for i in 0..z.len() {
+        let mut b = vec![]; z.by_index(i).unwrap().read_to_end(&mut b).unwrap();
+        let s = String::from_utf8_lossy(&b);
+        assert!(!s.contains("rete_password") && !s.contains("Telefono di Anna"));
+    }
+}
+
+#[test]
+fn an_empty_password_is_no_password() {
+    let (app, _dir) = library(18476);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    for b in [json!({ "password": "" }), json!({}), json!({ "codice": "" }), json!({ "codice": "x" })] { assert_eq!(Phone::enter(18476, b).err().unwrap().0, 403); }
+}
+
+#[test]
+fn who_looks_does_not_touch_and_does_not_see_what_is_private() {
+    let (app, _dir) = library(18477);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Il nome della rosa", "private_comment": "NASCOSTO", "prezzo": 12.5, "value": 80, "from_where": "NASCOSTO", "review": "Bello", "autori": [{ "nome": "Umberto Eco" }] }))["id"].clone();
+    ask(&app, "POST", &format!("/api/books/{b}/notes"), json!({ "testo": "NASCOSTO" }));
+    ask(&app, "POST", &format!("/api/books/{b}/notes"), json!({ "testo": "Stat rosa", "citazione": true }));
+    ask(&app, "POST", &format!("/api/books/{b}/readings"), json!({ "fine": "2026-01-02", "nota": "NASCOSTO" }));
+    ask(&app, "POST", "/api/loans", json!({ "libro_id": b, "persona": "NASCOSTO", "contatto": "NASCOSTO", "note": "NASCOSTO" }));
+    let shut = ask(&app, "POST", "/api/archives/units", json!({ "level": "fonds", "reference_code": "R", "constructed_title": "NASCOSTO", "published": 0 }))["id"].clone();
+    ask(&app, "POST", "/api/archives/units", json!({ "level": "fonds", "reference_code": "A", "constructed_title": "Carte aperte", "published": 1 }));
+    let png = include_bytes!("../../app/icons/32x32.png").to_vec();
+    let Reply::Json(201, f) = app.handle(Req::new("POST", &format!("/api/archives/units/{shut}/files?nome=riservato.png"), png)) else { panic!() };
+
+    let p = invited(&app, 18477, false);
+    for g in ["/api/books", "/api/books?sort=titolo", &format!("/api/books/{b}"), &format!("/api/books/{b}/diary"), &format!("/api/loans?libro={b}"), "/api/overview", "/api/overview/autore", "/api/collections", "/api/series/tree", "/api/parts", "/api/archives/units", "/api/archives/units?tutti=1&pubblici=0", "/api/archives/agents", "/api/settings"] {
+        let (s, v) = p.get(g);
+        assert!(s == 200 && !v.to_string().contains("NASCOSTO") && !v.to_string().contains("segreto") && !v.to_string().contains("12.5"), "{g}: {s} {v}");
+    }
+    let v = p.get(&format!("/api/books/{b}")).1;
+    assert!(v["titolo"] == "Il nome della rosa" && v["review"] == "Bello" && v.get("private_comment").is_none() && v.get("value").is_none());
+    assert_eq!(p.get(&format!("/api/books/{b}/diary")).1["appunti"][0]["testo"], "Stat rosa");
+    // the name of who has it cannot be guessed by searching
+    assert_eq!(p.get("/api/loans?q=NASCOSTO").1["items"].as_array().unwrap().len(), p.get("/api/loans?q=altro").1["items"].as_array().unwrap().len());
+    assert_eq!(p.get("/api/archives/units").1["total"], 1);
+    assert_eq!(p.get(&format!("/api/archives/units/{shut}")).0, 404);
+    assert_eq!(p.get(&format!("/api/archives/files/{}", f["id"])).0, 404);
+    for (m, u) in [("POST", "/api/books"), ("PUT", "/api/books/1"), ("DELETE", "/api/books/1"), ("DELETE", "/api/trash"), ("GET", "/api/books?cestino=1"), ("GET", "/api/export"), ("GET", "/api/backup"), ("POST", "/api/restore"), ("GET", "/api/copies"), ("GET", "/api/net"), ("POST", "/api/net/invite"), ("PUT", "/api/net"), ("GET", "/api/services"), ("GET", "/api/settings/discogs"), ("GET", "/api/update"), ("GET", "/api/covers/remote?url=http://127.0.0.1/"), ("GET", "/api/labels"), ("GET", "/api/archives/export"), ("GET", "/api/loans/people"), ("GET", "/api/import/discogs"), ("GET", "/api/books/1/market"), ("POST", "/api/books/1/ratings")] {
+        assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
+    }
+    // how the pages look on the computer is not decided from a phone
+    assert_eq!(p.send("PUT", "/api/settings", json!({ "vista": "lista", "lingua": "de" })).0, 200);
+    assert_eq!(ask(&app, "GET", "/api/settings", Value::Null)["lingua"], "it");
+}
+
+#[test]
+fn who_is_allowed_manages_the_items_and_nothing_else() {
+    let (app, _dir) = library(18478);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let p = invited(&app, 18478, true);
+    assert_eq!(p.get("/api/settings").1["rete"], "gestisce");
+    let (s, b, _) = p.send("POST", "/api/books", json!({ "titolo": "Dal telefono" }));
+    assert!(s < 300, "{b}");
+    assert_eq!(ask(&app, "GET", "/api/books", Value::Null)["total"], 1);
+    for (m, u) in [("GET", "/api/backup"), ("POST", "/api/restore"), ("GET", "/api/copies"), ("PUT", "/api/net"), ("GET", "/api/net"), ("POST", "/api/net/invite"), ("GET", "/api/services"), ("GET", "/api/settings/custom"), ("POST", "/api/import"), ("GET", "/api/export")] {
+        assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
+    }
+    assert!(!p.get("/api/settings").1.to_string().contains("segreto"));
+    // a code is good once
+    let c = code(&app, false);
+    assert!(Phone::enter(18478, json!({ "codice": c })).is_ok());
+    assert_eq!(Phone::enter(18478, json!({ "codice": c })).err().unwrap().0, 403);
+    // what is allowed changes at once, and so does being let in
+    let id = |n: usize| ask(&app, "GET", "/api/net", Value::Null)["dispositivi"][n]["id"].as_str().unwrap().to_string();
+    let first = id(0);
+    ask(&app, "PUT", &format!("/api/net/devices/{first}"), json!({ "gestisce": false, "nome": "Tavoletta" }));
+    assert_eq!(p.send("DELETE", "/api/books/1", Value::Null).0, 403);
+    assert_eq!(ask(&app, "GET", "/api/net", Value::Null)["dispositivi"][0]["nome"], "Tavoletta");
+    ask(&app, "DELETE", &format!("/api/net/devices/{first}"), Value::Null);
+    assert_eq!(p.get("/api/books").0, 401);
+}
+
+#[test]
+fn the_same_phone_does_not_become_two() {
+    let (app, _dir) = library(18479);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true, "password": "lunga abbastanza" }));
+    let p = Phone::enter(18479, json!({ "password": "lunga abbastanza" })).ok().unwrap();
+    let (s, _, h) = p.send("POST", "/api/net/enter", json!({ "password": "lunga abbastanza" }));
+    assert_eq!(s, 200);
+    let d = ask(&app, "GET", "/api/net", Value::Null)["dispositivi"].clone();
+    assert!(d.as_array().unwrap().len() == 1 && d[0]["nome"] == "iPhone", "{d}");
+    assert_eq!(p.get("/api/books").0, 401);
+    let now = Phone { port: 18479, cookie: h.split("Set-Cookie: ").nth(1).unwrap().split(';').next().unwrap().into() };
+    assert_eq!(now.get("/api/books").0, 200);
+    assert_eq!(now.send("POST", "/api/net/leave", Value::Null).0, 200);
+    assert_eq!(now.get("/api/books").0, 401);
+}
+
+#[test]
+fn what_is_kept_back_does_not_show_through() {
+    let (app, dir) = library(18480);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let png = || include_bytes!("../../app/icons/32x32.png").to_vec();
+    let send = |p: &str| { let Reply::Json(s, v) = app.handle(Req::new("POST", p, png())) else { panic!() }; assert!(s < 300, "{p}: {v}"); v };
+    let unit = |code: &str, up: &Value, open: i32| ask(&app, "POST", "/api/archives/units", json!({ "parent_id": up, "level": "file", "reference_code": code, "constructed_title": code, "published": open, "acquisition_source": "COMPRATO" }))["id"].clone();
+    let top = unit("Aperto", &Value::Null, 1);
+    let shut = unit("Chiuso", &top, 0);
+    let who = ask(&app, "POST", "/api/archives/agents", json!({ "type": "person", "authorised_form": "PERSONA SEGRETA" }))["id"].clone();
+    let both = ask(&app, "POST", "/api/archives/agents", json!({ "type": "person", "authorised_form": "Persona nota" }))["id"].clone();
+    ask(&app, "PUT", &format!("/api/archives/units/{shut}"), json!({ "soggetti": [{ "id": who, "role": "creator" }, { "id": both, "role": "creator" }] }));
+    ask(&app, "PUT", &format!("/api/archives/units/{top}"), json!({ "soggetti": [{ "id": both, "role": "creator" }] }));
+    ask(&app, "POST", "/api/archives/relations", json!({ "da_tipo": "soggetti", "da_id": both, "a_tipo": "soggetti", "a_id": who, "ric_predicate": "isRelatedTo" }));
+    let (f, g) = (send(&format!("/api/archives/units/{shut}/files?nome=a.png")), send(&format!("/api/archives/units/{top}/files?nome=b.png")));
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Con copertina", "editore": "Casa" }))["id"].clone();
+    let photo = send(&format!("/api/books/{b}/photos"));
+    let c = ask(&app, "POST", "/api/collections", json!({ "nome": "Mare", "libri": [b] }))["id"].clone();
+    ask(&app, "PUT", &format!("/api/collections/{c}/books/{b}"), json!({ "nota": "SOLO MIO" }));
+
+    let p = invited(&app, 18480, false);
+    let seen = |u: &str| { let (s, v) = p.get(u); (s, v.to_string()) };
+    for u in ["/api/archives/agents".to_string(), format!("/api/archives/agents/{both}"), format!("/api/archives/units/{top}"), "/api/archives/units?tutti=1".into(), format!("/api/collections/{c}")] {
+        let (s, v) = seen(&u);
+        assert!(s == 200 && !["SEGRETA", "COMPRATO", "Chiuso", "SOLO MIO"].iter().any(|x| v.contains(x)), "{u}: {s} {v}");
+    }
+    assert_eq!(seen(&format!("/api/archives/agents/{who}")).0, 404);
+    assert_eq!(p.get("/api/archives/units").1["items"][0]["dentro"], 0);
+    assert_eq!(p.get("/api/archives/agents").1["items"][0]["unita"], 1);
+    let cover = |at: &Value, f: &Value| seen(&format!("/api/covers/a{at}?v={}", f["file"].as_str().unwrap())).0;
+    assert_eq!((cover(&shut, &f), cover(&top, &g), cover(&top, &f)), (404, 200, 404));
+    let pic = format!("/api/covers/f{b}?v={}", photo["file"].as_str().unwrap_or_else(|| panic!("{photo}")));
+    assert_eq!((seen(&pic).0, seen(&format!("/api/books/{b}/diary")).0), (200, 200));
+    // the owner still sees all of it
+    assert_eq!(ask(&app, "GET", "/api/archives/agents", Value::Null)["total"], 2);
+    assert_eq!(ask(&app, "GET", "/api/archives/units", Value::Null)["items"][0]["dentro"], 1);
+    // in the bin, it is gone for the others
+    ask(&app, "DELETE", &format!("/api/books/{b}"), Value::Null);
+    assert_eq!((seen(&pic).0, seen(&format!("/api/books/{b}/diary")).0, seen(&format!("/api/covers/{b}")).0), (404, 404, 404));
+
+    // who manages does not take the archives away, nor empty the bin, nor name a file as a program
+    let m = invited(&app, 18480, true);
+    for (a, u) in [("GET", "/api/archives/export?formato=ead3"), ("POST", "/api/archives/import?esegui=1"), ("DELETE", "/api/trash"), ("DELETE", "/api/trash/1")] { assert_eq!(m.send(a, u, json!({})).0, 403, "{u}"); }
+    for (name, want) in [("Lettera.bat", "Lettera.bat.png"), ("Foto.PNG", "Foto.PNG"), ("a.png.exe. ", "a.png.exe.png"), ("x.png:y.cmd", "x.png_y.cmd.png")] {
+        assert_eq!(m.send("PUT", &format!("/api/archives/files/{}", g["id"]), json!({ "nome": name })).0, 200);
+        let Reply::File { name, .. } = app.handle(Req::new("GET", &format!("/api/archives/files/{}", g["id"]), vec![])) else { panic!() };
+        assert_eq!(name, want);
+    }
+    drop(dir);
+}
+
+#[test]
+fn a_crowd_with_the_password_does_not_send_away_who_manages() {
+    let (app, _dir) = library(18481);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let m = invited(&app, 18481, true);
+    // fifty more, as the password would let in, written where they are kept: trying the password fifty times is slow
+    let mut l: Vec<Value> = serde_json::from_str(&app.db().query_row("SELECT valore FROM impostazioni WHERE chiave = 'rete_dispositivi'", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    l[0]["visto"] = json!("2020-01-01T00:00:00");
+    for i in 0..49 { l.push(json!({ "id": format!("x{i}"), "nome": "x", "gestisce": false, "chiave": "", "creato": "", "visto": "2026-01-01T00:00:00", "ip": "" })); }
+    pinakes_core::db::set_setting(&app.db(), "rete_dispositivi", &json!(l).to_string()).unwrap();
+    for _ in 0..3 { invited(&app, 18481, false); }
+    assert_eq!(m.get("/api/books").0, 200);
+    assert_eq!(ask(&app, "GET", "/api/net", Value::Null)["dispositivi"].as_array().unwrap().len(), 50);
+}
+
+#[test]
+fn a_byte_now_and_then_does_not_hold_the_place() {
+    let (app, _dir) = library(18482);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    let mut s = TcpStream::connect(("127.0.0.1", 18482)).unwrap();
+    s.write_all(b"GET / HTTP/1.1\r\nX: ").unwrap();
+    let from = std::time::Instant::now();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
+    let ended = loop {
+        if from.elapsed().as_secs() > 40 { break false; }
+        if s.write_all(b"a").is_err() { break true; }
+        match s.read(&mut [0; 16]) { Ok(0) => break true, Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break true, _ => {} }
+    };
+    assert!(ended);
+}

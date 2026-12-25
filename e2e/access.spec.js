@@ -40,7 +40,9 @@ const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', de
 for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}: nothing in the way`, async ({ app }) => {
     await app.open(typeof to === 'function' ? to() : to);
-    await app.waitForTimeout(150); // the entrance fades in: half drawn, the colours are not the real ones
+    // the entrance fades in: half drawn, the colours are not the real ones, and a slow machine takes its time
+    await app.waitForTimeout(150);
+    await app.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
     expect(await wrong(app)).toEqual([]);
   });
 }

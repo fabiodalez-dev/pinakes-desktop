@@ -1,7 +1,8 @@
 // What is left to put in order, and many codes added one after the other.
-import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, put, shelf, statesOf, t, toast } from './lib.js';
+import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, put, scanButton, shelf, statesOf, t, toast } from './lib.js';
 import { go, render } from './app.js';
 import { complete } from './books.js';
+import { dropPhotos, inPhotos, waiting as seen } from './camera.js';
 
 export async function tidy(el) {
   const o = await get('/tidy');
@@ -77,7 +78,8 @@ function search(r, draw) {
 export async function batch(el) {
   const { items: shelves } = await get('/shelves');
   put(el, h`<div class="testa"><div><h1>${t('Aggiungi a raffica')}</h1><p>${t('Leggi un codice dopo l’altro con il lettore, o scrivili premendo Invio: li cerco e li aggiungo mentre continui.')}</p></div><a class="b" href="#/aggiungi">${t('Uno alla volta')}</a></div>
-    <form class="barra" id="raffica"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice')}</span><input name="q" autofocus autocomplete="off" inputmode="numeric" placeholder="${t('ISBN o codice a barre')}"></label><button class="b p">${t('Aggiungi')}</button></form>
+    <form class="barra" id="raffica"><label class="cerca">${icon('cerca')}<span class="sr">${t('Codice')}</span><input name="q" data-primo autocomplete="off" inputmode="numeric" placeholder="${t('ISBN o codice a barre')}"></label>${scanButton('molti')}<button class="b p">${t('Aggiungi')}</button></form>
+    <p><label class="b">${icon('foto')}<span>${t('Da fotografie')}</span><input type="file" class="sr" id="foto-codici" accept="image/*" multiple></label> ${t('Puoi anche trascinarle qui: aggiungo ogni codice che ci trovo.')}</p>
     <div class="griglia raffica">${field('posizione_id', t('Mettili in'), kept.posizione_id, { options: [['', t('Nessuna posizione')], ...shelves.map(s => [s.id, shelf(s)])] })}${field('stato_lettura', t('Lettura'), kept.stato_lettura, { options: Object.entries(statesOf('libro')).map(([k, l]) => [k, t(l)]) })}</div>
     <p id="conto" role="status"></p><ul class="letti" id="letti"></ul>`);
   const f = $('#raffica', el), list = $('#letti', el);
@@ -105,6 +107,10 @@ export async function batch(el) {
     if (!/^(isbn[\s:-]*)?[\d\s\-–]{8,}x?$/i.test(s)) { toast(t('Questo non è un codice: per cercare un titolo usa «Uno alla volta».'), true); f.q.select(); return; }
     f.q.value = ''; enqueue(s.replace(/^isbn[\s:-]*/i, ''), draw);
   };
+  const from = all => { if (!all.length) return toast(t('Nessun codice nelle foto. Prova più da vicino, con le barre a fuoco.'), true); toast(t('Codici trovati: {n}', { n: all.length })); all.filter(c => /^\d{8,14}$/.test(c)).forEach(c => enqueue(c, draw)); };
+  dropPhotos(el, from);
+  $('#foto-codici', el).onchange = async e => { const l = [...e.target.files]; e.target.value = ''; toast(t('Cerco i codici nella foto…')); try { from(await inPhotos(l)); } catch (x) { fail(x); } };
+  if (seen.length) from(seen.splice(0));
   $$('.raffica select', el).forEach(x => x.onchange = () => { kept = { ...kept, [x.name]: x.value }; f.q.focus(); });
   draw();
 }

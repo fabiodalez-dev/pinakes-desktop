@@ -1,7 +1,8 @@
 // One item to look at: nothing here changes anything. What changes it is in the other area, behind the switch.
-import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, MEDIA, people, photoUrl, place, put, rating, ROLES, shown, state, t } from './lib.js';
+import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, MEDIA, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
 import { go } from './app.js';
 import { length, shelfGrid, track } from './books.js';
+import { copyName, copyState } from './exemplars.js';
 import { photoMoment, span } from './diary.js';
 import { neighbours } from './catalogue.js';
 import { handle, paint } from './motion.js';
@@ -28,7 +29,9 @@ export async function view(el, m) {
     ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(a => who(a, {}))) : null]),
     [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => h`<a href="${to({ editore: e.id })}">${e.nome}</a>`)) : null],
     [t('Anno'), b.anno_pubblicazione], [t('Edizione'), b.edizione], [t('Paese'), b.paese],
-    [t('Collana'), b.collana ? h`<a href="${to({ collana: b.collana_id, sort: 'collana' })}">${b.collana}</a>${b.numero_serie ? ` · ${b.numero_serie}` : ''}` : null],
+    [t('Collana'), b.collana ? join([{ id: b.collana_id, nome: b.collana, numero_serie: b.numero_serie }, ...b.altre_collane].map(s => h`<a href="#/catalogo/serie/${s.id}">${s.nome}</a>${s.numero_serie ? ` · ${s.numero_serie}` : ''}`)) : null],
+    [t('Raccolte'), b.raccolte.length ? join(b.raccolte.map(r => h`<a href="#/catalogo/raccolta/${r.id}">${r.nome}</a>`)) : null],
+    [t('Copie'), !b.is_desiderata && b.esemplari.length > 1 ? b.esemplari.map(k => h`<div>${copyName(k)} ${copyState(k)}${k.scaffale_ ? ` ${shelf(k.scaffale_)}` : ''}</div>`) : null],
     [t('Lingua'), b.lingua], [t('Lingua originale'), b.original_languages], [t('Pagine'), b.numero_pagine], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [t('Formato'), b.formato],
     [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Numero di catalogo'), b.numero_catalogo],
     ['ISBN', b.isbn13 || b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['Dewey', b.classificazione_dewey],
@@ -56,7 +59,7 @@ export async function view(el, m) {
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
         ${first.length ? h`<p class="firme autori">${join(first.map(a => who(a, media)))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
-        <ul class="segni"><li>${state(b)}${out ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
+        <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
     <div class="corpo"><article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
       <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
     ${shelfOf(t('Nella collana {n}', { n: b.collana }), inSeries)}${author ? shelfOf(t('Altro di {n}', { n: author.pseudonimo || author.nome }), others) : ''}</div>`);

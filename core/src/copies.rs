@@ -46,7 +46,7 @@ pub fn clean(c: &Connection, to: &Path) -> Res<()> {
 
 /// Makes a copy, unless there is nothing to lose or one was just made for the same reason. Gives its name.
 pub fn make(app: &App, c: &Connection, why: &str) -> Res<Option<String>> {
-    if c.query_row("SELECT count(*) FROM libri", [], |r| r.get::<_, i64>(0))? == 0 {
+    if c.query_row("SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM archivio_unita)", [], |r| r.get::<_, i64>(0))? == 0 {
         return Ok(None);
     }
     let now = chrono::Local::now().naive_local();
@@ -99,9 +99,10 @@ fn rotate(app: &App, c: &Connection) {
 fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     let mut st = c.prepare("SELECT copertina FROM libri WHERE copertina IS NOT NULL")?;
     for n in st.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
-    // the copies of the first versions have no photographs
-    if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'foto'", [], |r| r.get::<_, i64>(0))? > 0 {
-        for n in c.prepare("SELECT file FROM foto")?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+    // the copies of the first versions have neither photographs nor archives
+    for t in ["foto", "archivio_file"] {
+        if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?", [t], |r| r.get::<_, i64>(0))? == 0 { continue; }
+        for n in c.prepare(&format!("SELECT file FROM {t}"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     }
     Ok(())
 }
