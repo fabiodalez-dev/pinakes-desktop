@@ -92,8 +92,7 @@ pub fn look(path: &Path, name: &str) -> Res<Seen> {
     let kind = ebook::kind(path, name)?;
     let (print, size) = print_of(path)?;
     if size > LARGEST { return Err(big()); }
-    // a file that cannot be understood is still a file somebody wants to keep
-    Ok(Seen { kind, info: ebook::read(path, kind, name).unwrap_or_default(), print, size })
+    Ok(Seen { kind, info: ebook::read(path, kind, name), print, size })
 }
 
 pub enum From<'a> { /** Copied into the library. */ Copy(&'a Path), /** Moved into it: it was here only to come in. */ Take(&'a Path), /** Left where it is. */ Link(&'a Path) }
@@ -124,6 +123,33 @@ pub fn twins(c: &Connection, seen: &Seen) -> Res<Vec<Value>> {
         if !v.iter().any(|x| x["id"] == i) { let b = catalog::get(c, i)?; v.push(json!({ "id": i, "titolo": b["titolo"], "perche": "libro" })); }
     }
     Ok(v)
+}
+
+/// What a file would become in the library: its data, its cover, and what is already here.
+pub fn proposal(app: &App, path: &Path, name: &str) -> Res<Value> {
+    let seen = describe(path, name)?;
+    Ok(json!({ "nome": said(name), "formato": seen.kind, "dimensione": seen.size, "protetto": seen.info.locked, "durata": seen.info.secs,
+        "libro": seen.info.item, "anteprima": seen.info.cover.as_deref().and_then(crate::pictures::preview), "gia": twins(&app.db(), &seen)? }))
+}
+/// As `look`, and also the description Calibre and others leave beside a book, which is no book itself.
+fn describe(path: &Path, name: &str) -> Res<Seen> {
+    if !name.to_lowercase().ends_with(".opf") { return look(path, name); }
+    let (print, size) = print_of(path)?;
+    let item = if size > ebook::WORDS { return Err(big()) } else { ebook::opf_item(&crate::markup::parse(&crate::markup::decode(&std::fs::read(path)?), false)) };
+    if item.get("titolo").and_then(Value::as_str).is_none_or(str::is_empty) { return Err(Error::new(422, "Il file è illeggibile o danneggiato.")); }
+    Ok(Seen { kind: "opf", info: ebook::Info { item, ..Default::default() }, print, size })
+}
+/// Makes the item a file speaks of, with its cover and the file itself.
+pub fn create(app: &App, path: &Path, name: &str, from: From) -> Res<Value> {
+    let seen = describe(path, name)?;
+    let id = crate::routes::save_book(app, None, &Value::Object(seen.info.item.clone()))?["id"].as_i64().unwrap_or(0);
+    if seen.kind != "opf" {
+        // without its file the item would be one more thing to undo by hand
+        if let Err(e) = add(app, id, name, from, &seen) { let c = app.db(); c.execute("DELETE FROM libri WHERE id = ?", [id])?; return Err(e); }
+    }
+    // a cover that cannot be used does not stop the rest
+    if let Some(b) = &seen.info.cover { let _ = crate::routes::set_cover(app, id, b); }
+    catalog::get(&app.db(), id)
 }
 
 // ---- files on their way in -----------------------------------------------------
@@ -254,6 +280,15 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
         ("POST", ["arrivals", t]) => ok(piece(app, t, r.q("da"), &r.body)?),
         ("DELETE", ["arrivals", t]) => { std::fs::remove_file(part(app, t)?)?; ok(json!({})) }
         ("POST", []) => { let b = r.json()?; Ok(Reply::Json(201, put(app, b["libro_id"].as_i64().ok_or_else(gone)?, &b)?)) }
+        // a file that has just come in, or one of this computer: first what it says, then an item of its own
+        ("POST", ["read"]) => { let (p, n, _) = source(app, &r.json()?)?; ok(proposal(app, &p, &n)?) }
+        ("POST", ["new"]) => {
+            let b = r.json()?;
+            let (p, n, came) = source(app, &b)?;
+            let done = create(app, &p, &n, if came { From::Take(&p) } else if b["collega"] == true { From::Link(&p) } else { From::Copy(&p) })?;
+            if came { let _ = std::fs::remove_file(&p); }
+            Ok(Reply::Json(201, done))
+        }
         ("GET", [id]) => { let c = app.db(); let mut f = one(&c, num(id)?)?; f["titolo"] = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?["titolo"].clone(); ok(told(f)) }
         ("PUT", [id]) => {
             let (c, b) = (app.db(), r.json()?);

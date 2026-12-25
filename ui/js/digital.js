@@ -1,5 +1,6 @@
 // The files one reads or listens to: with an item, copied into the library or left where they are.
-import { $, $$, api, ask, call, count, day, fail, field, h, icon, locale, native, save, sure, t, toast, upload } from './lib.js';
+import { complete } from './books.js';
+import { $, $$, api, ask, call, checkbox, count, day, fail, field, h, icon, kindName, locale, native, put, save, sure, t, toast, upload } from './lib.js';
 
 /** What the program takes in: the endings, for the window that chooses. */
 export const KINDS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'cbz', 'cbr', 'fb2', 'mp3', 'm4b', 'm4a', 'ogg', 'flac', 'wav', 'aac'];
@@ -50,4 +51,97 @@ export function wireDigital(el, b, redraw) {
   $('#copia-file', box)?.addEventListener('click', () => choose(false).catch(fail));
   $('#collega-file', box)?.addEventListener('click', () => choose(true).catch(fail));
   $('input[type=file]', box)?.addEventListener('change', e => bring([...e.target.files], f => f.name, async (f, tell) => api('POST', '/digital', { libro_id: b.id, arrivo: await carry(f, tell), nome: f.name })));
+}
+
+// ---- items made from files -------------------------------------------------------
+/** A file that has been read: what it would be in the library, and what is already here. */
+const people = b => (b.autori ?? []).filter(a => a.ruolo === 'principale').map(a => a.nome).join(', ');
+export const proposal = (p, i, extra = '') => {
+  const b = p.libro, same = p.gia[0], file = same?.perche === 'file';
+  const facts = [b.editori?.[0]?.nome, b.anno_pubblicazione, b.collana && [b.collana, b.numero_serie].filter(Boolean).join(' '), b.isbn13 ?? b.isbn10].filter(Boolean).join(' · ');
+  return h`<li data-file data-i="${i}">${p.anteprima ? h`<img class="miniatura" src="${p.anteprima}" alt="">` : h`<span class="miniatura vuota" aria-hidden="true">${icon('foglio')}</span>`}
+    <div><b>${b.titolo}</b>${people(b) ? h`<br>${people(b)}` : ''}<br><small>${[kindName(b.tipo_media ?? 'libro'), facts].filter(Boolean).join(' · ')}</small><br><small>${[p.nome, p.formato.toUpperCase(), weight(p.dimensione), p.durata && long(p.durata)].filter(Boolean).join(' · ')}</small>${p.protetto ? h`<br><small>${cannot(p)}</small>` : ''}${extra}
+      ${same ? h`<p class="avviso">${file ? t('Questo file è già nella biblioteca:') : t('Titolo già presente:')} <a href="#/libro/${same.id}">${same.titolo}</a></p>` : ''}</div>
+    <div class="azioni">${same && !file && p.formato !== 'opf' ? h`<button type="button" class="b p" data-allega aria-label="${t('Aggiungi alla scheda esistente')}: ${b.titolo}">${t('Aggiungi alla scheda esistente')}</button>` : ''}<button type="button" class="b ${same ? '' : 'p'}" data-crea aria-label="${same ? t('Crea una nuova scheda') : t('Aggiungi')}: ${b.titolo}">${same ? t('Crea una nuova scheda') : t('Aggiungi')}</button><button type="button" class="b ico" data-scarta aria-label="${t('Ignora')}: ${b.titolo}" title="${t('Ignora')}">${icon('x')}</button></div></li>`;
+};
+
+/** Files dropped anywhere on the window wait here for the page that shows them. */
+const coming = [];
+const known = f => [...KINDS, 'opf'].includes(f.name.split('.').pop().toLowerCase());
+document.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+// before the pages: a photograph or a list is theirs, a book is not
+document.addEventListener('drop', e => {
+  const list = [...e.dataTransfer?.files ?? []].filter(known);
+  if (!list.length || document.querySelector('dialog[open]')) return;
+  e.preventDefault(); e.stopPropagation();
+  $$('.sopra').forEach(x => x.classList.remove('sopra'));
+  const box = $('#digitali input[type=file]');
+  if (e.target.closest?.('#digitali') && box) { box.files = e.dataTransfer.files; box.dispatchEvent(new Event('change')); return; }
+  coming.push(...list);
+  if (location.hash.startsWith('#/aggiungi/file')) dispatchEvent(new Event('file-in-arrivo')); else location.hash = '#/aggiungi/file';
+}, true);
+
+export async function fromFiles(el) {
+  put(el, h`<div class="testa"><div><h1>${t('Aggiungi da file digitali')}</h1><p>${t('Titolo, autori, ISBN, collana, lingua e copertina vengono letti dai file. I titoli già presenti vengono segnalati prima di aggiungere.')}</p></div></div>
+    <label class="carica" id="porta"><input type="file" class="sr" multiple accept="${ACCEPT},.opf"><b>${t('Scegli i file')}</b>${t('oppure trascinali qui')}<small>EPUB, PDF, MOBI, AZW3, CBZ, CBR, FB2, OPF, MP3, M4B</small></label>
+    <p role="status" id="leggo"></p><div id="errori"></div>
+    <section class="sez" id="proposte" hidden><div class="testa"><h2></h2><div class="azioni"><button type="button" class="b p" id="tutte"></button></div></div>${checkbox('completa', t('Completa i dati mancanti dai cataloghi'), true)}<ul class="righe"></ul></section>
+    <section class="sez" id="aggiunte" hidden><h2>${t('Schede aggiunte')}</h2><ul class="righe"></ul></section>`);
+  const list = [], wrong = [], box = $('#proposte', el), say = $('#leggo', el);
+  const fresh = () => list.filter(p => p && !p.gia.length);
+  const draw = () => {
+    const n = list.filter(Boolean).length, all = fresh().length;
+    box.hidden = !n;
+    $('h2', box).textContent = t('File letti: {n}', { n: count(n) });
+    $('#tutte', box).hidden = all < 2; $('#tutte', box).textContent = t('Aggiungi le nuove schede: {n}', { n: count(all) });
+    put($('ul', box), list.map((p, i) => p ? proposal(p, i) : ''));
+    put($('#errori', el), wrong.length ? h`<details class="avviso male" open><summary>${t('File non letti: {n}', { n: count(wrong.length) })}</summary><ul>${wrong.map(x => h`<li>${x}</li>`)}</ul></details>` : '');
+  };
+  const added = b => { const s = $('#aggiunte', el); s.hidden = false; $('ul', s).append(...put(document.createElement('ul'), h`<li><a href="#/libro/${b.id}">${b.titolo}</a></li>`).children); };
+  const body = p => ({ arrivo: p.arrivo, nome: p.nome });
+  const make = async p => { const b = await api('POST', '/digital/new', body(p)); list[list.indexOf(p)] = null; added(b); return b.id; };
+  const more = async ids => { if (ids.length && $('[name=completa]', el).checked) await complete(ids, true); };
+  let busy = false;
+  const read = async () => {
+    if (busy) return;
+    busy = true;
+    while (coming.length && el.isConnected) {
+      const f = coming.shift();
+      try {
+        const arrivo = await carry(f, p => { say.textContent = t('Lettura in corso: {n}', { n: f.name }) + (p ? ' ' + percent(p) : ''); });
+        try { list.push({ ...await api('POST', '/digital/read', { arrivo, nome: f.name }), arrivo }); } catch (x) { api('DELETE', '/digital/arrivals/' + arrivo).catch(() => {}); throw x; }
+      } catch (x) { wrong.push(`${f.name}: ${x.message}`); }
+      draw();
+    }
+    busy = false; say.textContent = '';
+  };
+  $('input[type=file]', el).onchange = e => { coming.push(...e.target.files); e.target.value = ''; read(); };
+  let seen = false;
+  const again = () => { if (el.isConnected) { seen = true; read(); } else if (seen || !location.hash.startsWith('#/aggiungi/file')) removeEventListener('file-in-arrivo', again); else setTimeout(again, 50); };
+  addEventListener('file-in-arrivo', again);
+  $('#tutte', box).onclick = async e => {
+    const b = e.currentTarget, ids = []; b.disabled = true;
+    // two files of the same new book become one item with both
+    for (const p of fresh()) {
+      try {
+        const now = await api('POST', '/digital/read', body(p));
+        if (now.gia[0]?.perche === 'libro' && ids.includes(now.gia[0].id) && p.formato !== 'opf') { await api('POST', '/digital', { libro_id: now.gia[0].id, ...body(p) }); list[list.indexOf(p)] = null; } else if (now.gia.length) p.gia = now.gia; else ids.push(await make(p));
+      } catch (x) { wrong.push(`${p.nome}: ${x.message}`); list[list.indexOf(p)] = null; }
+      draw();
+    }
+    b.disabled = false; toast(t('Schede aggiunte: {n}', { n: count(ids.length) }));
+    await more(ids);
+  };
+  $('ul', box).onclick = async e => {
+    const b = e.target.closest('button'), p = b && list[b.closest('li').dataset.i];
+    if (!p) return;
+    b.disabled = true;
+    try {
+      if (b.matches('[data-scarta]')) { await api('DELETE', '/digital/arrivals/' + p.arrivo); list[list.indexOf(p)] = null; draw(); }
+      else if (b.matches('[data-allega]')) { await api('POST', '/digital', { libro_id: p.gia[0].id, ...body(p) }); list[list.indexOf(p)] = null; added(p.gia[0]); toast(t('File aggiunto.')); draw(); }
+      else { const id = await make(p); toast(t('Schede aggiunte: {n}', { n: count(1) })); draw(); await more([id]); }
+    } catch (x) { b.disabled = false; fail(x); }
+  };
+  // the page is not in its place yet
+  setTimeout(again);
 }

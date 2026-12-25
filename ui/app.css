@@ -479,3 +479,4 @@ dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template
 .filtrato .ritratto{width:132px;border-radius:6px;flex:none}.filtrato .origine{color:var(--muted)}
 /* files to read and listen to: the buttons go below the name when there is no room beside it */
 [data-file]{flex-wrap:wrap}[data-file]>div:first-child{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.miniatura{width:64px;flex:none;border-radius:6px;align-self:flex-start}.miniatura.vuota{height:92px;display:grid;place-items:center;background:var(--soft);color:var(--muted)}[data-file]>.miniatura+div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}[data-file] .avviso{margin:8px 0 0}.carica small{display:block;margin-top:8px;color:var(--muted)}

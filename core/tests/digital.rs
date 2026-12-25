@@ -145,3 +145,75 @@ fn files_follow_their_item() {
     l.post("/api/copies/restore", json!({ "nome": copy }));
     assert!(matches!(l.0.handle(Req::new("GET", &format!("/api/digital/{id}/file"), vec![])), Reply::Disk { .. }));
 }
+
+fn read(l: &Lib, n: &str) -> Value { l.post("/api/digital/read", json!({ "percorso": fix(n) })) }
+
+#[test]
+fn a_file_says_what_it_is() {
+    let l = lib();
+    let v = read(&l, "pinocchio.epub");
+    let b = &v["libro"];
+    assert_eq!((&b["titolo"], &b["sottotitolo"], &b["isbn13"], &b["anno_pubblicazione"], &b["collana"], &b["numero_serie"]), (&json!("Le avventure di Pinocchio"), &json!("Storia di un burattino"), &json!("9788807900082"), &json!(1883), &json!("Classici"), &json!("2")), "{b}");
+    assert_eq!((&b["autori"], &b["descrizione"]), (&json!([{ "nome": "Carlo Collodi", "ruolo": "principale" }, { "nome": "Enrico Mazzanti", "ruolo": "illustratore" }]), &json!("Un pezzo di legno che parla.")));
+    assert!(v["anteprima"].as_str().unwrap().starts_with("data:image/jpeg;base64,") && v["protetto"] == false && v["gia"] == json!([]));
+    let b = read(&l, "fumetto.cbz")["libro"].clone();
+    assert_eq!((&b["titolo"], &b["collana"], &b["numero_serie"], &b["numero_pagine"], &b["tipo_media"]), (&json!("La luna di carta"), &json!("Notturni"), &json!("4"), &json!(4), &json!("fumetto")));
+    let b = read(&l, "dante.pdf")["libro"].clone();
+    assert_eq!((&b["titolo"], &b["autori"][0]["nome"], &b["isbn13"], &b["numero_pagine"]), (&json!("La divina commedia"), &json!("Dante Alighieri"), &json!("9788804671893"), &json!(5)), "{b}");
+    let b = read(&l, "pascal.mobi")["libro"].clone();
+    assert_eq!((&b["titolo"], &b["autori"][0]["nome"], &b["isbn13"], &b["anno_pubblicazione"]), (&json!("Il fu Mattia Pascal"), &json!("Luigi Pirandello"), &json!("9788804671862"), &json!(1904)), "{b}");
+    let b = read(&l, "canne.fb2")["libro"].clone();
+    assert_eq!((&b["titolo"], &b["autori"][0]["nome"], &b["collana"], &b["editori"][0]["nome"]), (&json!("Canne al vento"), &json!("Grazia Deledda"), &json!("Sardegna"), &json!("Treves")), "{b}");
+    assert_eq!(l.get("/api/books?desiderata=")["total"], 0, "looking adds nothing");
+}
+
+#[test]
+fn a_file_becomes_an_item_with_its_cover() {
+    let l = lib();
+    let b = l.post("/api/digital/new", json!({ "arrivo": arrive(&l, &std::fs::read(fix("pinocchio.epub")).unwrap()), "nome": "pinocchio.epub" }));
+    assert!(b["titolo"] == "Le avventure di Pinocchio" && b["copertina"].is_string() && b["editori"][0]["nome"] == "Felice Paggi" && b["digitali"][0]["formato"] == "epub", "{b}");
+    assert!(kept(&l).len() == 1);
+    // the same file again, the same book in another format, and a book that is not here
+    let v = read(&l, "pinocchio.epub")["gia"].clone();
+    assert_eq!((&v[0]["id"], &v[0]["perche"], v.as_array().unwrap().len()), (&b["id"], &json!("file"), 1), "{v}");
+    let paper = l.book(json!({ "titolo": "Canne al vento", "autori": [{ "nome": "Grazia Deledda" }] }));
+    assert_eq!((&read(&l, "canne.fb2")["gia"][0]["id"], &read(&l, "canne.fb2")["gia"][0]["perche"]), (&json!(paper), &json!("libro")));
+    assert_eq!(read(&l, "fumetto.cbz")["gia"], json!([]));
+    // the description beside a book is enough to make the item, and is no file to read
+    let opf = l.1.join("metadata.opf");
+    std::fs::write(&opf, r#"<package><metadata><dc:title>Solo carta</dc:title><dc:creator opf:role="aut">Ada Neri</dc:creator><meta name="calibre:series" content="Prove"/><meta name="calibre:series_index" content="1.5"/></metadata></package>"#).unwrap();
+    let b = l.post("/api/digital/new", json!({ "percorso": opf }));
+    assert_eq!((&b["titolo"], &b["collana"], &b["numero_serie"], &b["digitali"]), (&json!("Solo carta"), &json!("Prove"), &json!("1.5"), &json!([])), "{b}");
+    assert!(opf.is_file());
+}
+
+/// A zip with these parts.
+fn pack(to: &Path, parts: &[(&str, &[u8])]) {
+    let mut z = zip::ZipWriter::new(std::fs::File::create(to).unwrap());
+    for (n, b) in parts { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); std::io::Write::write_all(&mut z, b).unwrap(); }
+    z.finish().unwrap();
+}
+
+#[test]
+fn a_bad_book_does_no_harm() {
+    let l = lib();
+    let at = |n: &str| l.1.join(n);
+    let go = |p: &Path| match l.0.handle(Req::new("POST", "/api/digital/read", json!({ "percorso": p }).to_string().into_bytes())) { Reply::Json(s, v) => (s, v), _ => panic!() };
+    let cont = |p: &str| format!(r#"<container><rootfiles><rootfile full-path="{p}"/></rootfiles></container>"#);
+    // a way out of the pack leads nowhere, and what is locked is said
+    let opf = r#"<package><metadata><dc:title>Furbo</dc:title><meta name="cover" content="c"/></metadata><manifest><item id="c" href="../../../biblioteca.db" media-type="image/png"/></manifest></package>"#;
+    let enc = r#"<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/></EncryptedData></encryption>"#;
+    pack(&at("furbo.epub"), &[("META-INF/container.xml", cont("a/b.opf").as_bytes()), ("a/b.opf", opf.as_bytes()), ("META-INF/encryption.xml", enc.as_bytes())]);
+    let (s, v) = go(&at("furbo.epub"));
+    assert!(s == 200 && v["libro"]["titolo"] == "Furbo" && v["anteprima"].is_null() && v["protetto"] == true, "{v}");
+    // a few bytes that unfold into hundreds of megabytes stop at the limit
+    let zeros = vec![b' '; 60 << 20];
+    pack(&at("bomba.epub"), &[("META-INF/container.xml", cont("b.opf").as_bytes()), ("b.opf", &zeros)]);
+    let (s, v) = go(&at("bomba.epub"));
+    assert!(s == 200 && v["libro"]["titolo"] == "bomba", "what cannot be understood keeps the name of its file: {s} {v}");
+    // cut in two, or full of brackets
+    let whole = std::fs::read(fix("dante.pdf")).unwrap();
+    std::fs::write(at("rotto.pdf"), &whole[..whole.len() / 2]).unwrap();
+    std::fs::write(at("tante.fb2"), format!("<FictionBook>{}", "<a>".repeat(200_000))).unwrap();
+    for n in ["rotto.pdf", "tante.fb2"] { let (s, v) = go(&at(n)); assert!(s < 500, "{n}: {s} {v}"); }
+}

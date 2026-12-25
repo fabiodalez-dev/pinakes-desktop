@@ -46,6 +46,14 @@ pub fn tiny(app: &App, name: &str) -> Option<(Vec<u8>, u32, u32)> {
     Some((jpeg(i, 80)?, w, h))
 }
 
+/// What a page shows of a cover that is not in the library yet, inside its own address.
+pub fn preview(b: &[u8]) -> Option<String> {
+    use base64::Engine;
+    let _one = turn(std::io::Cursor::new(b));
+    let i = decode(std::io::Cursor::new(b))?.thumbnail(240, 480);
+    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg(i, 78)?)))
+}
+
 /// Unfolded, a large picture takes hundreds of megabytes: they wait for one another, whoever asks for them.
 fn turn(from: impl std::io::BufRead + std::io::Seek) -> Option<std::sync::MutexGuard<'static, ()>> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());

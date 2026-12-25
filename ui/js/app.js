@@ -6,6 +6,7 @@ import { archives, around, editUnit, unit } from './archives.js';
 import { group, groups, serie, seriesList } from './groups.js';
 import { namesList, oneName } from './names.js';
 import { genreList, oneGenre } from './genres.js';
+import { fromFiles } from './digital.js';
 import { view } from './view.js';
 import { covers, paint, turn } from './motion.js';
 import { desk, people, person } from './people.js';
@@ -205,7 +206,7 @@ async function lead(_el, m) {
   location.replace('#' + (x.tipo === 'libro' ? '/scheda/' + x.id : x.tipo === 'persona' ? '/banco?persona=' + x.id : inside.looks ? '/catalogo?posizione=' + x.id : '/scaffali/' + x.id));
 }
 const ROUTES = [
-  [/^\/c\/([^/]+)$/, lead], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
+  [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^\/prestiti$/, rest.loans], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],

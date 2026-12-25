@@ -49,24 +49,24 @@ pub fn kind(path: &Path, name: &str) -> Res<&'static str> {
 #[derive(Default)]
 pub struct Info { pub item: Map<String, Value>, pub cover: Option<Vec<u8>>, pub locked: bool, pub secs: Option<i64> }
 
-/// Reads what a file says of itself. A file that says nothing gives its name.
-pub fn read(path: &Path, kind: &str, name: &str) -> Res<Info> {
+/// Reads what a file says of itself. A file that says nothing, or that cannot be understood, gives its name.
+pub fn read(path: &Path, kind: &str, name: &str) -> Info {
     let mut i = match kind {
-        "epub" => Epub::open(path)?.info(),
-        "cbz" => comic(path)?,
-        "mobi" | "azw3" => Mobi::open(path)?.info()?,
-        "fb2" => fb2(path)?,
-        "pdf" => crate::pdf::info(path),
-        k if heard(k) => crate::audio::info(path, k).unwrap_or_default(),
-        _ => Info::default(),
-    };
+        "epub" => Epub::open(path).map(|mut e| e.info()),
+        "cbz" => comic(path),
+        "mobi" | "azw3" => Mobi::open(path).and_then(Mobi::info),
+        "fb2" => fb2(path),
+        "pdf" => Ok(crate::pdf::info(path)),
+        k if heard(k) => crate::audio::info(path, k),
+        _ => Ok(Info::default()),
+    }.unwrap_or_default();
     i.item.retain(|_, v| !matches!(v, Value::Null) && *v != "" && *v != json!([]));
     i.cover = i.cover.filter(|c| c.len() <= 10 << 20 && crate::scrape::image_kind(c).is_some());
     if !["isbn13", "isbn10"].iter().any(|k| i.item.contains_key(*k)) { if let Some(n) = isbn::in_text(name, 9).into_iter().find_map(|x| x.1) { code(&mut i.item, &n); } }
     if !i.item.contains_key("titolo") { i.item.insert("titolo".into(), json!(title_of(name))); }
     let t = match kind { "cbz" | "cbr" => "fumetto", k if heard(k) => "audiolibro", _ => "libro" };
     i.item.entry("tipo_media").or_insert(json!(t));
-    Ok(i)
+    i
 }
 /// A name without its ending and with its spaces.
 pub fn title_of(name: &str) -> String {

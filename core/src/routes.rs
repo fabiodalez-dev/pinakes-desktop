@@ -64,7 +64,7 @@ fn drop_covers(app: &App, names: &[&Value]) {
     }
 }
 
-fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
+pub(crate) fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
     if bytes.len() > 10 * 1024 * 1024 {
         return Err(Error::new(413, "L'immagine supera i 10 MB."));
     }
@@ -84,7 +84,7 @@ fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
 
 /// Saves a book and then, outside the transaction, its cover. A cover that cannot be
 /// downloaded is a warning: the book is already safe.
-fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
+pub(crate) fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
     let new = id.is_none();
     let id = tx(app, |c| catalog::save(c, id, b))?;
     // a film that has just come in has its votes at once; without them it is no less in the library

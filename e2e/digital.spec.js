@@ -55,7 +55,8 @@ test('a linked file that moved is said, and nothing breaks', async ({ app, lib }
 test('the backup says whether it holds the files, and does as it says', async ({ app, lib }) => {
   const id = await book(lib, { titolo: 'Salvato' });
   await app.open(`/libro/${id}`);
-  await add(app, sheet('canne.fb2'));
+  const own = path.join(lib.dir, 'altro.fb2'); fs.writeFileSync(own, fs.readFileSync(sheet('canne.fb2')) + '\n');
+  await add(app, own);
   await expect(app.locator('#digitali li')).toHaveCount(1);
   await app.open('/scambio');
   const box = app.getByLabel(/Includi i file da leggere/);
@@ -67,4 +68,52 @@ test('the backup says whether it holds the files, and does as it says', async ({
   await expect(box).not.toBeChecked();
   await expect.poll(async () => (await lib.api('GET', '/settings')).copia_digitali).toBe('no');
   expect(await names()).toBe(0);
+});
+
+/** Lets files fall on the window, as a hand would. */
+const drop = async (app, on, names) => {
+  const files = names.map(n => ({ n, b: fs.readFileSync(sheet(n)).toString('base64') }));
+  const data = await app.evaluateHandle(files => { const d = new DataTransfer(); for (const f of files) d.items.add(new File([Uint8Array.from(atob(f.b), c => c.charCodeAt(0))], f.n)); return d; }, files);
+  await app.dispatchEvent(on, 'dragover', { dataTransfer: data }); await app.dispatchEvent(on, 'drop', { dataTransfer: data });
+};
+
+test('files dropped on any page become items, after the ones already here are pointed out', async ({ app, lib }) => {
+  const paper = await book(lib, { titolo: 'Canne al vento', autori: [{ nome: 'Grazia Deledda' }] });
+  await app.open('/libri');
+  await drop(app, 'main', ['pascal.mobi', 'canne.fb2', 'fumetto.cbz']);
+  await expect(app.locator('main h1')).toHaveText('Aggiungi da file digitali');
+  const row = n => app.locator('#proposte li').filter({ hasText: n });
+  await expect(app.locator('#proposte li')).toHaveCount(3);
+  await expect(row('Il fu Mattia Pascal')).toContainText('Luigi Pirandello');
+  await expect(row('La luna di carta')).toContainText('Notturni 4');
+  // the paper book takes the file, and does not become two
+  await expect(row('Canne al vento')).toContainText('Titolo già presente');
+  await row('Canne al vento').getByRole('button', { name: /Aggiungi alla scheda esistente/ }).click();
+  await expect(app.locator('#proposte li')).toHaveCount(2);
+  expect((await lib.api('GET', `/books/${paper}`)).digitali.map(f => f.formato)).toEqual(['fb2']);
+  await app.getByLabel('Completa i dati mancanti dai cataloghi').uncheck();
+  await app.getByRole('button', { name: 'Aggiungi le nuove schede: 2' }).click();
+  await app.toast('Schede aggiunte: 2');
+  await app.locator('#aggiunte').getByRole('link', { name: 'Il fu Mattia Pascal' }).click();
+  await expect(app.locator('#digitali li')).toContainText('pascal.mobi');
+});
+
+test('what is ignored or cannot be read leaves nothing behind', async ({ app, lib }) => {
+  const bad = path.join(lib.dir, 'finto.epub'); fs.writeFileSync(bad, 'niente');
+  const before = kept(lib).length, books = (await lib.api('GET', '/books')).total;
+  await app.open('/aggiungi/file');
+  await app.locator('#porta input').setInputFiles([sheet('fumetto.cbz'), bad]);
+  await expect(app.locator('#errori')).toContainText('finto.epub: Formato non riconosciuto');
+  await expect(app.locator('#proposte li')).toHaveCount(1);
+  await app.getByRole('button', { name: /^Ignora/ }).click();
+  await expect(app.locator('#proposte')).toBeHidden();
+  await expect.poll(() => kept(lib).length).toBe(before);
+  expect((await lib.api('GET', '/books')).total).toBe(books);
+});
+
+test('a file dropped on the files of an item goes with that item', async ({ app, lib }) => {
+  const id = await book(lib, { titolo: 'Con il file' });
+  await app.open(`/libro/${id}`);
+  await drop(app, '#digitali', ['dante.pdf']);
+  await expect(app.locator('#digitali li')).toContainText('dante.pdf');
 });
