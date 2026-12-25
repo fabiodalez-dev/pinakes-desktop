@@ -241,7 +241,7 @@ dialog ul{margin:12px 0;padding-left:20px;max-height:40vh;overflow:auto}
 
 /* the area to look at things: no menu, the search and the switch always at hand */
 #area{grid-column:2;display:flex;align-items:center;justify-content:flex-end;gap:28px;min-height:84px;padding:0 48px;background:var(--page);transition:background-color .7s var(--ease)}
-#area .marchio,#trova{display:none}
+#area .marchio,#trova{display:none}#indietro{flex:none}body:not(.pieno) #indietro{margin-right:auto}#indietro[hidden]{display:none}
 #side{grid-row:1/3}main{grid-column:2}body.solo main{grid-column:1;grid-row:1/3}
 #aree{display:grid;grid-template-columns:1fr 1fr;position:relative;padding:4px;border-radius:999px;background:var(--soft);flex:none}
 #aree a{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;min-height:36px;padding:6px 20px;border-radius:999px;font-size:14px;font-weight:500;color:var(--ink2);text-decoration:none;transition:color .3s var(--ease)}

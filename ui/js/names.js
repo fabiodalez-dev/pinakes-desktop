@@ -1,6 +1,6 @@
 // Authors and publishers: the whole list, to search and put in order or only to look at, and a page for each one.
 import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, put, ROLES, shown, sure, t, toast, waitFocus } from './lib.js';
-import { go, render } from './app.js';
+import { instead, go, render } from './app.js';
 import { genreOf } from './genres.js';
 import { outside } from './services.js';
 
@@ -92,7 +92,7 @@ export async function namesList(el, m, q) {
 }
 
 /** The old address of the page of a name: now the collection says it by itself. */
-export const oneName = (_el, m) => location.replace(`#/${looking() ? 'catalogo' : 'libri'}?${m[1]}=${m[2]}`);
+export const oneName = (_el, m) => instead(`/${looking() ? 'catalogo' : 'libri'}?${m[1]}=${m[2]}`);
 
 /** Above a collection narrowed to an author or a publisher: whose items these are, and who that is. `look`: nothing to change. */
 export async function heading(p, look, wish) {

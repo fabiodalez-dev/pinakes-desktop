@@ -66,7 +66,7 @@ export async function genreList(el, m, q) {
   draw();
   bar.onsubmit = e => e.preventDefault();
   // the address keeps the search, so that coming back finds it again; the list is all here and needs no new page
-  bar.q.oninput = () => { draw(); const u = new URLSearchParams(Object.entries({ ...p, q: bar.q.value.trim() }).filter(([, v]) => v)).toString(); history.replaceState(null, '', location.hash.split('?')[0] + (u ? '?' + u : '')); };
+  bar.q.oninput = () => { draw(); const u = new URLSearchParams(Object.entries({ ...p, q: bar.q.value.trim() }).filter(([, v]) => v)).toString(); history.replaceState(history.state, '', location.hash.split('?')[0] + (u ? '?' + u : '')); };
   bar.usati?.addEventListener('change', e => { const u = new URLSearchParams(Object.entries({ q: bar.q.value.trim(), usati: e.target.value }).filter(([, v]) => v)).toString(); go('/archivio/generi' + (u ? '?' + u : '')); });
   all.onclick = () => { const on = !parents.every(isOpen); parents.forEach(g => opened.set(g.id, on)); draw(); };
   $('#n', el)?.addEventListener('click', async () => { if (await genreDialog(whole.flat)) render(); });
