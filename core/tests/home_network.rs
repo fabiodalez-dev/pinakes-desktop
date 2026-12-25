@@ -553,12 +553,20 @@ fn who_lends_does_not_undo_the_loans_of_the_past() {
     // one that ended long ago stays ended, with what was noted then
     assert_eq!(p.send("POST", &format!("/api/loans/{closed}/reopen"), json!({})).0, 403);
     assert_eq!(p.send("DELETE", &format!("/api/loans/{closed}"), Value::Null).0, 403);
+    // not even in words, nor with the day it is said to have ended
+    for v in [json!({ "nota_rientro": "Perfetto" }), json!({ "note": "x" }), json!({ "chiuso_il": today, "data_restituzione": today, "nota_rientro": "x" }), json!({ "data_restituzione": null })] {
+        assert_eq!(p.send("PUT", &format!("/api/loans/{closed}"), v.clone()).0, 403, "{v}");
+    }
+    // when nobody knows the hour it ended, it is an old one
+    app.db().execute("UPDATE prestiti SET chiuso_il = NULL WHERE id = ?", [closed.as_i64()]).unwrap();
+    for (m, u) in [("PUT", ""), ("POST", "/reopen"), ("POST", "/return"), ("DELETE", "")] { assert_eq!(p.send(m, &format!("/api/loans/{closed}{u}"), json!({ "nota_rientro": "x" })).0, 403, "{m} {u}"); }
     assert_eq!(ask(&app, "GET", &format!("/api/loans?libro={b}"), Value::Null)["items"][0]["nota_rientro"], "Macchiato");
     // nor one of today that somebody else wrote
     let other = lent(&d, &today);
     assert_eq!(p.send("DELETE", &format!("/api/loans/{other}"), Value::Null).0, 403);
     // a mistake of their own is taken back, and so is a return of a moment ago
     assert_eq!(p.send("POST", &format!("/api/loans/{open}/return"), json!({})).0, 200);
+    assert_eq!(p.send("PUT", &format!("/api/loans/{open}"), json!({ "nota_rientro": "Come nuovo" })).0, 200);
     assert_eq!(p.send("POST", &format!("/api/loans/{open}/reopen"), json!({})).0, 200);
     let mine = { let x = book("Hyperion"); p.send("POST", "/api/loans", json!({ "libro_id": x, "persona": "Marta" })).1["id"].clone() };
     assert_eq!(p.send("DELETE", &format!("/api/loans/{mine}"), Value::Null).0, 200);
@@ -629,4 +637,49 @@ fn what_is_kept_from_a_person_leaves_no_trace_anywhere() {
     let (s, w, _) = p.send("POST", "/api/books", json!({ "titolo": "Il mio", "isbn13": "9788845292613", "autori": [{ "nome": "Segreto Autore" }], "editori": ["Segreta Casa"] }));
     assert!(s == 201 && w["titolo"] == "Il mio", "{s} {w}");
     assert_eq!(ask(&app, "GET", "/api/authors?q=segreto", Value::Null)["items"].as_array().unwrap().len(), 1, "the same author, not a second one");
+}
+
+/// The name of who is on hidden items only can be written in a wish: what the library knows of them is not told for that.
+#[test]
+fn a_wish_does_not_open_what_is_known_of_a_hidden_author() {
+    let (app, _dir) = library(18556);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let id = |u: &str, b: Value| ask(&app, "POST", u, b)["id"].clone();
+    let hidden = id("/api/books", json!({ "titolo": "Nascosto", "autori": [{ "nome": "Ada Neri" }], "editori": ["Casa Buia"] }));
+    let seen = id("/api/books", json!({ "titolo": "Dune", "autori": [{ "nome": "Frank Herbert" }], "editori": ["Ace"] }));
+    let of = |k: &str, n: &str| ask(&app, "GET", &format!("/api/{k}"), Value::Null)["items"].as_array().unwrap().iter().filter(|x| x["nome"] == n).map(|x| x["id"].clone()).collect::<Vec<_>>();
+    let (ada, house, frank) = (of("authors", "Ada Neri")[0].clone(), of("publishers", "Casa Buia")[0].clone(), of("authors", "Frank Herbert")[0].clone());
+    ask(&app, "PUT", &format!("/api/authors/{ada}"), json!({ "nome": "Ada Neri", "biografia": "Riservato", "pseudonimo": "Riservato", "nazionalita": "Riservato", "data_nascita": "1901", "sito_web": "https://riservato.example/" }));
+    ask(&app, "PUT", &format!("/api/publishers/{house}"), json!({ "nome": "Casa Buia", "note": "Riservato", "indirizzo": "Riservato", "telefono": "Riservato", "email": "riservato@example.com" }));
+    ask(&app, "PUT", &format!("/api/authors/{frank}"), json!({ "nome": "Frank Herbert", "biografia": "Americano" }));
+    app.db().execute("UPDATE autori SET ritratto = 'r1-riservato.jpg' WHERE id = ?", [ada.as_i64()]).unwrap();
+    for level in ["guarda", "presta"] {
+        let r = ask(&app, "POST", "/api/readers", json!({ "nome": level, "livello": level }));
+        ask(&app, "PUT", &format!("/api/books/{hidden}/hidden"), json!({ "lettori": [r["id"]] }));
+        let p = named(&app, 18556, &r);
+        let (s, w, _) = p.send("POST", "/api/books", json!({ "titolo": format!("Voglio {level}"), "autori": [{ "nome": "Ada Neri" }], "editori": ["Casa Buia"] }));
+        assert!(s == 201 && w["autori"][0]["nome"] == "Ada Neri", "{s} {w}");
+        let wish = &w["id"];
+        // nor is a number a way to be told a name
+        let r2 = id("/api/books", json!({ "titolo": "Altro nascosto", "autori": [{ "nome": format!("Ignoto {level}") }], "editori": [format!("Ignota {level}")] }));
+        ask(&app, "PUT", &format!("/api/books/{r2}/hidden"), json!({ "lettori": [r["id"]] }));
+        for n in 1..12 {
+            let (_, v, _) = p.send("POST", "/api/books", json!({ "titolo": "Per numero", "autori": [{ "id": n }], "editori": [n] }));
+            assert!(!v.to_string().contains(&format!("Ignoto {level}")) && !v.to_string().contains(&format!("Ignota {level}")), "{v}");
+        }
+        for u in [format!("/api/authors/{ada}"), format!("/api/publishers/{house}"), "/api/authors".into(), "/api/publishers".into(), "/api/authors?q=riservato".into(), "/api/publishers?q=riservato".into(), format!("/api/books/{wish}"), "/api/books?desiderata=casa".into(), "/api/overview".into()] {
+            let (s, v) = p.get(&u);
+            assert!(s == 200 && !v.to_string().to_lowercase().contains("riservat") && !v.to_string().contains("1901"), "{level} {u}: {s} {v}");
+        }
+        assert_eq!(p.get("/api/covers/r1?v=r1-riservato.jpg").0, 404);
+        assert_eq!(p.get(&format!("/api/authors/{frank}")).1["biografia"], "Americano", "who is on an item they see is told as before");
+    }
+    // for who keeps the library it is one author and one publisher, with everything written of them
+    assert!(of("authors", "Ada Neri").len() == 1 && of("publishers", "Casa Buia").len() == 1);
+    assert_eq!(ask(&app, "GET", &format!("/api/authors/{ada}"), Value::Null)["biografia"], "Riservato");
+    // an item of the library that is seen opens the page again
+    let r = ask(&app, "GET", "/api/readers", Value::Null)["items"][0].clone();
+    ask(&app, "PUT", &format!("/api/books/{seen}"), json!({ "autori": [{ "nome": "Ada Neri" }] }));
+    assert_eq!(named(&app, 18556, &r).get(&format!("/api/authors/{ada}")).1["biografia"], "Riservato");
 }

@@ -83,12 +83,12 @@ fn a_person_has_a_name_a_level_and_an_age() {
 
 #[test]
 fn an_age_is_read_in_every_way_it_is_written() {
-    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("PEGI 16", Some(16)), ("VM14", Some(14)), ("V.M. 14", Some(14)), ("14+", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("per tutti", Some(0)), ("T (per tutti)", Some(0)), ("Tous publics", Some(0)), ("R", Some(17)), ("Rated R for violence", Some(17)), ("PEGI 7", Some(7)),
+    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("PEGI 16", Some(16)), ("VM14", Some(14)), ("V.M. 14", Some(14)), ("14+", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("per tutti", Some(0)), ("T (per tutti)", Some(0)), ("Tous publics", Some(0)), ("R", Some(17)), ("Rated R", Some(17)), ("Rated: PG", Some(8)), ("TV-MA", Some(17)), ("Vietato ai minori di 14 anni", Some(14)), ("Non adatto ai minori di anni 12", Some(12)), ("0+", Some(0)), ("FSK 0", Some(0)), ("0-3 anni", Some(0)), ("Everyone", Some(0)), ("ESRB: E", Some(0)), ("Adulti, violenza", Some(18)), ("PEGI 7", Some(7)),
         ("T", Some(13)), ("ESRB: T", Some(13)), ("Teen", Some(13)), ("M", Some(17)), ("Mature 17+", Some(17)), ("AO", Some(18)), ("Adults only", Some(18)), ("TV-Y7", Some(7)), ("8-99", Some(8)), ("da 10 a 99 anni", Some(10)), ("U", Some(0)), ("E10+", Some(10)), ("", None), ("  ", None)] {
         assert_eq!(pinakes_core::readers::age(s), n, "{s}");
     }
     // written, and not understood: nobody with an age may see it
-    for s in ["boh", "NR", "VM", "Unrated", "1980", "non adatto"] { assert_eq!(pinakes_core::readers::age(s), Some(pinakes_core::readers::UNREAD), "{s}"); }
+    for s in ["boh", "NR", "VM", "Unrated", "1980", "non adatto", "Non per tutti", "Not for everyone", "Violenza e sesso", "Violenza e", "Rated R for violence", "PG for language", "Sconsigliato a T", "Pas pour tous publics", "G non adatto", "Livello 0", "ESRB: boh", "FSK:"] { assert_eq!(pinakes_core::readers::age(s), Some(pinakes_core::readers::UNREAD), "{s}"); }
 }
 
 #[test]

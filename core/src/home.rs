@@ -432,8 +432,9 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // a mistake of their own of a moment ago is taken back; the history is of who keeps the library. The hour and the
         // hand are written by the library, never by who asks
         ("DELETE", ["loans", id]) => app.db().query_row("SELECT data_restituzione IS NULL AND created_at >= datetime('now', '-1 day') FROM prestiti WHERE id = ? AND lettore_id = ?", rusqlite::params![id, g.who().id], |r| r.get(0)).unwrap_or(false),
-        ("POST", ["loans", id, "reopen"]) => app.db().query_row("SELECT data_restituzione IS NULL OR chiuso_il >= datetime('now', '-1 day') FROM prestiti WHERE id = ?", [id], |r| r.get(0)).unwrap_or(false),
-        ("GET" | "PUT", ["people", id]) | ("PUT", ["loans", id]) | ("POST", ["loans", id, "return"]) => id.parse::<i64>().is_ok(),
+        // one that is over is put right only for a day: after that it is history, in its words too
+        ("PUT", ["loans", id]) | ("POST", ["loans", id, "return" | "reopen"]) => match app.db().query_row("SELECT data_restituzione IS NULL OR coalesce(chiuso_il >= datetime('now', '-1 day'), 0) FROM prestiti WHERE id = ?", [id], |r| r.get(0)) { Ok(fresh) => fresh, Err(_) => return Reply::Json(404, json!({ "error": gone().msg })) },
+        ("GET" | "PUT", ["people", id]) => id.parse::<i64>().is_ok(),
         _ => false,
     };
     if !(looks || own || lends) || r.q("cestino") == "1" { return no(); }

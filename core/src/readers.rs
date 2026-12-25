@@ -75,7 +75,13 @@ pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
             let any: Vec<String> = from.iter().map(|(j, k)| if *j == "libri" { format!("EXISTS (SELECT 1 FROM libri l WHERE l.{k} {is} AND l.deleted_at IS NULL)") } else { format!("EXISTS (SELECT 1 FROM main.{j} j JOIN libri l ON l.id = j.libro_id WHERE j.{k} {is} AND l.deleted_at IS NULL)") }).collect();
             let any = any.join(" OR ");
             sql += &if tree { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE (WITH RECURSIVE s(id) AS (SELECT x.id UNION SELECT g.id FROM main.{t} g JOIN s ON g.parent_id = s.id) SELECT {any});") }
-                else { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE {any};") };
+                else if let Some(known) = ["autori", "editori"].contains(&t).then(|| any.replace("l.deleted_at IS NULL", "l.deleted_at IS NULL AND l.is_desiderata = 0")) {
+                    // anybody can write a name in a wish: what the library knows of them is told only with an item of the
+                    // library, or a wish would open the page of who is on hidden items alone
+                    let cols: Vec<String> = c.prepare("SELECT name FROM pragma_table_info(?, 'main')")?.query_map([t], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?.into_iter()
+                        .map(|k| if ["id", "nome", "chiave"].contains(&k.as_str()) { format!("x.{k}") } else { format!("d.{k}") }).collect();
+                    format!("CREATE TEMP VIEW {t} AS SELECT {} FROM main.{t} x LEFT JOIN main.{t} d ON d.id = x.id AND ({known}) WHERE {any};", cols.join(", "))
+                } else { format!("CREATE TEMP VIEW {t} AS SELECT * FROM main.{t} x WHERE {any};") };
         }
     }
     c.execute_batch(&sql)
@@ -88,29 +94,32 @@ pub(crate) fn views(c: &Connection) -> rusqlite::Result<Option<Who>> {
 
 /// What a classification that is written and cannot be read asks for: more than any person has.
 pub const UNREAD: i64 = 100;
-/// The age a classification asks for, also inside a longer text: the number written in it, or the one its letters stand
-/// for, the highest when there are more. Nothing when there is no classification.
+/// The age a classification asks for. A number counts wherever it is written, a label only when it is all there is: a
+/// letter inside a sentence says nothing. For everybody (0) is only what is exactly a label that means it, and what is
+/// not understood is `UNREAD`: the doubt hides. Nothing when there is no classification.
 pub fn age(s: &str) -> Option<i64> {
-    let s = text::fold(s).to_uppercase().replace("V.M.", "VM");
-    if s.trim().is_empty() { return None; }
-    let has = |w: &[&str]| w.iter().any(|w| s.contains(w));
+    let s = text::collapse(&text::fold(s)).to_uppercase().replace("V.M.", "VM");
+    if s.is_empty() { return None; }
+    let label = re!(r"\A(?:(?:ESRB|PEGI|FSK|USK|MPAA?|BBFC|CNC|TV|RATED|RATING|CLASSIFICAZIONE)\b\s*:?\s*)?(.*)\z").captures(&s).map_or(s.as_str(), |m| m.get(1).map_or("", |m| m.as_str()));
+    match label {
+        "G" | "U" | "E" | "EC" | "TP" | "AL" | "TV-G" | "TV-Y" | "PER TUTTI" | "T (PER TUTTI)" | "FILM PER TUTTI" | "TOUS PUBLICS" | "TOUT PUBLIC" | "EVERYONE" | "E (EVERYONE)" | "ALL AGES" | "GENERAL AUDIENCES" | "OHNE ALTERSBESCHRANKUNG" | "TILLADT FOR ALLE" => return Some(0),
+        "PG" | "TV-PG" => return Some(8),
+        // for a game it is thirteen, for an Italian film it is everybody: the one that shows less
+        "T" | "TEEN" => return Some(13),
+        "R" | "M" | "MA" | "TV-MA" => return Some(17),
+        "AO" | "X" => return Some(18),
+        l if re!(r"\A(?:(?:DA|FROM|AB|DE|FRA) )?0 ?(?:\+|(?:-|–|A|TO|BIS|TIL) ?[0-9]{1,2})?(?: ?(?:ANNI|YEARS|ANS|JAHRE|JAHREN|AR))?\z").is_match(l) => return Some(0),
+        _ => {}
+    }
     // from 8 to 99: the first is the one that counts. A year or a number of minutes is not an age
     let mut end = 0;
     let numbers: Vec<i64> = re!(r"[0-9]+").find_iter(&s).filter_map(|m| {
         let range = end > 0 && re!(r"\A[+]?\s*(?:-|–|A|TO|BIS|TIL|AL|ANS A)\s*\z").is_match(&s[end..m.start()]);
         end = m.end();
-        m.as_str().parse().ok().filter(|n| *n <= 21 && !range)
+        m.as_str().parse().ok().filter(|n| (1..=21).contains(n) && !range)
     }).collect();
-    if numbers.is_empty() && has(&["PER TUTTI", "TOUS PUBLICS", "EVERYONE", "ALL AGES", "OHNE ALTERSBESCHRANKUNG"]) { return Some(0); }
-    let words = s.split(|c: char| !c.is_alphanumeric() && c != '-').filter_map(|w| Some(match w {
-        "G" | "U" | "E" | "EC" | "TP" | "AL" | "TV-G" | "TV-Y" => 0,
-        "PG" | "TV-PG" => 8,
-        // for a game it is thirteen, for an Italian film it is everybody: the one that shows less
-        "T" | "TEEN" => 13,
-        "R" | "M" | "MA" | "TV-MA" | "MATURE" => 17,
-        "AO" | "X" | "XXX" | "ADULTS" | "ADULTI" => 18,
-        _ => return None,
-    }));
+    // a word that can only make it stricter counts also among others
+    let words = s.split(|c: char| !c.is_alphanumeric() && c != '-').filter_map(|w| match w { "TV-MA" | "MATURE" => Some(17), "XXX" | "ADULTS" | "ADULTI" => Some(18), _ => None });
     Some(numbers.into_iter().chain(words).max().unwrap_or(UNREAD))
 }
 
