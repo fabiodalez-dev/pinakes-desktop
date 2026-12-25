@@ -5,7 +5,7 @@ export const still = () => matchMedia('(prefers-reduced-motion: reduce)').matche
 const EASE = 'cubic-bezier(.16,1,.3,1)', known = new Map();
 
 /** A light colour taken from the cover, on which dark words are always readable; null when it has no colour to give. */
-function colourOf(b) {
+export function colourOf(b) {
   const key = `${b.id}/${b.copertina}`;
   if (!b.copertina) return Promise.resolve(null);
   if (!known.has(key)) known.set(key, new Promise(done => {

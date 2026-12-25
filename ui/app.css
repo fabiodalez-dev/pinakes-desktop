@@ -434,6 +434,7 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 .conta main{padding-bottom:120px}.conta :is(.scelti,.cima){bottom:88px}.conta #toasts{bottom:96px}
 @media(max-width:600px){#crono{flex-wrap:wrap;justify-content:center;width:calc(100vw - 24px)}#crono a{flex:1 1 100%}.conta :is(.scelti,.cima){bottom:124px}.conta #toasts{bottom:132px}}
 #sedute>details>summary{min-height:44px;padding:12px 0;cursor:pointer;color:var(--ink);font-weight:500;border-top:1px solid var(--line)}
+canvas.mostra{display:block;max-width:100%;max-height:min(46vh,420px);margin:0 auto;border-radius:8px;box-shadow:var(--lift)}
 #tempo{margin-top:14px;color:var(--text)}
 /* charts: the second series is striped too, so that they are told apart without colours */
 .grafico{margin:18px 0 0}.grafico svg{display:block;width:100%;max-width:760px;height:auto;overflow:visible}.grafico text{fill:var(--text);font-size:12px}.grafico :is(.n,.nome){fill:var(--ink)}.grafico text.in{fill:#fff;font-weight:600}.grafico line{stroke:var(--line)}

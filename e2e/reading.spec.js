@@ -74,7 +74,8 @@ test('the timer survives a change of page and a new start, and becomes a sitting
   await expect(bar).toBeVisible();
   await app.open('/catalogo');
   await expect(bar.getByRole('timer')).not.toHaveText('00:00');
-  await bar.getByRole('button', { name: 'Pausa' }).click();
+  // who uses the keys is not thrown out of the bar when a button becomes another
+  await bar.getByRole('button', { name: 'Pausa' }).press('Enter');
   await expect(bar.getByRole('button', { name: 'Riprendi' })).toBeFocused();
   await app.open('/libri');
   await expect(bar.getByRole('button', { name: 'Riprendi' })).toBeVisible();
