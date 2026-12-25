@@ -403,6 +403,20 @@ fn a_circle_never_gets_in() {
 }
 
 #[test]
+fn a_file_can_turn_the_tree_around() {
+    let l = lib();
+    let c = l.0.db();
+    let above = |p: &str| sub("773", 'w', &format!("(PINAKES){p}"));
+    let file = |r: &[(&str, &str)]| format!("<collection>{}</collection>", r.iter().map(|(u, p)| record(u, &if p.is_empty() { String::new() } else { above(p) })).collect::<String>());
+    let tree = || table(&c, "SELECT u.reference_code, p.reference_code FROM archivio_unita u LEFT JOIN archivio_unita p ON p.id = u.parent_id ORDER BY 1");
+    import(&c, file(&[("R", ""), ("B", "R"), ("A", "B")]).as_bytes(), false).unwrap();
+    // B can go under A only once A has left B
+    let r = import(&c, file(&[("B", "A"), ("A", "R")]).as_bytes(), false).unwrap();
+    assert_eq!(r["errori"], json!([]));
+    assert_eq!(tree(), [["A", "R"], ["B", "A"], ["R", "-"]]);
+}
+
+#[test]
 fn a_very_deep_tree_goes_out() {
     let l = lib();
     let c = l.0.db();
