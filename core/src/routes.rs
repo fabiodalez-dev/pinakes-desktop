@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 17] = ["tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 18] = ["europeana_key", "tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
@@ -130,7 +130,8 @@ fn named(web: &dyn scrape::Fetch, b: &Value, k: &scrape::Keys) -> Res<Option<Nam
     let far = kind == "dvd" && b["anno_pubblicazione"].as_i64().zip(x["anno"].as_i64()).is_some_and(|(a, b)| (a - b).abs() > 1);
     let sure = sure && !far;
     let same = who.is_some() || (!b["anno_pubblicazione"].is_null() && x["anno"] == b["anno_pubblicazione"]);
-    let item = if disc { items::by_ref(web, x["rif"].as_str().unwrap_or(""), k)? } else { scrape::by_isbn(web, x["isbn"].as_str().unwrap_or(""), k)? };
+    // what has no ISBN has a way back of its own
+    let item = if disc || x["rif"].is_string() { items::by_ref(web, x["rif"].as_str().unwrap_or(""), k)? } else { scrape::by_isbn(web, x["isbn"].as_str().unwrap_or(""), k)? };
     Ok(Some(Named { item, sure, same }))
 }
 
@@ -139,7 +140,7 @@ fn keys(app: &App) -> Res<scrape::Keys> {
     let off = db::setting(&c, services::OFF)?.unwrap_or_default();
     // the key of a service turned off stays written, and is not used
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty() && !services::ALL.iter().any(|s| s.key == Some(n) && services::is_off(&off, s.id)))) };
-    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
+    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -590,6 +591,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["settings", "tmdb"]) => ok(json!({ "stato": keys(app)?.tmdb.map_or("assente", |t| tmdb::state(&*app.web, &t)) })),
         ("GET", ["settings", "omdb"]) => ok(json!({ "stato": keys(app)?.omdb.map_or("assente", |t| services::omdb_state(&*app.web, &t)) })),
+        ("GET", ["settings", "europeana"]) => ok(json!({ "stato": keys(app)?.europeana.map_or("assente", |t| europeana::state(&*app.web, &t)) })),
         ("GET", ["services"]) => {
             let off = db::setting(&app.db(), services::OFF)?.unwrap_or_default();
             ok(json!({ "items": services::ALL.iter().map(|s| json!({ "id": s.id, "attivo": !services::is_off(&off, s.id), "chiave": s.key })).collect::<Vec<_>>() }))

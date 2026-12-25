@@ -10,6 +10,7 @@ pub mod collections;
 pub mod copies;
 pub mod db;
 pub mod dewey;
+pub mod europeana;
 pub mod exchange;
 pub mod exemplars;
 pub mod home;

@@ -279,7 +279,7 @@ fn film_of_tmdb(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Got<Option<
 fn answer(web: &dyn Fetch, b: Option<Book>, from: &str) -> Res<Value> {
     let mut b = b.ok_or_else(none)?;
     let mut used = vec![from];
-    if b["tipo_media"] == "disco" && !b.contains_key("copertina_url") {
+    if b.get("tipo_media").is_some_and(|t| t == "disco") && !b.contains_key("copertina_url") {
         if let Some(u) = deezer(web, &b) {
             b.insert("copertina_url".into(), json!(u));
             used.push("Deezer");
@@ -294,6 +294,7 @@ fn none() -> Error {
 pub(crate) fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
     if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
+    if e == "europeana" { return Error::new(502, "Europeana rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "tmdb" { return Error::new(502, "TMDB rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
 }
@@ -377,6 +378,10 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
         Some(("musicbrainz", i)) if re!(r"\A[0-9a-f-]{36}\z").is_match(i) => answer(web, get_json(web, &format!("{MB}/{i}?inc=artists+labels+recordings+release-groups+genres&fmt=json"), None).map_err(down)?.as_ref().and_then(from_musicbrainz), "MusicBrainz"),
         Some(("deezer", i)) if re!(r"\A\d{1,15}\z").is_match(i) => answer(web, get_json(web, &format!("{DZ}/album/{i}"), None).map_err(down)?.as_ref().and_then(from_deezer), "Deezer"),
         Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata"),
+        Some(("europeana", i)) => {
+            let t = keys.europeana.as_deref().ok_or_else(none)?;
+            answer(web, crate::europeana::one(web, i, t).map_err(down)?, "Europeana")
+        }
         Some(("tmdb", i)) if services::number("tmdb", i).is_some() => {
             let t = keys.tmdb.as_deref().ok_or_else(none)?;
             answer(web, film_of_tmdb(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }, t).map_err(down)?, "TMDB")

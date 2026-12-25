@@ -2,6 +2,7 @@
 import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, put, scanButton, shelf, statesOf, t, toast } from './lib.js';
 import { go, render } from './app.js';
 import { complete } from './books.js';
+import { worldcat } from './services.js';
 import { dropPhotos, inPhotos, waiting as seen } from './camera.js';
 
 export async function tidy(el) {
@@ -95,7 +96,7 @@ export async function batch(el) {
     const n = s => rows.filter(r => r.stato === s).length, lost = rows.filter(r => r.stato === 'ignoto');
     const target = box ?? list, told = sum ?? $('#conto', el);
     put(told, rows.length ? h`${t('Aggiunti: {n}', { n: n('ok') })}${n('cerco') ? h` · ${t('in arrivo: {n}', { n: n('cerco') })}` : ''}${lost.length ? h` · ${t('non trovati: {n}', { n: lost.length })} <button type="button" class="link" data-soli>${t('Aggiungili con il solo codice')}</button>` : ''}` : '');
-    put(target, rows.map((r, i) => h`<li class="${r.stato}">${r.libro ? cover(r.libro) : h`<div class="cop k${i % 5}"></div>`}<div><b>${r.id ? h`<a href="#/libro/${r.id}">${r.titolo}</a>` : r.code}</b><p>${r.autore || (r.id ? r.code : '')}</p></div><span>${SAY[r.stato]}${r.stato === 'errore' ? h`: ${r.perche} <button type="button" class="link" data-riprova="${i}">${t('Riprova')}</button>` : ''}</span></li>`));
+    put(target, rows.map((r, i) => h`<li class="${r.stato}">${r.libro ? cover(r.libro) : h`<div class="cop k${i % 5}"></div>`}<div><b>${r.id ? h`<a href="#/libro/${r.id}">${r.titolo}</a>` : r.code}</b><p>${r.autore || (r.id ? r.code : '')}</p></div><span>${SAY[r.stato]}${r.stato === 'ignoto' ? h`<br>${worldcat(r.code)}` : ''}${r.stato === 'errore' ? h`: ${r.perche} <button type="button" class="link" data-riprova="${i}">${t('Riprova')}</button>` : ''}</span></li>`));
     $('[data-soli]', told)?.addEventListener('click', async () => {
       for (const r of lost) {
         const c = r.plain, isbn = /^\d{9}[\dX]$/.test(c) ? { isbn10: c } : /^97[89]\d{10}$/.test(c) ? { isbn13: c } : { ean: c };
