@@ -154,6 +154,7 @@ Not finished or not verified:
 - **The dialogs of the system** (choosing a file or a folder, saving a backup) were never pressed in the real window, nor were two restores at the same instant.
 - **StoryGraph**: its columns are written from what is published about them, and were never tried on a file somebody really exported.
 - **Updates**: the program says when there is a newer version. It does not install it: that needs a signed updater, which can be made now that the repository is public.
+- **One security alert stays open**: `glib` 0.18 comes with the window of Tauri on Linux, which has no newer one yet. The part at fault (`VariantStrIter`) is not used here.
 - **The catalogues** are asked for real once a week by `sources.yml`. On 25 December 2026 K10plus was not answering.
 
 In the web project, born from this work:

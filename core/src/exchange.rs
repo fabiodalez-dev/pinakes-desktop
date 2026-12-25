@@ -799,7 +799,7 @@ pub fn verify(app: &App, file: &Path) -> Res<()> {
     for i in 0..z.len() {
         // the end of each file checks its sum
         let mut f = z.by_index(i).map_err(|e| bad(e.to_string()))?;
-        if f.name() == DB_NAME {
+        if f.name().is_ok_and(|n| n == DB_NAME) {
             found = true;
             std::io::copy(&mut f, &mut std::fs::File::create(&db.0)?).map_err(|e| bad(e.to_string()))?;
         } else {
@@ -838,7 +838,7 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
         // only the covers a book names: whatever else the file carries stays in it
         let named = copies::covers_of(&src)?;
-        let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| named.contains(*n)).map(String::from).collect();
+        let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
         for n in names {
             let most = COVER.min(left);
             let mut img = vec![];
@@ -872,7 +872,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

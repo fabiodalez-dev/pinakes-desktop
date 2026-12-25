@@ -157,7 +157,7 @@ fn the_web_bundle_holds_two_files_and_the_covers() {
     l.send(&format!("/api/books/{id}/cover"), PNG);
     l.book(json!({ "titolo": "Desiderio", "is_desiderata": 1 }));
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(l.file("/api/export?formato=web"))).unwrap();
-    let mut names: Vec<String> = z.file_names().map(String::from).collect();
+    let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().to_string()).collect();
     names.sort();
     assert_eq!(names, ["1-librarything.tsv", "2-libri.csv", "LEGGIMI.txt", "copertine/9788807900389.png"]);
     let mut read = |n: &str| std::io::read_to_string(z.by_name(n).unwrap()).unwrap();
@@ -225,7 +225,7 @@ fn a_backup_holds_no_keys_and_reads_nothing_outside() {
     l.put("/api/settings", json!({ "discogs_token": "SEGRETO-1", "google_key": "SEGRETO-2", "custom_key": "SEGRETO-3", "nome": "Casa" }));
     let unzip = |b: &[u8]| {
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(b.to_vec())).unwrap();
-        (0..z.len()).map(|i| { let mut f = z.by_index(i).unwrap(); let mut v = vec![]; f.read_to_end(&mut v).unwrap(); (f.name().to_string(), v) }).collect::<Vec<_>>()
+        (0..z.len()).map(|i| { let mut f = z.by_index(i).unwrap(); let mut v = vec![]; f.read_to_end(&mut v).unwrap(); (f.name().unwrap().to_string(), v) }).collect::<Vec<_>>()
     };
     let files = unzip(&l.file("/api/backup"));
     let db = &files[0].1;

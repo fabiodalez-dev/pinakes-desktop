@@ -343,3 +343,11 @@ fn the_import_of_discogs_keeps_a_number_written_by_hand() {
     l.post("/api/import/discogs?cosa=collezione&pagina=1", json!({}));
     assert_eq!(l.get(&format!("/api/books/{id}"))["identificatori"], json!({ "discogs_release": "8", "discogs_master": "4321" }));
 }
+#[test]
+fn a_restore_does_not_switch_a_service_on_again() {
+    let (other, _) = with(vec![], json!({ "servizi_spenti": "deezer" }));
+    let zip = other.file("/api/backup");
+    let (l, _) = with(vec![], json!({ "servizi_spenti": "tmdb,omdb" }));
+    assert_eq!(l.send("/api/restore", &zip).0, 200);
+    assert_eq!(l.get("/api/settings")["servizi_spenti"], "tmdb,omdb");
+}
