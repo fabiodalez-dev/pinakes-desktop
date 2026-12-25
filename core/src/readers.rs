@@ -94,13 +94,13 @@ pub(crate) fn views(c: &Connection) -> rusqlite::Result<Option<Who>> {
 
 /// What a classification that is written and cannot be read asks for: more than any person has.
 pub const UNREAD: i64 = 100;
-/// The age a classification asks for. A number counts wherever it is written, a label only when it is all there is: a
-/// letter inside a sentence says nothing. For everybody (0) is only what is exactly a label that means it, and what is
+/// The age a classification asks for. A number counts wherever it is written, a label when it is all there is or stands
+/// beside a number: a letter inside a sentence says nothing. For everybody (0) is only what is exactly a label that means it, and what is
 /// not understood is `UNREAD`: the doubt hides. Nothing when there is no classification.
 pub fn age(s: &str) -> Option<i64> {
     let s = text::collapse(&text::fold(s)).to_uppercase().replace("V.M.", "VM");
     if s.is_empty() { return None; }
-    let label = re!(r"\A(?:(?:ESRB|PEGI|FSK|USK|MPAA?|BBFC|CNC|TV|RATED|RATING|CLASSIFICAZIONE)\b\s*:?\s*)?(.*)\z").captures(&s).map_or(s.as_str(), |m| m.get(1).map_or("", |m| m.as_str()));
+    let label = re!(r"\A(?:(?:ESRB|PEGI|FSK|USK|MPAA?|BBFC|CNC|RATED|RATING|CLASSIFICAZIONE)\b\s*:?\s*)?(.*)\z").captures(&s).map_or(s.as_str(), |m| m.get(1).map_or("", |m| m.as_str()));
     match label {
         "G" | "U" | "E" | "EC" | "TP" | "AL" | "TV-G" | "TV-Y" | "PER TUTTI" | "T (PER TUTTI)" | "FILM PER TUTTI" | "TOUS PUBLICS" | "TOUT PUBLIC" | "EVERYONE" | "E (EVERYONE)" | "ALL AGES" | "GENERAL AUDIENCES" | "OHNE ALTERSBESCHRANKUNG" | "TILLADT FOR ALLE" => return Some(0),
         "PG" | "TV-PG" => return Some(8),
@@ -118,9 +118,14 @@ pub fn age(s: &str) -> Option<i64> {
         end = m.end();
         m.as_str().parse().ok().filter(|n| (1..=21).contains(n) && !range)
     }).collect();
-    // a word that can only make it stricter counts also among others
-    let words = s.split(|c: char| !c.is_alphanumeric() && c != '-').filter_map(|w| match w { "TV-MA" | "MATURE" => Some(17), "XXX" | "ADULTS" | "ADULTI" => Some(18), _ => None });
-    Some(numbers.into_iter().chain(words).max().unwrap_or(UNREAD))
+    // a word that can only make it stricter counts also among others; a letter only beside a number, which says that this
+    // is a classification and not a sentence
+    let words = s.split(|c: char| !c.is_alphanumeric()).filter_map(|w| match w {
+        "MATURE" => Some(17), "XXX" | "ADULTS" | "ADULTI" => Some(18),
+        _ if numbers.is_empty() => None,
+        "T" | "TEEN" => Some(13), "R" | "M" | "MA" => Some(17), "AO" | "X" => Some(18), _ => None,
+    }).max();
+    Some(numbers.iter().copied().chain(words).max().unwrap_or(UNREAD))
 }
 
 fn bad(m: &str, field: &str) -> Error { Error::new(422, m).with(json!({ "field": field })) }

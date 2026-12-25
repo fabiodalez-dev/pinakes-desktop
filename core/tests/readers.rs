@@ -83,7 +83,7 @@ fn a_person_has_a_name_a_level_and_an_age() {
 
 #[test]
 fn an_age_is_read_in_every_way_it_is_written() {
-    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("PEGI 16", Some(16)), ("VM14", Some(14)), ("V.M. 14", Some(14)), ("14+", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("per tutti", Some(0)), ("T (per tutti)", Some(0)), ("Tous publics", Some(0)), ("R", Some(17)), ("Rated R", Some(17)), ("Rated: PG", Some(8)), ("TV-MA", Some(17)), ("Vietato ai minori di 14 anni", Some(14)), ("Non adatto ai minori di anni 12", Some(12)), ("0+", Some(0)), ("FSK 0", Some(0)), ("0-3 anni", Some(0)), ("Everyone", Some(0)), ("ESRB: E", Some(0)), ("Adulti, violenza", Some(18)), ("PEGI 7", Some(7)),
+    for (s, n) in [("12+", Some(12)), ("FSK 16", Some(16)), ("PEGI 16", Some(16)), ("VM14", Some(14)), ("V.M. 14", Some(14)), ("14+", Some(14)), ("PG-13", Some(13)), ("NC-17", Some(17)), ("per tutti", Some(0)), ("T (per tutti)", Some(0)), ("Tous publics", Some(0)), ("R", Some(17)), ("Rated R", Some(17)), ("Rated: PG", Some(8)), ("TV-MA", Some(17)), ("Vietato ai minori di 14 anni", Some(14)), ("Non adatto ai minori di anni 12", Some(12)), ("0+", Some(0)), ("FSK 0", Some(0)), ("0-3 anni", Some(0)), ("Everyone", Some(0)), ("ESRB: E", Some(0)), ("Adulti, violenza", Some(18)), ("PEGI 12 / ESRB M", Some(17)), ("PEGI 16 / ESRB AO", Some(18)), ("PEGI 3, ESRB T", Some(13)), ("PEGI 7 - Teen", Some(13)), ("12-M", Some(17)), ("R 15", Some(17)), ("PEGI 18 / ESRB T", Some(18)), ("PEGI 7", Some(7)),
         ("T", Some(13)), ("ESRB: T", Some(13)), ("Teen", Some(13)), ("M", Some(17)), ("Mature 17+", Some(17)), ("AO", Some(18)), ("Adults only", Some(18)), ("TV-Y7", Some(7)), ("8-99", Some(8)), ("da 10 a 99 anni", Some(10)), ("U", Some(0)), ("E10+", Some(10)), ("", None), ("  ", None)] {
         assert_eq!(pinakes_core::readers::age(s), n, "{s}");
     }
@@ -148,7 +148,7 @@ fn everybody_is_in_a_copy_and_comes_back() {
 /// house who is not its keeper finds an error.
 #[test]
 fn who_writes_names_the_real_table() {
-    let re = regex::Regex::new(r"(?i)\b(?:UPDATE(?: OR \w+)?|(?:INSERT|REPLACE)(?: OR \w+)? INTO|DELETE FROM) +(libri|letture|sedute|appunti|autori|editori|generi|collane|posizioni|raccolte|tag|copie|prestiti|foto|allegati|campi_valori|identificatori|valutazioni|libri_autori|libri_editori|libri_collane|libri_tag|raccolte_libri)\b[ (]").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(?:UPDATE(?: OR \w+)?|(?:INSERT|REPLACE)(?: OR \w+)? INTO|DELETE FROM) +(libri|letture|sedute|appunti|autori|editori|generi|collane|posizioni|raccolte|tag|copie|prestiti|foto|allegati|campi_valori|identificatori|valutazioni|richieste|libri_autori|libri_editori|libri_collane|libri_tag|raccolte_libri)\b[ (]").unwrap();
     for f in std::fs::read_dir("src").unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs") && f.file_name() != "db.rs") {
         for (n, l) in std::fs::read_to_string(f.path()).unwrap().lines().enumerate() {
             assert!(!re.is_match(l), "{}:{}: write main.{}", f.path().display(), n + 1, &re.captures(l).unwrap()[1]);
