@@ -37,7 +37,7 @@ fn num(s: &str) -> Res<i64> {
 fn list_of(b: &Value, k: &str) -> Vec<i64> { b[k].as_array().into_iter().flatten().filter_map(Value::as_i64).collect() }
 
 /// Runs one change as a whole: it is either all kept or all undone.
-fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
+pub(crate) fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> {
     let c = app.db();
     let t = c.unchecked_transaction()?;
     let v = f(&t)?;
@@ -54,8 +54,8 @@ fn settings(c: &Connection) -> Res<Value> {
 }
 
 /// Deletes pictures no book has any more. One that a copy still names goes later, with the last such copy.
-fn drop_covers(app: &App, names: &[&Value]) {
-    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
+pub(crate) fn drop_covers(app: &App, names: &[&Value]) {
+    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     if names.is_empty() { return; }
     // when a copy cannot be read, better a picture too many than one too few
     let Ok(kept) = copies::named(app) else { return };
@@ -432,6 +432,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // the codes in a frame of the camera, or in a photograph
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the library on the phones at home
+        (m, ["periodicals", rest @ ..]) => crate::emeroteca::route(app, m, rest, r),
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
         ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
         // ---- the diary of an item: readings, notes, photographs
@@ -580,7 +581,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
-        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)? })) },
+        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)?, "emeroteca": crate::emeroteca::count(&c)? })) },
         // ---- archives
         ("POST", ["archives", "import"]) => {
             let dry = r.q("esegui") != "1";

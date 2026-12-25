@@ -46,7 +46,7 @@ pub fn clean(c: &Connection, to: &Path) -> Res<()> {
 
 /// Makes a copy, unless there is nothing to lose or one was just made for the same reason. Gives its name.
 pub fn make(app: &App, c: &Connection, why: &str) -> Res<Option<String>> {
-    if c.query_row("SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM archivio_unita)", [], |r| r.get::<_, i64>(0))? == 0 {
+    if c.query_row("SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)", [], |r| r.get::<_, i64>(0))? == 0 {
         return Ok(None);
     }
     let now = chrono::Local::now().naive_local();
@@ -100,7 +100,7 @@ fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     let mut st = c.prepare("SELECT copertina FROM libri WHERE copertina IS NOT NULL")?;
     for n in st.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     // the copies of the first versions have neither photographs, nor archives, nor attachments, nor people
-    for (t, k) in [("foto", "file"), ("archivio_file", "file"), ("allegati", "file"), ("persone", "foto")] {
+    for (t, k) in [("foto", "file"), ("archivio_file", "file"), ("allegati", "file"), ("persone", "foto")].into_iter().chain(crate::emeroteca::FILES.map(|(t, k, _)| (t, k))) {
         if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?", [t], |r| r.get::<_, i64>(0))? == 0 { continue; }
         for n in c.prepare(&format!("SELECT {k} FROM {t} WHERE {k} IS NOT NULL"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     }

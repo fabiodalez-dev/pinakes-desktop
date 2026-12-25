@@ -11,6 +11,8 @@ pub mod copies;
 pub mod db;
 pub mod dewey;
 pub mod desk;
+pub mod emeroteca;
+mod emeroteca_io;
 pub mod exchange;
 pub mod history;
 pub mod exemplars;
