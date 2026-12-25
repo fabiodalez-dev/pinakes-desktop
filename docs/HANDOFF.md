@@ -132,15 +132,16 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 Not finished or not verified:
 
-- **0.1.3** is published and was opened by `smoke.yml` on every system. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped while they waited for a Mac, because the next version followed with all of it. **0.1.7** is the version of this commit: check with `gh release view v0.1.7` and `gh run list --workflow smoke.yml`.
+- **0.1.7** is published. `smoke.yml` opened its packages on Mac Intel, Windows, Ubuntu, Debian and Fedora, and the AppImage; it does not cover the Apple silicon package. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
 - **Discogs with a real token** was never tried: only the owner can enter theirs. A wrong one is refused correctly, and the good answers are tested on recorded data.
 - **axe-core, other browser engines and two restores at the same instant** are not tested.
 
 In the web project, born from this work:
 
 - [571](https://github.com/fabiodalez-dev/Pinakes/pull/571), merged: the defects of import, export, ISBN lookup, Dewey and genre pages found while porting them.
-- [572](https://github.com/fabiodalez-dev/Pinakes/pull/572): the author filter of the catalogue finds every author (issue 569), and the requests to SBN carry the right address. To be merged when its checks are green; the owner has agreed.
-- [570](https://github.com/fabiodalez-dev/Pinakes/pull/570): an update of a frontend library that also closes a security alert. Same condition.
+- [572](https://github.com/fabiodalez-dev/Pinakes/pull/572), merged: the author filter of the catalogue finds every author (issue 569), and the requests to SBN carry the right address.
+- [570](https://github.com/fabiodalez-dev/Pinakes/pull/570), merged: an update of a frontend library that also closes a security alert.
+- [574](https://github.com/fabiodalez-dev/Pinakes/pull/574), open: covers, authors and series number in the plugin API Book Scraper. Its checks are green, but it must be updated with main first, and the owner has not yet said whether to merge it.
 - No release of the web version was started for these: that is the owner's decision.
 
 ## What it looks like
