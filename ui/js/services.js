@@ -3,6 +3,7 @@ import { $, $$, api, checkbox, count, day, fail, field, get, h, icon, locale, mo
 
 /** The numbers an item has elsewhere, and for which kind of item each one is asked. */
 const SITES = { imdb: ['IMDb', 'dvd', 'tt0053779'], tmdb: ['TMDB', 'dvd', 'movie/439'], rotten: ['Rotten Tomatoes', 'dvd', 'm/la_dolce_vita'], metacritic: ['Metacritic', 'dvd', 'movie/la-dolce-vita'], letterboxd: ['Letterboxd', 'dvd', 'la-dolce-vita'], discogs_release: ['Discogs', 'disco', '249504'], mb_release: ['MusicBrainz', 'disco', ''], ol_opera: ['Open Library', 'libro', 'OL27448W'], comicvine: ['Comic Vine', 'fumetto', '4000-6'], bgg: ['BoardGameGeek', 'gioco', '13'], goodreads: ['Goodreads', 'libro', '18133'], worldcat: ['WorldCat (OCLC)', 'libro', '8954772'], librarything: ['LibraryThing', 'libro', '1386'], google_books: ['Google Books', 'libro', 'zyTCAlFPjgYC'], wikidata: ['Wikidata', 'dvd videogioco gioco', 'Q18407'] };
+SITES.jellyfin = ['Jellyfin', 'dvd disco audiolibro', 'https://…/web/#/details?id=…'];
 const KIND = { discogs_master: 'Discogs, tutte le edizioni', mb_gruppo: 'MusicBrainz, tutte le edizioni' };
 const FROM = { imdb: 'IMDb', rotten: 'Rotten Tomatoes', metacritic: 'Metacritic' };
 

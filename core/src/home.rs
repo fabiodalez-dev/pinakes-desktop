@@ -436,7 +436,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
         (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "site" | "update", ..]) => return no(),
         // whom the computer calls, with the keys it was given
-        (_, ["friends", ..]) => return no(),
+        (_, ["friends" | "jellyfin" | "mastodon", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer

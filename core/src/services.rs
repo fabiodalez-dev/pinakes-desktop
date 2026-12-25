@@ -71,7 +71,7 @@ impl Fetch for Chosen {
 struct Site { id: &'static str, name: &'static str, page: &'static str, tail: &'static str, before: &'static str, form: &'static str }
 const UUID: &str = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /// `page` + number + `tail` is the page of the item; `before` recognises the number in an address somebody pasted.
-const SITES: [Site; 17] = [
+const SITES: [Site; 18] = [
     Site { id: "imdb", name: "IMDb", page: "https://www.imdb.com/title/", tail: "/", before: r"imdb\.com/(?:[a-z]{2}/)?title/", form: r"tt\d{7,10}" },
     Site { id: "rotten", name: "Rotten Tomatoes", page: "https://www.rottentomatoes.com/", tail: "", before: r"rottentomatoes\.com/", form: r"(?:m|tv)/[\w-]+(?:/s\d{1,3})?" },
     Site { id: "metacritic", name: "Metacritic", page: "https://www.metacritic.com/", tail: "/", before: r"metacritic\.com/", form: r"(?:movie|tv)/[\w!+.-]+" },
@@ -89,6 +89,8 @@ const SITES: [Site; 17] = [
     Site { id: "librarything", name: "LibraryThing", page: "https://www.librarything.com/work/", tail: "", before: r"librarything\.[a-z.]{2,6}/work/", form: r"\d{1,12}" },
     Site { id: "google_books", name: "Google Books", page: "https://books.google.com/books?id=", tail: "", before: r"google\.[a-z.]{2,6}/books(?:/edition/[^/?#]*/|[^?#]*\?(?:[^#]*&)?id=)", form: r"[\w-]{12}" },
     Site { id: "wikidata", name: "Wikidata", page: "https://www.wikidata.org/wiki/", tail: "", before: r"wikidata\.org/wiki/", form: r"Q\d{1,12}" },
+    // on a server of the owner: where, only jellyfin.rs knows
+    Site { id: "jellyfin", name: "Jellyfin", page: "", tail: "", before: r"/web/[^#]*#!?/details[^?]*\?(?:[^#]*&)?id=", form: "[0-9a-f]{32}" },
 ];
 
 /// The number, from the number itself or from the address of its page.
@@ -138,7 +140,7 @@ fn by_isbn(site: &str) -> Option<&'static str> {
 }
 /// The pages of the item on the other sites: from its number there, else from its ISBN.
 pub fn links(numbers: &Value, isbn: Option<&str>) -> Vec<Value> {
-    SITES.iter().filter_map(|s| {
+    SITES.iter().filter(|s| s.id != "jellyfin").filter_map(|s| {
         let url = match numbers[s.id].as_str() { Some(n) => format!("{}{n}{}", s.page, s.tail), None => format!("{}{}", by_isbn(s.id)?, isbn?) };
         Some(json!({ "schema": s.id, "nome": s.name, "url": url }))
     }).collect()

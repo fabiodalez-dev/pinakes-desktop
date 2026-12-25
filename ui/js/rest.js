@@ -312,6 +312,7 @@ export async function settings(el) {
     <section class="blocco" id="programmi"></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
+    <section class="blocco"><h2>${t('Servizi collegati')}</h2><p>${t('Un server Jellyfin per aprire i film e la musica da qui, un account Mastodon per pubblicare le proprie letture.')}</p><br><a class="b" href="#/collegati">${icon('rete')}${t('Apri i servizi collegati')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   lookBox($('#aspetto', el), s);

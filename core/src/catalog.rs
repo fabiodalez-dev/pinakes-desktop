@@ -560,6 +560,7 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
     b["documenti"] = json!(crate::attachments::of(c, id)?);
     b["esemplari"] = json!(crate::exemplars::list(c, id)?);
     b["collegamenti"] = json!(crate::services::links(&b["identificatori"], b["isbn13"].as_str().or(b["isbn10"].as_str())));
+    if let Some(p) = crate::jellyfin::page(c, &b["identificatori"]["jellyfin"])? { b["collegamenti"].as_array_mut().unwrap().push(p); }
     b["valutazioni"] = json!(crate::services::votes(c, id)?);
     b["genere_percorso"] = json!(rows(c, "WITH RECURSIVE t(id, nome, parent_id, n) AS (SELECT id, nome, parent_id, 0 FROM generi WHERE id = ?1 UNION ALL SELECT g.id, g.nome, g.parent_id, n + 1 FROM generi g JOIN t ON g.id = t.parent_id WHERE n < 20) SELECT id, nome FROM t ORDER BY n DESC", &[b["genere_id"].as_i64().map(Sql::Integer).unwrap_or(Sql::Null)])?);
     Ok(b)

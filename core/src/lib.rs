@@ -45,6 +45,8 @@ pub mod types;
 pub mod fields;
 pub mod friends;
 pub mod outside;
+mod jellyfin;
+mod mastodon;
 pub mod site;
 pub mod tags;
 pub mod attachments;
