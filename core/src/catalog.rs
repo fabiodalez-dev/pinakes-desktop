@@ -605,6 +605,8 @@ pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     }
     match r.q("desiderata") { "1" => w.push("l.is_desiderata = 1".into()), "0" => w.push("l.is_desiderata = 0".into()), _ => {} }
     if r.q("preferiti") == "1" { w.push("l.preferito = 1".into()) }
+    // what an e-reader can open: who only looks is not told which items have a file
+    if mine && r.q("per_lettore") == "1" { w.push(crate::opds::HAS.into()) }
     if r.q("prestati") == "1" { w.push("EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)".into()) }
     if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
     if r.q("senza_copertina") == "1" { w.push("l.copertina IS NULL".into()) }

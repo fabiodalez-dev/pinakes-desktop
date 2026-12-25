@@ -44,6 +44,8 @@ pub mod tidy;
 pub mod types;
 pub mod fields;
 mod ereaders;
+mod doors;
+mod opds;
 pub mod followed;
 pub mod tags;
 pub mod attachments;

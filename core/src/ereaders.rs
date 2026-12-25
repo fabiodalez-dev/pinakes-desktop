@@ -1,5 +1,5 @@
 //! The e-readers: those connected with a cable, which show themselves as a disk, and those a file reaches by e-mail.
-use crate::{catalog::{self, rows}, db, digital::{self, gone}, ebook, mail, program, App, Error, Req, Res};
+use crate::{catalog::{self, rows}, db, doors, home, digital::{self, gone}, ebook, mail, program, App, Error, Req, Res};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -58,11 +58,11 @@ fn letterbox(c: &Connection) -> Res<mail::Account> {
     Ok(mail::Account { server: g("posta_server")?, port: g("posta_porta")?.parse().unwrap_or(465), user: g("posta_utente")?, password: g("posta_password")?, from: g("posta_mittente")? })
 }
 fn state(app: &App) -> Res<Value> {
-    let near = connected(app)?;
+    let (near, home_on, home_at) = (connected(app)?, home::on(app), home::roots(app));
     let c = app.db();
     let b = letterbox(&c)?;
     Ok(json!({ "cavo": near.iter().map(|r| json!({ "id": r.id, "nome": r.name, "percorso": r.dir, "libero": fs4::available_space(r.dir.parent().filter(|_| !r.dir.exists()).unwrap_or(&r.dir)).ok(), "formati": r.takes })).collect::<Vec<_>>(),
-        "cartella": db::setting(&c, FOLDER)?, "posta": addresses(&c)?, "server": { "server": b.server, "porta": b.port, "utente": b.user, "mittente": b.from, "password": !b.password.is_empty() } }))
+        "rete": home_on, "indirizzi": home_at, "accessi": doors::list(&c)?, "cartella": db::setting(&c, FOLDER)?, "posta": addresses(&c)?, "server": { "server": b.server, "porta": b.port, "utente": b.user, "mittente": b.from, "password": !b.password.is_empty() } }))
 }
 
 /// Which file of an item goes to a reader that takes these: one it has, or one that Calibre can make.
@@ -165,6 +165,9 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Value> {
             db::set_setting(&c, POST, &json!(l).to_string())?;
         }
         ("DELETE", ["ereaders", "mail", id]) => { let c = app.db(); let mut l = addresses(&c)?; l.retain(|x| x["id"] != *id); db::set_setting(&c, POST, &json!(l).to_string())?; }
+        // the key is told here and never again
+        ("POST", ["ereaders", "access"]) => { let key = doors::add(app, &r.json()?)?; let mut v = state(app)?; v["chiave"] = json!(key); return Ok(v); }
+        ("DELETE", ["ereaders", "access", id]) => doors::drop(app, id)?,
         ("PUT", ["ereaders", "server"]) => {
             let b = r.json()?;
             let (s, f, u) = (word(&b, "server"), word(&b, "mittente"), word(&b, "utente"));

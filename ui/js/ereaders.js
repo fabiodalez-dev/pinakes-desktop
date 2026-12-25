@@ -1,10 +1,12 @@
 // Sending a file to an e-reader: with a cable, or by e-mail.
-import { $, $$, api, ask, chooseFolder, day, fail, field, get, h, icon, inside, native, put, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, chooseFolder, day, fail, field, get, h, icon, inside, moment, native, put, sure, t, toast } from './lib.js';
 import { weight } from './digital.js';
 
 const FORMATS = ['epub', 'azw3', 'mobi', 'pdf', 'fb2', 'cbz'].map(k => [k, k.toUpperCase()]);
 const names = l => l.map(k => k.toUpperCase()).join(', ');
 const how = m => m === 'posta' ? t('per posta') : t('con il cavo');
+/** A dialog that only says something has one way out. */
+const only = d => $('[data-no]', d).remove();
 /** Where the files of an item were sent. */
 export const sentTo = b => b.invii?.length ? h`<div id="invii"><h3>${t('Inviato a')}</h3><ul class="righe">${b.invii.map(x => h`<li><div>${x.lettore}<br><small>${x.formato.toUpperCase()} · ${how(x.modo)} · ${day(x.quando.slice(0, 10))}</small></div>${inside.is ? '' : h`<button type="button" class="b q ico" data-invio="${x.id}" aria-label="${t('Togli dall’elenco')}: ${x.lettore}" title="${t('Togli dall’elenco')}">${icon('x')}</button>`}</li>`)}</ul></div>` : '';
 
@@ -13,7 +15,7 @@ async function sendDialog(b, redraw) {
   const said = r => `${r.nome} · ${how(r.modo)} · ${r.converti ? t('{a} convertito in {b} con Calibre', { a: r.file.formato.toUpperCase(), b: r.converti.toUpperCase() }) : r.file.formato.toUpperCase()}`;
   const set = h`<a href="#/dispositivi">${t('Imposta i lettori')}</a>`, leave = d => $$('a', d).forEach(a => { a.onclick = () => d.close(); });
   if (!can.length) {
-    return void await ask({ title: t('Invia a un lettore'), ok: t('Chiudi'), ready: leave, submit: () => {}, body: h`<p>${lettori.length ? t('Nessun file dell’elemento è in un formato adatto a questi lettori. Con Calibre installato il file viene convertito.') : t('Nessun lettore collegato. Collega il lettore con il cavo e sbloccalo, oppure aggiungi il suo indirizzo di posta.')}</p>${lettori.map(r => h`<p><b>${r.nome}</b><br><small>${t('Formati ammessi: {f}', { f: names(r.formati) })}</small></p>`)}<p>${set}</p>` });
+    return void await ask({ title: t('Invia a un lettore'), ok: t('Chiudi'), ready: d => { leave(d); only(d); }, submit: () => {}, body: h`<p>${lettori.length ? t('Nessun file dell’elemento è in un formato adatto a questi lettori. Con Calibre installato il file viene convertito.') : t('Nessun lettore collegato. Collega il lettore con il cavo e sbloccalo, oppure aggiungi il suo indirizzo di posta.')}</p>${lettori.map(r => h`<p><b>${r.nome}</b><br><small>${t('Formati ammessi: {f}', { f: names(r.formati) })}</small></p>`)}<p>${set}</p>` });
   }
   let got;
   await ask({
@@ -30,6 +32,16 @@ export function wireSend(el, b, redraw) {
   $$('[data-invio]', el).forEach(x => { x.onclick = () => api('DELETE', `/books/${b.id}/send/${x.dataset.invio}`).then(redraw, fail); });
 }
 
+/** Who has a key, when it was last used, and the button that takes it back. */
+const keys = l => l.length ? h`<ul class="righe">${l.map(a => h`<li><div><b>${a.nome}</b><br><small>${a.visto ? t('Ultima visita: {d}', { d: moment(a.visto) }) : t('Mai usato')}</small></div><button type="button" class="b" data-revoca="${a.id}" aria-label="${t('Revoca')}: ${a.nome}">${t('Revoca')}</button></li>`)}</ul>` : '';
+const needsHome = s => s.rete ? '' : h`<p class="avviso">${t('Funziona con la rete di casa accesa.')} <a href="#/impostazioni">${t('Apri le impostazioni')}</a></p>`;
+const catalogue = s => { const l = s.accessi.filter(a => a.tipo === 'opds'); return h`<section class="sez" id="opds"><h2>${t('Catalogo OPDS')}</h2><p>${t('KOReader, Thorium, Moon+ Reader e gli altri programmi che leggono un catalogo OPDS trovano i libri digitali per titolo, autore, collana, tag, raccolta e scaffale, e li scaricano. Il catalogo è spento finché non esiste un accesso.')}</p>
+      ${needsHome(s)}${l.length && s.rete ? h`<p>${t('Indirizzo:')} ${s.indirizzi.map((u, i) => h`${i ? ', ' : ''}<b class="indirizzo">${u}/opds</b>`)}</p>` : ''}${keys(l)}
+      <form id="opds-nuovo" class="griglia" novalidate>${field('nome', t('Nome del programma o del dispositivo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}<div class="azioni"><button class="b">${t('Crea un accesso')}</button></div></form>
+      <p><small>${t('Un accesso vede tutti i libri con un file EPUB, PDF, MOBI, AZW3, CBZ o FB2 senza DRM, anche se i file sono chiusi agli altri dispositivi di casa. Sulla rete i dati passano in chiaro.')}</small></p></section>`; };
+/** The key is told once: whoever loses it makes another. */
+const told = (s, name) => ask({ title: t('Accesso per {n}', { n: name }), ok: t('Chiudi'), submit: () => {}, ready: only, body: h`<p>${t('Dati da scrivere nel programma di lettura:')}</p><ul class="righe"><li><div><small>${t('Indirizzo')}</small><br>${s.indirizzi.length ? s.indirizzi.map((u, i) => h`${i ? h`<br>` : ''}<b class="indirizzo">${u}/opds</b>`) : t('Questo computer non è collegato a una rete di casa.')}</div></li><li><div><small>${t('Nome utente')}</small><br><b class="indirizzo">pinakes</b></div></li><li><div><small>${t('Password')}</small><br><b class="indirizzo" id="chiave">${s.chiave}</b></div></li></ul><p>${t('La password non viene mostrata di nuovo. Se si perde, revoca l’accesso e creane un altro.')}</p>` });
+
 /** The page of the readers: those on a cable, those with an address, and the server the mail goes out from. */
 export async function devices(el) {
   const s = await get('/ereaders'), m = s.server;
@@ -44,7 +56,8 @@ export async function devices(el) {
       <form id="nuovo" class="griglia" novalidate>${field('nome', t('Nome del lettore'), '', { attrs: 'autocomplete="off"' })}${field('indirizzo', t('Indirizzo del lettore'), '', { type: 'email', attrs: 'autocomplete="off"' })}${field('formato', t('Formato preferito'), 'epub', { options: FORMATS, help: t('Un indirizzo Kindle riceve EPUB o PDF.') })}<div class="azioni"><button class="b">${t('Aggiungi')}</button></div></form></section>
     <section class="sez" id="smtp"><h2>${t('Server della posta')}</h2><p>${t('I messaggi partono dal tuo indirizzo. I dati si trovano nelle istruzioni del tuo servizio di posta, alla voce SMTP. Restano su questo computer e non entrano nelle copie.')}</p>
       <form id="server" class="griglia" novalidate>${field('server', t('Server'), m.server, { ph: 'smtp.example.com', attrs: 'autocomplete="off" spellcheck="false"' })}${field('porta', t('Porta'), m.porta, { attrs: 'inputmode="numeric" autocomplete="off"' })}${field('mittente', t('Indirizzo del mittente'), m.mittente, { type: 'email', attrs: 'autocomplete="off"' })}${field('utente', t('Nome utente'), m.utente, { attrs: 'autocomplete="off" spellcheck="false"' })}${field('password', t('Password'), '', { type: 'password', ph: m.password ? t('Salvata') : '', attrs: 'autocomplete="new-password"' })}
-        <div class="azioni"><button class="b p">${t('Salva')}</button>${m.server ? h`<button type="button" class="b" id="prova">${t('Prova la connessione')}</button><button type="button" class="b" id="via-server">${t('Togli')}</button>` : ''}</div></form></section>`);
+        <div class="azioni"><button class="b p">${t('Salva')}</button>${m.server ? h`<button type="button" class="b" id="prova">${t('Prova la connessione')}</button><button type="button" class="b" id="via-server">${t('Togli')}</button>` : ''}</div></form></section>
+    ${catalogue(s)}`);
   $('#aggiorna', el).onclick = () => again().catch(fail);
   $('#cartella', el)?.addEventListener('click', async () => {
     if (!native) return void (await ask({ title: t('Cartella del lettore'), body: field('cartella', t('Cartella'), ''), submit: v => api('PUT', '/ereaders/folder', v) }) && again().catch(fail));
@@ -55,6 +68,12 @@ export async function devices(el) {
   const sender = (id, verb, to) => { const f = $(id, el); f.onsubmit = async e => { e.preventDefault(); try { await api(verb, to, Object.fromEntries(new FormData(f))); toast(t('Salvato.')); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); } }; };
   sender('#nuovo', 'POST', '/ereaders/mail');
   sender('#server', 'PUT', '/ereaders/server');
+  $('#opds-nuovo', el).onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, nome = f.elements.nome.value;
+    try { const v = await api('POST', '/ereaders/access', { nome }); await told(v, nome); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); }
+  };
+  $$('[data-revoca]', el).forEach(x => { x.onclick = async () => { if (await sure(t('Revocare l’accesso?'), t('Il dispositivo non trova più la biblioteca finché non riceve un nuovo accesso. I libri già scaricati restano dove sono.'), t('Revoca'))) done(api('DELETE', '/ereaders/access/' + x.dataset.revoca)); }; });
   $('#prova', el)?.addEventListener('click', async e => { const x = e.currentTarget; x.disabled = true; try { await api('POST', '/ereaders/server/test'); toast(t('Il server risponde e accetta i dati.')); } catch (y) { fail(y); } x.disabled = false; });
   $('#via-server', el)?.addEventListener('click', async () => { if (await sure(t('Togliere il server della posta?'), t('Anche la password salvata viene eliminata.'), t('Togli'))) done(api('PUT', '/ereaders/server', { server: '' })); });
 }

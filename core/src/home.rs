@@ -1,6 +1,6 @@
 //! The library on the phones and tablets at home. Shut until the person opens it, and then only for the local network:
 //! who comes in looks at things, and changes them only from a device that was allowed to.
-use crate::{archives, db, App, Error, Reply, Req, Res};
+use crate::{archives, db, doors, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
 use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
@@ -36,15 +36,15 @@ struct Door { port: u16, shut: Arc<AtomicBool> }
 struct Invite { code: String, manages: bool, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
-fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
-fn random<const N: usize>() -> Res<[u8; N]> {
+pub(crate) fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub(crate) fn random<const N: usize>() -> Res<[u8; N]> {
     let mut b = [0; N];
     getrandom::fill(&mut b).map_err(|e| Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": e.to_string() })))?;
     Ok(b)
 }
-fn digest(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
-fn same(a: &str, b: &str) -> bool { a.as_bytes().ct_eq(b.as_bytes()).into() }
-fn now() -> String { chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string() }
+pub(crate) fn digest(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
+pub(crate) fn same(a: &str, b: &str) -> bool { a.as_bytes().ct_eq(b.as_bytes()).into() }
+pub(crate) fn now() -> String { chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string() }
 
 fn seal(password: &str) -> Res<String> {
     let salt = hex(&random::<16>()?);
@@ -77,7 +77,7 @@ pub fn attach(app: &Arc<App>, files: Files) {
         if let Err(e) = open(app) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
     }
 }
-fn on(app: &App) -> bool { get(app, "rete_accesa") == "1" }
+pub(crate) fn on(app: &App) -> bool { get(app, "rete_accesa") == "1" }
 fn get(app: &App, k: &str) -> String { db::setting(&app.db(), k).ok().flatten().unwrap_or_default() }
 fn port(app: &App) -> u16 { get(app, "rete_porta").parse().unwrap_or(PORT) }
 
@@ -148,6 +148,8 @@ fn addresses() -> Vec<IpAddr> {
     all.dedup();
     all
 }
+/// The same as they are written, for a program that asks where the library is.
+pub(crate) fn roots(app: &App) -> Vec<String> { let port = port(app); addresses().iter().map(|i| format!("http://{i}:{port}")).collect() }
 fn devices(app: &App) -> Vec<Value> { serde_json::from_str(&get(app, "rete_dispositivi")).unwrap_or_default() }
 /// Reads the list and writes it back without letting go of the library, or two at the door would lose one another.
 fn change<T>(app: &App, f: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
@@ -178,8 +180,8 @@ fn qr(text: &str) -> Res<Value> {
     let d: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).filter(|(x, y)| q.get_module(*x, *y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
     Ok(json!({ "url": text, "lato": n, "disegno": d }))
 }
-fn name(s: &str) -> String { crate::text::collapse(s).chars().filter(|c| !c.is_control()).take(60).collect() }
-fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
+pub(crate) fn name(s: &str) -> String { crate::text::collapse(s).chars().filter(|c| !c.is_control()).take(60).collect() }
+pub(crate) fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
 
 pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
     match (m, path) {
@@ -253,9 +255,7 @@ fn kind_of(agent: &str) -> &'static str {
 /// The password, or the code of an invitation: gives the key the device keeps from now on.
 fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) -> Res<String> {
     let _one = lock(&app.home.busy);
-    if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) {
-        return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto."));
-    }
+    waits(app, from)?;
     let code = b["codice"].as_str().unwrap_or("");
     let manages = if !code.is_empty() {
         let mut i = lock(&app.home.invite);
@@ -268,11 +268,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
         (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some(false)
     };
     let Some(manages) = manages else {
-        let mut all = lock(&app.home.wrong);
-        all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
-        let w = all.entry(from).or_insert((0, Instant::now()));
-        w.0 += 1;
-        w.1 = Instant::now() + Duration::from_secs(60 << w.0.saturating_sub(5).min(4));
+        missed(app, from);
         return Err(Error::new(403, if code.is_empty() { "Password sbagliata." } else { "Questo codice non vale più: fanne un altro dal computer della biblioteca." }));
     };
     lock(&app.home.wrong).remove(&from);
@@ -291,6 +287,18 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
         Ok(())
     })?;
     Ok(key)
+}
+
+fn waits(app: &App, from: IpAddr) -> Res<()> {
+    if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) { return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto.")); }
+    Ok(())
+}
+fn missed(app: &App, from: IpAddr) {
+    let mut all = lock(&app.home.wrong);
+    all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
+    let w = all.entry(from).or_insert((0, Instant::now()));
+    w.0 += 1;
+    w.1 = Instant::now() + Duration::from_secs(60 << w.0.saturating_sub(5).min(4));
 }
 
 /// What nobody but its owner reads: private notes, money, and who has what.
@@ -466,7 +474,18 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
     let h = |k: &str| head.get(k).map(String::as_str).unwrap_or("");
     let mut out = if twice || !h("transfer-encoding").is_empty() { say(400, json!({ "error": "Dati non validi." })) }
         else if shut.load(Ordering::SeqCst) { return Ok(()) }
-        else if !meant(h("host"), port) || !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
+        else if !meant(h("host"), port) { error(Error::new(403, "Indirizzo non valido.")) }
+        // the e-readers, each with its key: see doors.rs. They are programs, and do not say where they come from
+        else if doors::mine(url) {
+            let origin = h("origin");
+            let who = if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
+                else { waits(app, from).and_then(|()| doors::known(app, from, h("authorization")).map_err(|e| { if e.status == 403 { missed(app, from); return Error::new(401, &e.msg); } e })) };
+            match who {
+                Err(e) => { let mut o = error(e); if o.status == 401 { o.more += "WWW-Authenticate: Basic realm=\"Pinakes\", charset=\"UTF-8\"\r\n"; } o }
+                Ok(_) => { slow.more(300); let _turn = lock(&app.home.pages); carried(doors::answer(app, Req::new(method, url, vec![])), false) }
+            }
+        }
+        else if !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
         else if url.starts_with("/api/") {
             let guest = known(app, h("cookie"), from);
             let len: u64 = h("content-length").parse().unwrap_or(0);
@@ -526,8 +545,13 @@ fn reply(app: &App, from: IpAddr, agent: &str, guest: Option<Guest>, r: Req) -> 
         return say(200, json!({}));
     }
     let still = r.path.starts_with("/api/covers/") && !r.q("v").is_empty();
-    match answer(app, &g, r) {
+    carried(answer(app, &g, r), still)
+}
+/// An answer on its way out. `still`: it will never be another. Without a name it is a page, not a file to save.
+fn carried(r: Reply, still: bool) -> Out {
+    match r {
         Reply::Json(s, v) => say(s, v),
+        Reply::File { name, mime, bytes } if name.is_empty() => Out { status: 200, mime, bytes, disk: None, more: "Cache-Control: no-store\r\n".into() },
         r => {
             let (name, mime, bytes, disk) = match r { Reply::File { name, mime, bytes } => (name, mime, bytes, None), Reply::Disk { name, mime, path } => (name, mime, vec![], Some(path)), Reply::Json(..) => return error(gone()) };
             let plain: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();

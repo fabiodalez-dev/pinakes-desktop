@@ -62,3 +62,29 @@ test('an address and a mail server are set, tried and used', async ({ app }) => 
   await expect(app.locator('#invii')).not.toContainText('Kindle di casa');
   server.close();
 });
+
+test('a reading program gets a key, finds the book and is sent away', async ({ app, lib }, info) => {
+  await app.open('/dispositivi');
+  await expect(app.locator('#opds')).toContainText('Funziona con la rete di casa accesa.');
+  const port = 8760 + info.parallelIndex;
+  await lib.api('PUT', '/net', { porta: port }); await lib.api('PUT', '/net', { accesa: true });
+  await app.open('/dispositivi');
+  await app.getByRole('button', { name: 'Crea un accesso' }).click();
+  await app.toast('Scrivi il nome.');
+  await app.getByLabel('Nome del programma o del dispositivo').fill('KOReader');
+  await app.getByRole('button', { name: 'Crea un accesso' }).click();
+  await expect(app.locator('dialog h2')).toHaveText('Accesso per KOReader');
+  const key = await app.locator('#chiave').textContent();
+  await app.locator('dialog').getByRole('button', { name: 'Chiudi' }).click();
+  await expect(app.locator('#opds li')).toContainText('Mai usato');
+  await expect(app.locator('main')).not.toContainText(key);
+  const ask = () => fetch(`http://127.0.0.1:${port}/opds/recent`, { headers: { authorization: 'Basic ' + btoa('pinakes:' + key) } });
+  expect(await (await ask()).text()).toContain('Le avventure di Pinocchio');
+  await app.open('/dispositivi');
+  await expect(app.locator('#opds li')).toContainText('Ultima visita');
+  await app.getByRole('button', { name: 'Revoca: KOReader' }).click();
+  await app.locator('dialog').getByRole('button', { name: 'Revoca' }).click();
+  await expect(app.locator('#opds li')).toHaveCount(0);
+  expect((await ask()).status).toBe(404);
+  await lib.api('PUT', '/net', { accesa: false });
+});

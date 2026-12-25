@@ -519,7 +519,7 @@ body.leggi{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .scelta{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);box-shadow:var(--over);z-index:2}.scelta .colore{width:32px;height:32px;border-radius:50%;border:1px solid rgb(0 0 0/.25);padding:0;cursor:pointer}
 .leggio .vuoto{grid-column:1/-1;grid-row:1/-1}
 @media(max-width:900px){.leggio>header{flex-wrap:wrap;padding:4px 6px;gap:0}.leggio>header .azioni{order:3;flex:1 0 100%;justify-content:space-between}.leggio h1{text-align:left;padding-right:12px}.leggio>aside{grid-column:1/-1;width:auto;border:0;z-index:1}.scelta{bottom:84px;max-width:96%}}
-.sez>p+form.griglia,.sez>p+.azioni{margin-top:14px}
+.sez>p+form.griglia,.sez>ul+form.griglia,.sez>form+p,.sez>p+.righe,.sez>p+p,.sez>p+.azioni{margin-top:14px}
 /* a book under correction: what is written beside what comes out of it */
 .officina{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:24px}.officina>div{min-width:0}.officina .f+.f{margin-top:14px}#sorgente{height:min(62vh,640px);font:calc(13px*var(--t))/1.6 ui-monospace,Menlo,Consolas,monospace;tab-size:2}.officina h2{font-size:calc(15px*var(--t));margin:0 0 6px}.bozza{height:min(calc(62vh + 100px),740px);border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;color:#1b1720}.bozza iframe{display:block;width:100%;height:100%;border:0}.bozza>p{padding:16px}#voci li{align-items:center}#voci li>input{flex:1 1 200px;min-width:0;width:auto}
 /* what is being listened to stays at the bottom of every page */
