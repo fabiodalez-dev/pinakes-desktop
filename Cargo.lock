@@ -3310,6 +3310,7 @@ dependencies = [
  "quick-xml 0.38.4",
  "regex",
  "rusqlite",
+ "rustls",
  "rxing",
  "serde",
  "serde_json",
@@ -3321,6 +3322,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "url",
+ "webpki-roots",
  "zip",
 ]
 
@@ -3815,6 +3817,7 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",

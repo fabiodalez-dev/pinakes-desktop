@@ -297,7 +297,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "percorso", "segno_id", "digitale_id", "da_file",
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
@@ -350,11 +350,11 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle(r); }
-        (_, ["net" | "program" | "folders" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
+        (_, ["net" | "program" | "ereaders" | "folders" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // the programs of this computer are started only from it
-        (_, ["digital", _, "convert" | "editor", ..]) => return no(),
+        (_, ["digital", _, "convert" | "editor", ..] | ["books", _, "send", ..]) => return no(),
         _ => {}
     }
     if g.manages {

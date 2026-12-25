@@ -10,6 +10,7 @@ use std::io::Write;
 /// The tables that do not go in the file, each with the reason. A new table is in the file unless it is written here.
 pub const LEFT_OUT: &[(&str, &str)] = &[("digitali", "books and recordings weigh too much for one JSON file, and a row without its file is of no use: they go in the backup"),
     ("seguiti", "what was seen in the folders of this computer: it is seen again wherever they are"),
+    ("invii", "where those files were sent: it says something only beside them"),
     ("segni", "places inside those files: the words highlighted and the notes are in the diary, which is here")];
 /// What is worked out again from the rest: (table, column), `*` for any table.
 pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("autori", "chiave"), ("persone", "chiave"),

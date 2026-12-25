@@ -8,7 +8,7 @@ const test = base.extend({
   lib: [async ({ browser }, use, info) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinakes-e2e-')), port = +(process.env.E2E_PORT || 8420) + info.parallelIndex;
     const exe = path.join(ROOT, 'target', process.env.PROFILE || 'debug', 'pinakes-devserver' + (process.platform === 'win32' ? '.exe' : ''));
-    const p = spawn(exe, [port, dir, path.join(ROOT, 'ui')], { env: { ...process.env, PINAKES_CALIBRE: '/nessuno', PINAKES_FIXTURES: path.join(ROOT, 'core/tests/fixtures') } });
+    const p = spawn(exe, [port, dir, path.join(ROOT, 'ui')], { env: { ...process.env, PINAKES_CALIBRE: '/nessuno', PINAKES_DISKS: path.join(dir, 'dischi'), PINAKES_FIXTURES: path.join(ROOT, 'core/tests/fixtures') } });
     await new Promise((ok, no) => { p.stdout.on('data', d => /ready/.test(d) && ok()); p.stderr.on('data', d => no(new Error(String(d)))); p.on('exit', c => no(new Error('devserver ' + c))); });
     const url = `http://127.0.0.1:${port}/`;
     const api = async (method, p, body) => { const r = await fetch(url + 'api' + p, { method, body: body && JSON.stringify(body) }); const v = await r.json(); if (!r.ok) throw new Error(`${method} ${p}: ${JSON.stringify(v)}`); return v; };

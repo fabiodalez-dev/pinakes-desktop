@@ -107,7 +107,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     let owned = all().any(|b| b["is_desiderata"] == 0);
     for o in &others {
         let id = o["id"].as_i64();
-        for t in ["prestiti", "letture", "sedute", "appunti", "foto", "allegati", "digitali"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        for t in ["prestiti", "letture", "sedute", "appunti", "foto", "allegati", "digitali", "invii"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
         // the votes are of the film: they follow it only when both are the same one
         if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
             c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;

@@ -27,7 +27,7 @@ fn usual() -> Vec<PathBuf> {
 fn within(p: &Path) -> Option<PathBuf> {
     [p.to_path_buf(), p.join("Contents/MacOS"), p.join("calibre.app/Contents/MacOS"), p.parent()?.to_path_buf()].into_iter().find(|d| d.join(format!("ebook-convert{EXE}")).is_file())
 }
-fn found(app: &App) -> Res<Option<PathBuf>> {
+pub fn found(app: &App) -> Res<Option<PathBuf>> {
     let own = db::setting(&app.db(), PLACE)?.map(PathBuf::from);
     // the tests say where to look, or they would find the one of who runs them
     let list = own.into_iter().chain(match std::env::var_os("PINAKES_CALIBRE") { Some(p) => vec![p.into()], None => usual() });

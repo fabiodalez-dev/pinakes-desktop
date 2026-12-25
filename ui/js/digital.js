@@ -1,7 +1,8 @@
 // The files one reads or listens to: with an item, copied into the library or left where they are.
 import { complete } from './books.js';
 import { listen, resume } from './player.js';
-import { $, $$, api, ask, call, checkbox, count, day, fail, field, h, icon, kindName, locale, native, put, save, sure, t, toast, upload } from './lib.js';
+import { sentTo, wireSend } from './ereaders.js';
+import { $, $$, api, ask, call, checkbox, count, day, fail, field, h, icon, inside, kindName, locale, native, put, save, sure, t, toast, upload } from './lib.js';
 
 /** What the program takes in: the endings, for the window that chooses. */
 export const KINDS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'cbz', 'cbr', 'fb2', 'mp3', 'm4b', 'm4a', 'ogg', 'flac', 'wav', 'aac'];
@@ -26,8 +27,8 @@ export const cannot = f => f.da_confermare ? t('Collegato in un’altra bibliote
 const goOn = b => { const v = (b.digitali ?? []).filter(f => f.ascolto), f = v.length > 1 && resume(b); return f ? h`<p class="riprendi"><button type="button" class="b p" data-riprendi="${f.id}">${icon('cuffie')}${v.some(x => x.fatto > 0) ? t('Riprendi l’ascolto') : t('Ascolta')}</button> <small>${f.nome}</small></p>` : ''; };
 export const files = (b, more) => h`${goOn(b)}<ul class="righe">${(b.digitali ?? []).map(f => h`<li data-file="${f.id}"><div><b>${f.nome}</b><br><small>${line(f)}</small>${f.percorso ? h`<br><small class="indirizzo">${f.percorso}</small>` : ''}${cannot(f) ? h`<br><small>${cannot(f)}</small>` : ''}</div><div class="azioni">${f.si_legge && !f.manca ? h`<a class="b" href="#/leggi/${f.id}" aria-label="${f.fatto > 0 ? t('Continua a leggere') : t('Leggi')}: ${f.nome}">${f.fatto > 0 ? t('Continua') : t('Leggi')}</a>` : ''}${f.ascolto && !f.manca && !f.da_confermare && !f.protetto ? h`<button type="button" class="b" data-dig="ascolta" aria-label="${f.fatto > 0 && f.fatto < 0.995 ? t('Continua ad ascoltare') : t('Ascolta')}: ${f.nome}">${f.fatto > 0 && f.fatto < 0.995 ? t('Continua') : t('Ascolta')}</button>` : ''}${native && !f.manca && !f.da_confermare ? h`<button type="button" class="b" data-dig="apri" aria-label="${t('Apri con un altro programma')}: ${f.nome}" title="${t('Apri con un altro programma')}">${t('Apri')}</button>` : ''}${f.manca || f.da_confermare ? '' : h`<button type="button" class="b ico" data-dig="salva" aria-label="${t('Salva una copia')}: ${f.nome}" title="${t('Salva una copia')}">${icon('file')}</button>`}${more?.(f) ?? ''}</div></li>`)}</ul>`;
 const tools = f => h`${native && f.collegato && (f.manca || f.da_confermare) ? h`<button type="button" class="b" data-dig="scegli" aria-label="${t('Scegli il file')}: ${f.nome}">${t('Scegli il file')}</button>` : ''}${f.collegato && !f.manca && !f.da_confermare ? h`<button type="button" class="b" data-dig="tieni" aria-label="${t('Copia nella biblioteca')}: ${f.nome}">${t('Copia nella biblioteca')}</button>` : ''}${f.manca || f.da_confermare ? '' : h`<a class="b" href="#/libro/${f.libro_id}/file/${f.id}" aria-label="${t('Dati e strumenti')}: ${f.nome}">${t('Dati e strumenti')}</a>`}<button type="button" class="b ico" data-dig="nome" aria-label="${t('Cambia nome')}: ${f.nome}" title="${t('Cambia nome')}">${icon('matita')}</button><button type="button" class="b ico" data-dig="togli" aria-label="${t('Togli')}: ${f.nome}" title="${t('Togli')}">${icon('cestino')}</button>`;
-export const digitalSection = b => h`<section class="blocco" id="digitali"><div class="testa"><h2>${t('File da leggere e ascoltare')}</h2><div class="azioni">${native ? h`<button type="button" class="b" id="copia-file">${icon('piu')}${t('Aggiungi un file')}</button><button type="button" class="b q" id="collega-file">${t('Collega senza copiare')}</button>` : h`<label class="b">${icon('piu')}${t('Aggiungi un file')}<input type="file" class="sr" multiple accept="${ACCEPT}"></label>`}</div></div>
-  ${b.digitali.length ? files(b, tools) : h`<p>${t('Nessun file. Formati: EPUB, PDF, MOBI, AZW3, CBZ, CBR, FB2 e audio.')}</p>`}<p role="status" id="arrivo"></p></section>`;
+export const digitalSection = b => h`<section class="blocco" id="digitali"><div class="testa"><h2>${t('File da leggere e ascoltare')}</h2><div class="azioni">${native ? h`<button type="button" class="b" id="copia-file">${icon('piu')}${t('Aggiungi un file')}</button><button type="button" class="b q" id="collega-file">${t('Collega senza copiare')}</button>` : h`<label class="b">${icon('piu')}${t('Aggiungi un file')}<input type="file" class="sr" multiple accept="${ACCEPT}"></label>`}${!inside.is && b.digitali.some(f => !f.ascolto) ? h`<button type="button" class="b" id="invia">${t('Invia a un lettore')}</button>` : ''}</div></div>
+  ${b.digitali.length ? files(b, tools) : h`<p>${t('Nessun file. Formati: EPUB, PDF, MOBI, AZW3, CBZ, CBR, FB2 e audio.')}</p>`}${sentTo(b)}<p role="status" id="arrivo"></p></section>`;
 
 export function wireDigital(el, b, redraw) {
   const act = {
@@ -48,6 +49,7 @@ export function wireDigital(el, b, redraw) {
   if (redraw) { const heard = () => { if (!el.isConnected) removeEventListener('ascolto', heard); else if (!$('dialog[open]')) redraw(); }; addEventListener('ascolto', heard); }
   const box = $('#digitali', el);
   if (!box) return;
+  wireSend(box, b, redraw);
   const bring = async (list, name, one) => {
     const wrong = [], at = $('#arrivo', box); let n = 0;
     for (const f of list) { try { await one(f, p => { at.textContent = t('Copia in corso: {n}', { n: name(f) }) + (p ? ' ' + percent(p) : ''); }); n++; } catch (x) { wrong.push(`${name(f)}: ${x.message}`); } }

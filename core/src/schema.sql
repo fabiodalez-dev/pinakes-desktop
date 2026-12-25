@@ -178,6 +178,12 @@ CREATE TABLE digitali (
 );
 CREATE INDEX digitali_libro ON digitali(libro_id);
 CREATE INDEX digitali_impronta ON digitali(impronta);
+-- Where a file of an item was sent, and how: with a cable or by e-mail.
+CREATE TABLE invii (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE, lettore TEXT NOT NULL,
+  modo TEXT NOT NULL CHECK (modo IN ('cavo','posta')), formato TEXT NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX invii_libro ON invii(libro_id);
 -- The files seen in the folders one follows: those not in the library are proposed, unless they were set aside.
 CREATE TABLE seguiti (
   percorso TEXT PRIMARY KEY, dimensione INTEGER NOT NULL, modificato INTEGER NOT NULL, impronta TEXT NOT NULL,

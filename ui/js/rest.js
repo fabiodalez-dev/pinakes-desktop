@@ -307,6 +307,7 @@ export async function settings(el) {
       ${switches((s.servizi_spenti || '').split(','))}</fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco" id="rete"></section>
+    <section class="blocco"><h2>${t('Lettori e dispositivi')}</h2><p>${t('I libri digitali su Kindle, Kobo e altri lettori, con il cavo o per posta.')}</p><br><a class="b" href="#/dispositivi">${icon('libri')}${t('Apri lettori e dispositivi')}</a></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
     ${credits()}
