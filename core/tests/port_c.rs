@@ -681,6 +681,15 @@ fn a_copy_that_is_not_one_changes_nothing() {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(good)).unwrap();
     let mut db = vec![];
     std::io::Read::read_to_end(&mut z.by_name("biblioteca.db").unwrap(), &mut db).unwrap();
+    // two books name the two pictures: one is a picture, the other is not
+    let f = l.1.join("prova.db");
+    std::fs::write(&f, &db).unwrap();
+    {
+        let c = rusqlite::Connection::open(&f).unwrap();
+        c.execute("UPDATE libri SET copertina = 'ok-1.png'", []).unwrap();
+        c.execute("INSERT INTO libri (titolo, copertina) VALUES ('Finta', 'finta.png'), ('Fuori', '../sopra.png')", []).unwrap();
+    }
+    let db = std::fs::read(&f).unwrap();
     let (s, _) = l.send("/api/restore", &zip(&[("biblioteca.db", &db), ("copertine/../fuori.png", PNG), ("../sopra.png", PNG), ("copertine/ok-1.png", PNG), ("copertine/finta.png", b"<script>")]));
     assert_eq!(s, 200);
     assert!(l.1.join("copertine/ok-1.png").exists() && !l.1.join("fuori.png").exists() && !l.1.parent().unwrap().join("sopra.png").exists() && !l.1.join("copertine/finta.png").exists());

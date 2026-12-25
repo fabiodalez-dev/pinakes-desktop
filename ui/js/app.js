@@ -1,9 +1,10 @@
 import { $, $$, api, by, count, cover, day, fail, get, h, icon, put, setLocale, shelf, statesOf, t, toast, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
+import { catalogue } from './catalogue.js';
 
 const MENU = () => [
-  ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
+  ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/catalogo', 'griglia', t('Catalogo'), t('Tutto, a tutta pagina')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
   ['/archivio', 'gente', t('Archivio'), t('Autori, editori, generi, collane')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
   ['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, servizi, cestino')],
@@ -21,7 +22,7 @@ export async function late() {
 }
 
 /** The kinds of item: name, icon, where to add one, and the words for "done" and "to do". */
-const KINDS = () => ({
+export const KINDS = () => ({
   '': [t('Tutto'), 'griglia', t('Aggiungi un libro'), t('letti'), t('da leggere')], libro: [t('Libri'), 'libri', t('Aggiungi un libro'), t('letti'), t('da leggere')],
   disco: [t('Dischi'), 'disco', t('Aggiungi un disco'), t('ascoltati'), t('da ascoltare')], dvd: [t('Film'), 'film', t('Aggiungi un film'), t('visti'), t('da vedere')],
   audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), t('ascoltati'), t('da ascoltare')], altro: [t('Altro'), 'scatola', t('Aggiungi'), t('letti'), t('da leggere')],
@@ -97,7 +98,7 @@ async function home(el, _m, q) {
 }
 
 const ROUTES = [
-  [/^\/$/, home], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/catalogo$/, catalogue], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
 ];
 let here = null, shown = 0;
@@ -124,8 +125,9 @@ export async function render() {
   }
   if (me !== shown) return;
   const top = $('#main').scrollTop;
+  document.body.classList.toggle('pieno', path === '/catalogo');
   $('#main').replaceChildren(el);
-  $('#main').scrollTop = same ? top : 0;
+  $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';
   if (!same) { ($('[autofocus]', el) ?? $('#main')).focus({ preventScroll: true }); }
   late().catch(() => {});

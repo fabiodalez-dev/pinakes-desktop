@@ -354,3 +354,36 @@ fn the_overview_counts_by_kind_and_every_choice_leads_somewhere() {
     }
     assert_eq!(l.get("/api/overview?stato=abbandonato")["totali"]["libri"], 0);
 }
+
+#[test]
+fn a_long_filter_gives_its_choices_with_their_figures() {
+    let l = lib();
+    let g = |n: &str, p: Value| l.post("/api/genres", json!({ "nome": n, "parent_id": p }))["id"].clone();
+    let root = g("Radice", Value::Null);
+    let leaf = g("Foglia", root.clone());
+    let by = |n: &str| json!([{ "nome": n, "ruolo": "principale" }]);
+    l.book(json!({ "titolo": "Uno", "genere_id": leaf, "autori": by("Élise Ährlich"), "editori": ["Sellerio"], "collana": "La memoria" }));
+    l.book(json!({ "titolo": "Due", "genere_id": root, "autori": by("Élise Ährlich"), "editori": ["Adelphi"], "stato_lettura": "letto" }));
+    l.book(json!({ "titolo": "Tre", "autori": by("Zeno Rossi"), "editori": ["Adelphi"], "stato_lettura": "letto" }));
+    l.book(json!({ "titolo": "Un desiderio", "is_desiderata": 1, "autori": by("Zeno Rossi") }));
+    let of = |k: &str, q: &str| -> Vec<(String, i64)> { l.get(&format!("/api/overview/{k}?{q}"))["items"].as_array().unwrap().iter().map(|x| (x["nome"].as_str().unwrap().into(), x["n"].as_i64().unwrap())).collect() };
+    let v = |x: &[(&str, i64)]| x.iter().map(|(a, b)| (a.to_string(), *b)).collect::<Vec<_>>();
+    assert_eq!(of("autore", ""), v(&[("Élise Ährlich", 2), ("Zeno Rossi", 1)]), "a wish counts for nobody");
+    assert_eq!(of("autore", "nome=elise"), v(&[("Élise Ährlich", 2)]), "whatever the accents");
+    assert_eq!(of("editore", "stato=letto"), v(&[("Adelphi", 2)]));
+    assert_eq!(of("collana", ""), v(&[("La memoria", 1)]));
+    assert_eq!(of("genere", ""), v(&[("Radice", 2), ("Foglia", 1)]), "a genre counts what is under it");
+    assert_eq!(l.get("/api/overview/genere?nome=foglia")["items"][0]["sopra"], "Radice › ");
+    // what is counted is what the list finds, and a choice does not narrow its own list
+    for k in ["autore", "editore", "collana", "genere"] {
+        let one = l.get(&format!("/api/overview/{k}"))["items"].clone();
+        for x in one.as_array().unwrap() {
+            assert_eq!(l.get(&format!("/api/books?desiderata=0&{k}={}", x["id"]))["total"], x["n"]);
+            assert_eq!(l.get(&format!("/api/overview/{k}?{k}={}", x["id"]))["items"], one);
+        }
+    }
+    assert_eq!(l.no("GET", "/api/overview/altro", Value::Null).0, 404);
+    for i in 0..70 { l.book(json!({ "titolo": format!("Libro {i}"), "autori": by(&format!("Autore numero{i}")) })); }
+    let many = l.get("/api/overview/autore");
+    assert_eq!((many["items"].as_array().unwrap().len(), many["total"].clone()), (60, json!(72)));
+}

@@ -9,13 +9,12 @@ fn copies_of(l: &Lib) -> Vec<(String, String, i64)> {
     l.get("/api/copies")["items"].as_array().unwrap().iter().map(|x| (x["motivo"].as_str().unwrap().into(), x["nome"].as_str().unwrap().into(), x["libri"].as_i64().unwrap_or(-1))).collect()
 }
 fn reasons(l: &Lib) -> Vec<String> { copies_of(l).into_iter().map(|x| x.0).collect() }
-/// Closes the library and opens it again, as on another day.
+/// Closes the library and opens it again, as on another day. It opens in a folder beside the first:
+/// Windows empties the old one only when its file is closed.
 fn again(l: Lib) -> Lib {
-    let dir = l.1.clone();
-    let kept = dir.with_extension("ferma");
-    std::fs::rename(&dir, &kept).unwrap_or_else(|_| copy(&dir, &kept));
+    let dir = l.1.with_file_name(format!("{}-poi", l.1.file_name().unwrap().to_string_lossy()));
+    std::fs::rename(&l.1, &dir).unwrap_or_else(|_| copy(&l.1, &dir));
     drop(l);
-    std::fs::rename(&kept, &dir).unwrap();
     Lib(App::with(&dir, Box::new(pinakes_core::scrape::Recorded(fixtures()))).unwrap(), dir)
 }
 // an open file keeps its folder in place on Windows
@@ -127,6 +126,30 @@ fn a_copy_keeps_the_covers_it_names() {
     std::fs::write(l.1.join("copertine/98-1.png"), PNG).unwrap();
     l.send("/api/import?esegui=1", b"titolo\nTre\n");
     assert!(!old.exists() && l.1.join("copertine/98-1.png").exists());
+}
+
+#[test]
+fn a_restore_unpacks_no_more_than_the_library_needs() {
+    use std::io::{Cursor, Write};
+    let l = lib();
+    let ids: Vec<i64> = (0..3).map(|i| { let id = l.book(json!({ "titolo": format!("Libro {i}") })); l.send(&format!("/api/books/{id}/cover"), PNG); id }).collect();
+    let f = l.1.join("copia.zip");
+    exchange::backup_to(&l.0, &f).unwrap();
+    // the same file with a picture no book names
+    let mut z = zip::ZipWriter::new_append(Cursor::new(std::fs::read(&f).unwrap())).unwrap();
+    z.start_file("copertine/77-1.png", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(PNG).unwrap();
+    let more = z.finish().unwrap().into_inner();
+    let to = lib();
+    let covers = |l: &Lib| std::fs::read_dir(l.1.join("copertine")).unwrap().count();
+    let db = { let mut z = zip::ZipArchive::new(Cursor::new(&more)).unwrap(); let n = z.by_name("biblioteca.db").unwrap().size(); n };
+    // each picture is small, all of them together are too much: nothing is left behind
+    let e = exchange::restore_within(&to.0, Cursor::new(&more), db + PNG.len() as u64 * 2).unwrap_err();
+    assert_eq!((e.status, covers(&to)), (413, 0));
+    assert_eq!(to.get("/api/books")["total"], 0);
+    exchange::restore_within(&to.0, Cursor::new(&more), db + PNG.len() as u64 * 3).unwrap();
+    assert_eq!(covers(&to), 3, "the picture no book names stays in the file");
+    for id in ids { assert_eq!(to.file(&format!("/api/covers/{id}")), PNG); }
 }
 
 #[test]

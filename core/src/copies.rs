@@ -96,6 +96,13 @@ fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     Ok(())
 }
 
+/// The pictures the books of a library name.
+pub fn covers_of(c: &Connection) -> Res<HashSet<String>> {
+    let mut v = HashSet::new();
+    covers(c, &mut v)?;
+    Ok(v)
+}
+
 /// The pictures the copies name. It fails if one of them cannot be read.
 pub fn named(app: &App) -> Res<HashSet<String>> {
     let mut v = HashSet::new();

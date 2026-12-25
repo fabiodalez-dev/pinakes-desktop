@@ -733,7 +733,10 @@ pub fn verify(app: &App, file: &Path) -> Res<()> {
 }
 
 /// Replaces the whole library with a backup. A copy of what is here now is made first.
-pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> {
+pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> { restore_within(app, from, LIMIT) }
+
+/// `limit`: how much the whole file may become once unpacked, library and covers together.
+pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Value> {
     let _one = app.files();
     let bad = |_| Error::new(422, "Il file non è una copia di sicurezza di Pinakes Desktop.");
     let big = || Error::new(413, "Il file è troppo grande.");
@@ -741,18 +744,23 @@ pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> {
     let tmp = Temp(app.dir.join("ripristino.tmp"));
     let mut wrote: Vec<std::path::PathBuf> = vec![];
     let done = (|| -> Res<Value> {
-        let n = std::io::copy(&mut z.by_name(DB_NAME).map_err(bad)?.take(LIMIT + 1), &mut std::fs::File::create(&tmp.0)?)?;
-        if n > LIMIT { return Err(big()); }
+        let n = std::io::copy(&mut z.by_name(DB_NAME).map_err(bad)?.take(limit + 1), &mut std::fs::File::create(&tmp.0)?)?;
+        if n > limit { return Err(big()); }
+        let mut left = limit - n;
         let src = db::open_existing(&tmp.0)?;
         // a file made by others must not point outside the folder of the covers
         for b in catalog::rows(&src, "SELECT id, copertina FROM libri WHERE copertina IS NOT NULL", &[])? {
             if !b["copertina"].as_str().is_some_and(safe_name) { src.execute("UPDATE libri SET copertina = NULL WHERE id = ?", [b["id"].as_i64()])?; }
         }
-        let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| safe_name(n)).map(String::from).collect();
+        // only the covers a book names: whatever else the file carries stays in it
+        let named = copies::covers_of(&src)?;
+        let names: Vec<String> = z.file_names().filter_map(|n| n.strip_prefix("copertine/")).filter(|n| named.contains(*n)).map(String::from).collect();
         for n in names {
+            let most = COVER.min(left);
             let mut img = vec![];
-            z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(COVER + 1).read_to_end(&mut img)?;
-            if img.len() as u64 > COVER { return Err(big()); }
+            z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(most + 1).read_to_end(&mut img)?;
+            if img.len() as u64 > most { return Err(big()); }
+            left -= img.len() as u64;
             let to = app.dir.join("copertine").join(n);
             // the name of a picture is never used twice: one already here is the same
             if crate::scrape::image_kind(&img).is_some() && !to.exists() {

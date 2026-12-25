@@ -861,6 +861,29 @@ pub fn stats(c: &Connection, year: i32) -> Res<Value> {
     }))
 }
 
+/// One filter of the catalogue: its choices and how many items each would give with the other filters as they
+/// are. `nome` narrows a long list; at most sixty answer, the ones with more items first.
+pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
+    let (what, join) = match kind {
+        "autore" => ("a.id AS id, a.nome AS nome, a.pseudonimo AS pseudonimo, count(DISTINCT l.id) AS n", "JOIN libri_autori j ON j.libro_id = l.id JOIN autori a ON a.id = j.autore_id"),
+        "editore" => ("e.id AS id, e.nome AS nome, count(*) AS n", "JOIN libri_editori j ON j.libro_id = l.id JOIN editori e ON e.id = j.editore_id"),
+        "collana" => ("s.id AS id, s.nome AS nome, count(*) AS n", "JOIN collane s ON s.id = l.collana_id"),
+        // a genre counts what is under it too, and says where it stands in the tree
+        "genere" => ("t.root AS id, t.nome AS nome, t.sopra AS sopra, count(*) AS n", "JOIN (WITH RECURSIVE p(id, nome, sopra) AS (SELECT id, nome, '' FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, g.nome, p.sopra || p.nome || ' › ' FROM generi g JOIN p ON g.parent_id = p.id), t(root, id) AS (SELECT id, id FROM generi UNION ALL SELECT t.root, g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root, t.id, p.nome, p.sopra FROM t JOIN p ON p.id = t.root) t ON t.id = l.genere_id"),
+        _ => return Err(Error::new(404, "Elemento non trovato.")),
+    };
+    let mut q = r.query.clone();
+    q.remove(kind);
+    q.insert("desiderata".into(), "0".into());
+    let (w, p) = filter(&Req { method: String::new(), path: String::new(), query: q, body: vec![] })?;
+    let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 ORDER BY n DESC, in_ordine(nome)"), &p)?;
+    let terms = search::terms(r.q("nome"));
+    v.retain(|x| { let k = ["sopra", "nome", "pseudonimo"].iter().filter_map(|f| x[*f].as_str()).collect::<Vec<_>>().join(" "); search::matches(&k, &text::fold(&k), &terms) });
+    let total = v.len();
+    v.truncate(60);
+    Ok(json!({ "items": v, "total": total }))
+}
+
 /// The first page: how many items answer to the chosen filters, and how many each other choice would
 /// give. A choice does not narrow its own list, so it can be changed for another one.
 pub fn overview(c: &Connection, r: &Req) -> Res<Value> {

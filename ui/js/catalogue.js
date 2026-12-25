@@ -1,0 +1,113 @@
+// The whole collection on a page of its own, without the menu: every filter is one click away, with its figures.
+import { $, $$, api, count, get, h, icon, put, shelf, statesOf, t, waitFocus } from './lib.js';
+import { go, KINDS } from './app.js';
+import { shelfGrid, table } from './books.js';
+
+const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres' }, PER = 60;
+const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', ...FLAGS];
+let view = null;
+// where one was: opening an item and coming back shows the same covers at the same height
+let left = { at: '', pages: 1, top: 0 };
+
+export async function catalogue(el, _m, q) {
+  view ??= (await get('/settings')).vista || 'griglia';
+  const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && ['media', 'sort', 'dir', ...PICKS].includes(k)));
+  const at = new URLSearchParams(p).toString(), pages = left.at === at ? left.pages : 1;
+  const load = page => get('/books', { ...p, desiderata: 0, per: PER, page });
+  const named = async k => (await get(`/${LONG[k]}/${p[k]}`).catch(() => null))?.nome ?? p[k];
+  const [o, first, ...rest] = await Promise.all([get('/overview', p), ...Array.from({ length: pages }, (_, i) => load(i + 1))]);
+  const name = Object.fromEntries(await Promise.all(Object.keys(LONG).filter(k => p[k]).map(async k => [k, await named(k)])));
+  const items = [first, ...rest].flatMap(r => r.items);
+  const T = o.totali, media = p.media ?? '', kinds = KINDS(), words = statesOf(media), chosen = PICKS.filter(k => p[k] && k !== 'anno_a');
+  const to = n => { const u = new URLSearchParams(Object.entries({ ...p, ...n }).filter(([, v]) => v !== '' && v != null)).toString(); return '/catalogo' + (u ? '?' + u : ''); };
+  const all = o.tipi.reduce((a, x) => a + x.n, 0), here = Object.fromEntries(o.tipi.map(x => [x.id, x.n]));
+  const years = n => `${n}–${+n + 9}`;
+  // short lists come with the page, long ones when their box is opened
+  const SHORT = {
+    posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
+    anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
+    voto: [t('Voto'), [5, 4, 3, 2, 1].map(n => [n, t('Almeno {n} stelle', { n })])],
+  };
+  const said = { ...name, voto: p.voto && t('Almeno {n} stelle', { n: p.voto }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
+  const rows = (k, list) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === p[k])}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
+  const box = (k, label, list) => h`<details class="tendina" data-f="${k}"><summary class="${p[k] ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list) : ''}</ul></div></details>`;
+  const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
+  const none = h`<div class="vuoto"><h2>${chosen.length || media ? t('Nessun libro corrisponde') : t('Lo scaffale è ancora vuoto')}</h2><p>${chosen.length || media ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
+  const draw = l => view === 'lista' ? table(l) : shelfGrid(l);
+  put(el, h`<header class="cat-testa"><a class="b q" href="#/">${icon('su')}${t('Menu')}</a><h1>${t('Catalogo')}</h1><p role="status">${t('Risultati: {n}', { n: count(first.total) })}</p></header>
+    <div class="cat-filtri"><form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>
+      <label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
+      <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form>
+      <div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t('Autore'))}${box('editore', t('Editore'))}${box('genere', t('Genere'))}${box('collana', t('Collana'))}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}</div>
+      ${chosen.length ? h`<div class="chips">${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a></div>` : ''}</div>
+    <nav class="tipi" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || here[k]).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${n}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
+    <div id="esito">${items.length ? draw(items) : none}</div>
+    <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div>`);
+
+  const set = (n, focus) => { go(to(n)); if (focus) waitFocus(focus); };
+  const bar = $('.barra', el), main = $('#main');
+  let timer;
+  bar.onsubmit = e => { e.preventDefault(); clearTimeout(timer); set({ q: bar.q.value.trim() }, '.cat-filtri [name=q]'); };
+  bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (bar.isConnected) set({ q: bar.q.value.trim() }, '.cat-filtri [name=q]'); }, 350); };
+  bar.sort.onchange = () => set({ sort: bar.sort.value, dir: ['voto', 'letto', 'anno'].includes(bar.sort.value) ? 'desc' : '' }, '.cat-filtri [name=sort]');
+  $('#vista', el).onclick = async () => { view = view === 'lista' ? 'griglia' : 'lista'; await api('PUT', '/settings', { vista: view }); go(to({})); waitFocus('#vista'); };
+  $$('[data-flag]', el).forEach(b => b.onclick = () => set({ [b.dataset.flag]: p[b.dataset.flag] ? '' : 1 }, `[data-flag=${b.dataset.flag}]`));
+  $$('[data-off]', el).forEach(b => b.onclick = () => set({ [b.dataset.off]: '', ...(b.dataset.off === 'anno_da' ? { anno_a: '' } : {}) }, '.cat-filtri [name=q]'));
+
+  // one box open at a time; Esc or a click elsewhere closes it
+  const boxes = $$('.tendina', el), fill = async (d, nome) => {
+    const k = d.dataset.f, r = await get('/overview/' + k, { ...p, nome });
+    if (!d.isConnected || $('input', d).value.trim() !== nome) return;
+    put($('ul', d), r.items.length ? h`${rows(k, r.items.map(x => [x.id, x.pseudonimo ? `${x.pseudonimo} (${x.nome})` : x.nome, x.n, x.sopra]))}${r.total > r.items.length ? h`<li class="nota">${t('Altri {n}: scrivi per trovarli.', { n: count(r.total - r.items.length) })}</li>` : ''}` : h`<li class="nota">${t('Nessuna voce.')}</li>`);
+  };
+  const shut = () => boxes.forEach(b => { b.open = false; });
+  boxes.forEach(d => {
+    const input = $('input', d);
+    d.ontoggle = () => {
+      if (!d.open) return;
+      boxes.forEach(b => { if (b !== d) b.open = false; });
+      // it never goes past the right edge of the window
+      const panel = $('summary + div', d);
+      panel.style.left = Math.min(0, document.documentElement.clientWidth - 16 - d.getBoundingClientRect().left - panel.offsetWidth) + 'px';
+      // a list already there is still right: any choice draws the page again
+      if (input) { input.focus(); if (!$('li', d)) fill(d, input.value.trim()); }
+    };
+    let wait;
+    if (input) input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => fill(d, input.value.trim()), 150); };
+    d.onkeydown = e => {
+      if (e.key === 'Escape') { e.preventDefault(); d.open = false; $('summary', d).focus(); }
+      const list = $$('li button', d), i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); d.open = true; const n = i + (e.key === 'ArrowDown' ? 1 : -1); (n < 0 ? input ?? $('summary', d) : list[Math.min(n, list.length - 1)])?.focus(); }
+    };
+    d.onclick = e => {
+      const b = e.target.closest('[data-k]');
+      if (!b) return;
+      const k = b.dataset.k, v = b.dataset.v === p[k] ? '' : b.dataset.v;
+      d.open = false;
+      set({ [k]: v, ...(k === 'anno_da' ? { anno_a: v && +v + 9 } : {}) }, `[data-f=${k}] summary`);
+    };
+  });
+  el.addEventListener('click', e => { if (!e.target.closest('.tendina')) shut(); });
+
+  // the rest arrives while one scrolls
+  left = { at, pages, top: left.at === at ? left.top : 0 };
+  const mine = left;
+  el.dataset.top = mine.top;
+  main.onscroll = () => { if (el.isConnected) mine.top = main.scrollTop; };
+  const more = $('.altri', el), list = view === 'lista' ? '#esito tbody' : '#esito ul';
+  let busy = false;
+  const next = async () => {
+    if (busy || more.hidden) return;
+    busy = true;
+    const r = await load(mine.pages + 1).catch(() => null);
+    busy = false;
+    if (!r || !el.isConnected) return;
+    mine.pages++;
+    $(list, el).append(...$(list.slice(7), put(document.createElement('div'), draw(r.items))).children);
+    more.hidden = !r.items.length || mine.pages * PER >= r.total;
+    watch.unobserve(more); if (!more.hidden) watch.observe(more);
+  };
+  const watch = new IntersectionObserver(x => { if (x[0].isIntersecting) next(); }, { root: main, rootMargin: '900px' });
+  $('button', more).onclick = next;
+  if (!more.hidden) watch.observe(more);
+}

@@ -316,6 +316,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
         ("GET", ["overview"]) => ok(catalog::overview(&app.db(), r)?),
+        ("GET", ["overview", kind]) => ok(catalog::facet(&app.db(), kind, r)?),
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
