@@ -159,3 +159,16 @@ fn a_library_of_0_3_0_has_a_row_for_each_copy() {
     l.post("/api/loans", json!({ "libro_id": 1, "persona": "Elio" }));
     assert_eq!(l.get("/api/books/1")["esemplari"][2]["persona"], "Elio");
 }
+
+#[test]
+fn a_library_of_0_4_0_loses_nothing() {
+    let f = fixtures().join("library-0.4.0.db");
+    let (l, new) = (opened_from(&f), lib());
+    let live = l.1.join("biblioteca.db");
+    assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
+    let (was, is) = (all(&f), all(&live));
+    for (t, rows) in &was {
+        assert_eq!(rows.len(), is[t].len(), "{t}");
+        for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+    }
+}
