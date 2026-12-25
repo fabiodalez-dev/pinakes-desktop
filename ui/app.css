@@ -308,3 +308,7 @@ input[type=file]:not(.sr){display:block;width:100%;margin-top:6px;font-size:14px
 .vicini{max-width:1240px;margin:72px auto 0;padding-top:28px;border-top:1px solid var(--line)}.vicini>h2{font:500 25px/1.25 Fraunces,Georgia,serif;margin-bottom:24px}
 @media(max-width:900px){.opera{grid-template-columns:minmax(0,1fr);gap:28px}.fronte{position:relative;top:0;width:min(260px,70%)}.dire h1{font-size:34px}.alone{inset:-16px}}
 .segni a.dubbio{color:var(--warn);text-decoration:underline;text-underline-offset:3px}.dire blockquote footer{font-family:Geist,system-ui,sans-serif}
+/* the words on a cover without a picture follow its size; on a tiny one the title is already beside it */
+.cop{container-type:inline-size}
+@container (max-width:110px){.cop .senza{padding:8px 6px 6px 10px;font-size:11px}.cop .senza small{display:none}}
+@container (max-width:56px){.cop .senza span{display:none}}

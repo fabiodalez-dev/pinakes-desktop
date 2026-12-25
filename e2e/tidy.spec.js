@@ -83,3 +83,18 @@ test('an import says what it would change in the items already there', async ({ 
   await expect(page.locator('#ant details small')).not.toHaveCount(0);
   expect((await lib.api('GET', '/books?q=9780132350884')).items[0].anno_pubblicazione).toBe(1999);
 });
+
+test('a small cover without a picture does not cut its words in half', async ({ app: page, lib }) => {
+  for (let i = 0; i < 2; i++) await lib.api('POST', '/books', { titolo: 'Il nome della rosa e altre storie', autori: [{ nome: 'Umberto Eco' }], stato_lettura: 'letto', date_read: `${new Date().getFullYear()}-01-02` });
+  // the title shows whole lines, and the author does not run out of the cover
+  const clash = () => page.locator('.cop').evaluateAll(all => all.filter(c => {
+    const s = c.querySelector('.senza span'), a = c.querySelector('.senza small'), shown = x => x?.getClientRects().length && x.textContent;
+    const lines = shown(s) ? s.clientHeight / parseFloat(getComputedStyle(s).lineHeight) : 1;
+    return Math.abs(lines - Math.round(lines)) > .12 || (shown(a) && a.scrollWidth > a.clientWidth + 1);
+  }).length);
+  for (const p of ['/sistemare', '/statistiche', '/libri', '/catalogo']) {
+    await page.open(p);
+    await expect(page.locator('.cop .senza').first()).toBeAttached();
+    expect(await clash(), p).toBe(0);
+  }
+});
