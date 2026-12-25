@@ -156,3 +156,23 @@ fn a_publisher_keeps_its_contacts() {
     l.put(&format!("/api/publishers/{id}"), json!({ "telefono": "" }));
     assert!(l.get(&format!("/api/publishers/{id}"))["telefono"].is_null());
 }
+
+#[test]
+fn the_figures_are_those_of_what_a_click_shows() {
+    let l = lib();
+    let who = json!([{ "nome": "Suzanne Collins", "ruolo": "principale" }, { "nome": "Alessandra Roccato", "ruolo": "traduttore" }, { "nome": "Simona Brogli", "ruolo": "traduttore" }]);
+    l.book(json!({ "titolo": "Hunger games", "autori": who, "editori": ["Mondadori"] }));
+    l.book(json!({ "titolo": "Un desiderio", "autori": [{ "nome": "Suzanne Collins", "ruolo": "principale" }], "editori": ["Mondadori"], "is_desiderata": 1 }));
+    for (k, f) in [("authors", "autore"), ("publishers", "editore")] {
+        for x in l.get(&format!("/api/{k}"))["items"].as_array().unwrap() {
+            let shown = l.get(&format!("/api/books?desiderata=0&{f}={}", x["id"]));
+            assert_eq!(x["in_casa"], shown["total"], "{x}");
+        }
+    }
+    let x = l.get("/api/authors?q=collins")["items"][0].clone();
+    assert!(x["libri"] == 2 && x["in_casa"] == 1 && x["ruoli"] == json!({ "principale": 2 }), "{x}");
+    assert_eq!(l.get("/api/authors?q=brogli")["items"][0]["ruoli"], json!({ "traduttore": 1 }));
+    // a translator is not offered among the authors, and is found by name
+    assert_eq!(names(&l.get("/api/overview/autore")), ["Suzanne Collins"]);
+    assert_eq!(names(&l.get("/api/overview/autore?nome=brogli")), ["Simona Brogli"]);
+}

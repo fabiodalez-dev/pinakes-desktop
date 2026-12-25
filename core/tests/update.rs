@@ -159,3 +159,20 @@ fn a_library_of_0_3_0_has_a_row_for_each_copy() {
     l.post("/api/loans", json!({ "libro_id": 1, "persona": "Elio" }));
     assert_eq!(l.get("/api/books/1")["esemplari"][2]["persona"], "Elio");
 }
+
+#[test]
+fn a_backup_of_every_version_is_restored() {
+    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db"].iter().enumerate() {
+        let f = fixtures().join(old);
+        let v: i64 = Connection::open_with_flags(&f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, n as i64 + 1, "one library for each version of the file");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        z.start_file("biblioteca.db", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&std::fs::read(&f).unwrap()).unwrap();
+        let l = lib();
+        let (s, x) = l.send("/api/restore", &z.finish().unwrap().into_inner());
+        assert_eq!(s, 200, "{old}: {x}");
+        assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")), "{old}");
+        if n == 4 { assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
+    }
+}

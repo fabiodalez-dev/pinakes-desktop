@@ -42,11 +42,11 @@ async function more() {
 const opened = new Map();
 export async function genreList(el, m, q) {
   const look = front(), p = Object.fromEntries(q), { items } = await get('/genres');
-  const known = look || p.usati ? items.filter(g => g.libri) : items, { kids, flat } = genreTree(known), whole = genreTree(items);
+  const known = look || p.usati ? items.filter(g => g.in_casa) : items, { kids, flat } = genreTree(known), whole = genreTree(items);
   const isOpen = g => opened.get(g.id) ?? g.parent_id == null;
   const tools = g => look ? '' : h`<div class="attrezzi"><button type="button" class="b ico q" data-sub="${g.id}" aria-label="${t('Aggiungi sottogenere a {t}', { t: g.nome })}" ${g.path.length > 2 ? h`hidden` : ''}>${icon('piu')}</button><button type="button" class="b ico q" data-mod="${g.id}" aria-label="${t('Modifica')} ${g.nome}">${icon('matita')}</button><button type="button" class="b ico q" data-uni="${g.id}" aria-label="${t('Unisci')} ${g.nome}">${icon('unisci')}</button><button type="button" class="b ico q" data-del="${g.id}" aria-label="${t('Elimina')} ${g.nome}">${icon('cestino')}</button></div>`;
   const by = new Map(flat.map(g => [g.id, g]));
-  const line = (g, over) => h`<div class="${g.libri ? '' : 'zero'}">${g.opere && !over ? fan(g) : ''}<a href="#${look ? '/catalogo' : '/libri'}?genere=${g.id}">${over ? h`<small>${over} › </small>` : ''}${g.nome}</a><small>${count(g.libri)}<span class="sr"> ${t('Libri')}</span></small>${tools(g)}</div>`;
+  const line = (g, over) => h`<div class="${g.in_casa ? '' : 'zero'}">${g.opere && !over ? fan(g) : ''}<a href="#${look ? '/catalogo' : '/libri'}?genere=${g.id}">${over ? h`<small>${over} › </small>` : ''}${g.nome}</a><small>${count(g.in_casa)}<span class="sr"> ${t('Libri')}</span></small>${tools(g)}</div>`;
   const branch = pid => h`<ul class="albero ${pid ? '' : 'radici'}">${kids[pid].map(k => by.get(k.id)).map(g => { const on = kids[g.id]?.length && isOpen(g); return h`<li>${kids[g.id]?.length ? h`<button type="button" class="b ico q apre" data-apri="${g.id}" aria-expanded="${String(!!on)}" aria-label="${t('Sottogeneri di {t}', { t: g.nome })}">${icon('giu')}</button>` : ''}${line(g)}${kids[g.id]?.length ? h`<div class="rami" ${on ? '' : h`hidden`}>${branch(g.id)}</div>` : ''}</li>`; })}</ul>`;
   const main = known.filter(g => g.parent_id == null).length;
   put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Generi')}</h1><p>${t('Come si divide quello che hai: apri una voce per vedere cosa c’è dentro.')} <span role="status">${t('{n} generi: {a} principali, {b} sottogeneri.', { n: count(known.length), a: count(main), b: count(known.length - main) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="gruppi">${icon('pila')}${t('Aggiungi altri generi')}</button></div>`}</div>
@@ -86,10 +86,10 @@ export async function oneGenre(el, m) {
   const PER = 60, books = desiderata => get('/books', { genere: id, desiderata, per: PER });
   const [home, want, who] = await Promise.all([books(0), books(1), get('/overview/autore', { genere: id })]);
   const over = []; for (let x = flat.find(y => y.id === g.parent_id); x; x = flat.find(y => y.id === x.parent_id)) over.unshift(x);
-  const sub = (kids[id] || []).filter(x => !look || x.libri), whole = (look ? '/catalogo' : '/libri') + `?genere=${id}`;
+  const sub = (kids[id] || []).filter(x => !look || x.in_casa), whole = (look ? '/catalogo' : '/libri') + `?genere=${id}`;
   // the empty ones can be dozens: they wait behind a line, so that the books are in sight
-  const used = sub.filter(x => x.libri), shown = sub.length > 12 ? used : sub, rest = sub.length > 12 ? sub.filter(x => !x.libri) : [];
-  const chip = x => h`<a class="chip" href="${at()}/genere/${x.id}">${x.nome} <small>${count(x.libri)}</small></a>`;
+  const used = sub.filter(x => x.in_casa), shown = sub.length > 12 ? used : sub, rest = sub.length > 12 ? sub.filter(x => !x.in_casa) : [];
+  const chip = x => h`<a class="chip" href="${at()}/genere/${x.id}">${x.nome} <small>${count(x.in_casa)}</small></a>`;
   const part = (name, r, to) => r.total ? h`<section class="sez"><div class="testa"><h2>${name} <small>${count(r.total)}</small></h2>${to && r.total > r.items.length ? h`<a class="link" href="#${to}">${t('Vedi tutti')}</a>` : ''}</div>${shelfGrid(r.items, null, look ? 'scheda' : 'libro')}</section>` : '';
   put(el, h`<div class="${look ? 'corpo' : ''}"><nav class="dove"><a href="${look ? '#/catalogo' : '#/archivio'}/generi">${icon('su')}${t('Generi')}</a>${over.map(x => h`<a href="${at()}/genere/${x.id}">${x.nome}</a>`)}</nav>
     <div class="testa"><div><h1>${g.nome}</h1><p>${home.total === 1 ? t('1 elemento') : t('{n} elementi', { n: count(home.total) })}</p></div>
@@ -109,9 +109,9 @@ export async function oneGenre(el, m) {
 export async function genreOf(id, look, wish) {
   const { kids, flat } = genreTree((await get('/genres')).items), g = flat.find(x => x.id === id), base = look ? '/catalogo' : wish ? '/desideri' : '/libri';
   if (!g) return null;
-  const to = x => `#${base}?genere=${x.id}`, over = [], sub = (kids[id] || []).filter(x => x.libri);
+  const to = x => `#${base}?genere=${x.id}`, over = [], sub = (kids[id] || []).filter(x => x.in_casa);
   for (let x = flat.find(y => y.id === g.parent_id); x; x = flat.find(y => y.id === x.parent_id)) over.unshift(x);
   return { wire() {}, html: h`<section class="filtrato" aria-labelledby="di-chi"><div><p>${t('Filtrato per genere')}</p><h2 id="di-chi">${g.nome}</h2>${over.length ? h`<p>${over.map((x, i) => h`${i ? ' › ' : ''}<a class="link" href="${to(x)}">${x.nome}</a>`)}</p>` : ''}
-      ${sub.length ? h`<div class="vicini" role="group" aria-label="${t('Sottogeneri')}">${sub.map(x => h`<a class="chip" href="${to(x)}">${x.nome} <small>${count(x.libri)}</small></a>`)}</div>` : ''}</div>
+      ${sub.length ? h`<div class="vicini" role="group" aria-label="${t('Sottogeneri')}">${sub.map(x => h`<a class="chip" href="${to(x)}">${x.nome} <small>${count(x.in_casa)}</small></a>`)}</div>` : ''}</div>
     <div class="azioni"><button type="button" class="b" data-off="genere">${icon('x')}${t('Togli il filtro')}</button>${look ? '' : h`<a class="b" href="#/genere/${id}">${icon('matita')}${t('Gestisci il genere')}</a>`}</div></section>` };
 }

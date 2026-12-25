@@ -737,13 +737,24 @@ fn books_of(kind: &str) -> &'static str {
     }
 }
 
-/// The three items that stand for an author or a publisher in the lists: with a cover and at home first, then the last arrived.
+/// The same count without the wishes: what a click on the name then shows.
+fn at_home(count: &str) -> String { count.replace("l.deleted_at IS NULL", "l.deleted_at IS NULL AND l.is_desiderata = 0") }
+/// What each person did, and on how many items: a translator is not an author.
+fn roles_of(c: &Connection, id: Option<i64>) -> Res<std::collections::HashMap<i64, Value>> {
+    let mut out = std::collections::HashMap::<i64, Value>::new();
+    for x in rows(c, "SELECT j.autore_id AS di, j.ruolo AS ruolo, count(*) AS n FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL AND (?1 IS NULL OR j.autore_id = ?1) GROUP BY 1, 2", &[id.map(Sql::Integer).unwrap_or(Sql::Null)])? {
+        if let (Some(di), Some(r)) = (x["di"].as_i64(), x["ruolo"].as_str()) { out.entry(di).or_insert(json!({}))[r] = x["n"].clone(); }
+    }
+    Ok(out)
+}
+
+/// The three items that stand for an author or a publisher in the lists: at home and with a cover first, then the last arrived.
 fn works_of(c: &Connection, kind: &str) -> Res<std::collections::HashMap<i64, Vec<Value>>> {
     let (t, k) = match kind { "authors" => ("libri_autori", "autore_id"), "publishers" => ("libri_editori", "editore_id"),
         // the main genres, with what is under them
         "genres" => ("(WITH RECURSIVE s(di, id) AS (SELECT id, id FROM generi WHERE parent_id IS NULL UNION SELECT s.di, g.id FROM generi g JOIN s ON g.parent_id = s.id) SELECT s.di, x.id AS libro_id FROM libri x JOIN s ON s.id = x.genere_id)", "di"), _ => return Ok(Default::default()) };
     let mut out = std::collections::HashMap::<i64, Vec<Value>>::new();
-    for mut x in rows(c, &format!("SELECT * FROM (SELECT j.di, l.id, l.titolo, l.copertina, l.tipo_media, row_number() OVER (PARTITION BY j.di ORDER BY l.copertina IS NULL, l.is_desiderata, l.id DESC) AS n FROM (SELECT DISTINCT {k} AS di, libro_id FROM {t}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL) WHERE n <= 3 ORDER BY di, n"), &[])? {
+    for mut x in rows(c, &format!("SELECT * FROM (SELECT j.di, l.id, l.titolo, l.copertina, l.tipo_media, row_number() OVER (PARTITION BY j.di ORDER BY l.is_desiderata, l.copertina IS NULL, l.id DESC) AS n FROM (SELECT DISTINCT {k} AS di, libro_id FROM {t}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL) WHERE n <= 3 ORDER BY di, n"), &[])? {
         let Some(di) = x["di"].as_i64() else { continue };
         let o = x.as_object_mut().unwrap();
         o.remove("di"); o.remove("n");
@@ -756,16 +767,18 @@ fn works_of(c: &Connection, kind: &str) -> Res<std::collections::HashMap<i64, Ve
 pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
     let key = if kind == "shelves" { "stanza || ' ' || scaffale || ' ' || mensola" } else if kind == "authors" { if by_name { "nome || ' ' || coalesce(pseudonimo, '')" } else { "nome || ' ' || coalesce(pseudonimo, '') || ' ' || coalesce(nazionalita, '') || ' ' || coalesce(sito_web, '')" } } else if kind == "publishers" && !by_name { "nome || ' ' || coalesce(sito_web, '')" } else { "nome" };
-    let mut v = rows(c, &format!("SELECT t.*, {key} AS _k, ({count}) AS libri FROM {t} t"), &[])?;
+    let mut v = rows(c, &format!("SELECT t.*, {key} AS _k, ({count}) AS libri, ({}) AS in_casa FROM {t} t", at_home(count)), &[])?;
     let terms = search::terms(q);
     v.retain(|x| { let k = x["_k"].as_str().unwrap_or(""); search::matches(k, &text::fold(k), &terms) });
     let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
     let sort = |x: &Value| { let k = x[if kind == "shelves" { "_k" } else { "nome" }].as_str().unwrap_or("").to_string(); text::sort_key(&if kind == "authors" { names::invert(&k) } else { k }, danish) };
     v.sort_by_cached_key(sort);
     if kind == "shelves" { v.sort_by_key(|x| x["ordine"].as_i64()); }
+    let mut parts = if kind == "authors" && !by_name { roles_of(c, None)? } else { Default::default() };
     let mut works = if by_name { Default::default() } else { works_of(c, kind)? };
     for x in &mut v {
         if let Some(l) = x["id"].as_i64().and_then(|i| works.remove(&i)) { x["opere"] = json!(l); }
+        if let Some(r) = x["id"].as_i64().and_then(|i| parts.remove(&i)) { x["ruoli"] = r; }
         // the letter a name is filed under, which for a person is the one of the surname
         if ["authors", "publishers"].contains(&kind) && !by_name {
             let n = x["nome"].as_str().unwrap_or("").to_string();
@@ -781,7 +794,9 @@ pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value
 
 pub fn entity_get(c: &Connection, kind: &str, id: i64) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
-    Ok(c.query_row(&format!("SELECT t.*, ({count}) AS libri FROM {t} t WHERE id = ?"), [id], row_json)?)
+    let mut x = c.query_row(&format!("SELECT t.*, ({count}) AS libri, ({}) AS in_casa FROM {t} t WHERE id = ?", at_home(count)), [id], row_json)?;
+    if kind == "authors" { x["ruoli"] = roles_of(c, Some(id))?.remove(&id).unwrap_or(json!({})); }
+    Ok(x)
 }
 
 fn genre_depth(c: &Connection, id: i64) -> Res<i64> {
@@ -1092,7 +1107,9 @@ pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
     // the wishes have the same filters, on their own page
     q.entry("desiderata".into()).or_insert("0".into());
     let (w, p) = filter(&Req { method: String::new(), path: String::new(), query: q, body: vec![] })?;
-    let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 ORDER BY n DESC, in_ordine(nome)"), &p)?;
+    // who only translated or drew is not an author: found by writing the name, not offered among them
+    let only = if kind == "autore" && r.q("nome").trim().is_empty() { "HAVING max(j.ruolo IN ('principale', 'co-autore'))" } else { "" };
+    let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 {only} ORDER BY n DESC, in_ordine(nome)"), &p)?;
     let terms = search::terms(r.q("nome"));
     v.retain(|x| { let k = ["sopra", "nome", "pseudonimo"].iter().filter_map(|f| x[*f].as_str()).collect::<Vec<_>>().join(" "); search::matches(&k, &text::fold(&k), &terms) });
     let total = v.len();

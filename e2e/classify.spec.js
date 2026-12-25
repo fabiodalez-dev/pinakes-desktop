@@ -289,3 +289,21 @@ test('in a narrow window nothing goes out of the page', async ({ app }) => {
     expect(await app.evaluate(() => [document.documentElement.scrollWidth, document.querySelector('#main').scrollWidth - document.querySelector('#main').clientWidth]), p).toEqual([390, 0]);
   }
 });
+
+test('who translated is not counted among the authors', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'Hunger games', autori: [...by('Suzanne Collins'), { nome: 'Simona Brogli', ruolo: 'traduttore' }], editori: ['Mondadori'] });
+  await app.open('/archivio/autori');
+  await expect(app.getByRole('link', { name: 'Suzanne Collins' })).toBeVisible();
+  await expect(app.getByRole('link', { name: 'Simona Brogli' })).toHaveCount(0);
+  const n = await app.locator('tbody tr').count();
+  await expect(app.locator('main [role=status]').first()).toContainText(`Risultati: ${n}`);
+  // Aracoeli is a wish: two at home, and the wish apart
+  await expect(app.locator('tbody tr', { hasText: 'Elsa Morante' }).locator('.num')).toHaveText('2Desideri 1');
+  await app.locator('main [name=ruolo]').selectOption('altri');
+  await expect(app.locator('tbody tr')).toHaveCount(1);
+  await expect(app.locator('tbody tr')).toContainText('Traduttore');
+  await app.getByRole('link', { name: 'Simona Brogli' }).click();
+  await expect(app.locator('.filtrato')).toContainText('Filtrato per collaboratore');
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await lib.api('DELETE', '/books/' + id);
+});
