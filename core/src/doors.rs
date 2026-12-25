@@ -1,11 +1,12 @@
-//! The doors of the e-readers on the home network: the catalogue their programs read (OPDS). Every reader has a key of
+//! The doors of the e-readers on the home network: the catalogue their programs read (OPDS), and what a Kobo asks. Every reader has a key of
 //! its own, made here, shown once and taken back when one likes. With no key given the door is not there.
-use crate::{db, home, opds, App, Error, Reply, Req, Res};
+use crate::{db, home, kobo, opds, App, Error, Reply, Req, Res};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::net::IpAddr;
 
 pub const KEPT: &str = "lettori_accessi";
+pub const KOBO: &str = "/kobo/";
 const MOST: usize = 20;
 /// Letters that are not taken for one another on the small keyboard of a reader.
 const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -33,35 +34,60 @@ fn plain(s: &str) -> String { s.chars().filter(char::is_ascii_alphanumeric).map(
 pub fn add(app: &App, b: &Value) -> Res<String> {
     let name = home::name(b["nome"].as_str().unwrap_or(""));
     if name.is_empty() { return Err(Error::new(422, "Scrivi il nome.").with(json!({ "field": "nome" }))); }
-    let key = password()?;
+    let mine = b["tipo"] == "kobo";
+    // a Kobo has it written by the cable, and carries it in the address
+    let key = if mine { home::hex(&home::random::<16>()?) } else { password()? };
     let c = app.db();
     let mut l = all(&c)?;
     if l.len() >= MOST { return Err(Error::new(409, "Numero massimo di lettori raggiunto.")); }
-    l.push(json!({ "id": home::hex(&home::random::<6>()?), "tipo": "opds", "nome": name, "chiave": home::digest(&plain(&key)), "creato": home::now() }));
+    let mut a = json!({ "id": home::hex(&home::random::<6>()?), "tipo": if mine { "kobo" } else { "opds" }, "nome": name, "chiave": home::digest(&plain(&key)), "creato": home::now() });
+    if mine { a["raccolte"] = json!(lists(&c, b)?); }
+    l.push(a);
     store(&c, &l)?;
     Ok(key)
 }
+/// The collections a Kobo takes, among those there are.
+fn lists(c: &Connection, b: &Value) -> Res<Vec<i64>> {
+    let l: Vec<i64> = b["raccolte"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    if l.len() > 500 || !kobo::exists(c, &l)? { return Err(Error::new(422, "Valore non valido.").with(json!({ "field": "raccolte" }))); }
+    Ok(l)
+}
+/// What a Kobo takes from now on, or everything once more.
+pub fn change(app: &App, id: &str, b: &Value) -> Res<()> {
+    let c = app.db();
+    let mut l = all(&c)?;
+    let a = l.iter_mut().find(|a| a["id"] == id && a["tipo"] == "kobo").ok_or_else(home::gone)?;
+    if b["raccolte"].is_array() { a["raccolte"] = json!(lists(&c, b)?); }
+    if b["di_nuovo"] == true { kobo::forget(&c, id)?; }
+    store(&c, &l)
+}
+/// The key of a Kobo just made, told back by the page to be written on the reader.
+pub fn whole(app: &App, key: &str) -> Res<bool> { let d = home::digest(&plain(key)); Ok(all(&app.db())?.iter().any(|a| a["tipo"] == "kobo" && a["chiave"].as_str().is_some_and(|k| home::same(k, &d)))) }
 pub fn drop(app: &App, id: &str) -> Res<()> {
     let c = app.db();
     let mut l = all(&c)?;
     let n = l.len();
     l.retain(|a| a["id"] != id);
     if l.len() == n { return Err(home::gone()); }
+    kobo::forget(&c, id)?;
     store(&c, &l)
 }
 
 /// Whether an address is of these doors.
-pub fn mine(url: &str) -> bool { let p = url.split('?').next().unwrap_or(""); p == "/opds" || p.starts_with("/opds/") }
+pub fn mine(url: &str) -> bool { let p = url.split('?').next().unwrap_or(""); p == "/opds" || p.starts_with("/opds/") || p.starts_with(KOBO) }
 /// Who is asking. 401 without a key, 403 with a wrong one, 404 when the door is not there.
-pub fn known(app: &App, from: IpAddr, auth: &str) -> Res<Value> {
+pub fn known(app: &App, from: IpAddr, url: &str, auth: &str) -> Res<Value> {
     let c = app.db();
     let mut l = all(&c)?;
-    if !l.iter().any(|a| a["tipo"] == "opds") { return Err(home::gone()); }
+    let on = url.strip_prefix(KOBO).map(|k| k.split(['/', '?']).next().unwrap_or(""));
+    let kind = if on.is_some() { "kobo" } else { "opds" };
+    if !l.iter().any(|a| a["tipo"] == kind) { return Err(home::gone()); }
     let said = auth.split_once(' ').filter(|x| x.0.eq_ignore_ascii_case("basic")).and_then(|x| { use base64::Engine; base64::engine::general_purpose::STANDARD.decode(x.1.trim()).ok() });
-    let Some(said) = said else { return Err(Error::new(401, "La password manca o non è valida.")) };
     // the name can be any: some programs do not leave it empty
-    let key = home::digest(&plain(String::from_utf8_lossy(&said).split_once(':').map_or("", |x| x.1)));
-    let a = l.iter_mut().find(|a| a["tipo"] == "opds" && a["chiave"].as_str().is_some_and(|k| home::same(k, &key))).ok_or_else(|| Error::new(403, "La password manca o non è valida."))?;
+    let said = on.map(String::from).or_else(|| String::from_utf8_lossy(&said?).split_once(':').map(|x| x.1.into()));
+    let Some(said) = said else { return Err(Error::new(401, "La password manca o non è valida.")) };
+    let key = home::digest(&plain(&said));
+    let a = l.iter_mut().find(|a| a["tipo"] == kind && a["chiave"].as_str().is_some_and(|k| home::same(k, &key))).ok_or_else(|| Error::new(if on.is_some() { 401 } else { 403 }, "La password manca o non è valida."))?;
     let t = home::now();
     // once a minute at most
     let fresh = a["visto"].as_str().is_none_or(|v| v.get(..16) != t.get(..16));
@@ -70,9 +96,15 @@ pub fn known(app: &App, from: IpAddr, auth: &str) -> Res<Value> {
     if fresh { store(&c, &l)?; }
     Ok(out)
 }
-pub fn answer(app: &App, mut r: Req) -> Reply {
+/// `host` as the reader called it, `token` what a Kobo was told to say the next time. With the answer, what goes in its head.
+pub fn answer(app: &App, a: &Value, host: &str, token: &str, mut r: Req) -> (Reply, String) {
     // the same reading of the address as everywhere else
     r.path = format!("/api{}", r.path.trim_end_matches('/'));
-    let done = match r.parts() { Some(p) if r.method == "GET" => opds::route(app, &p[1..], &r), _ => Err(home::gone()) };
-    done.unwrap_or_else(|e| Reply::Json(e.status, json!({ "error": e.msg })))
+    let done = match (r.parts(), a["tipo"].as_str()) {
+        (Some(p), Some("kobo")) if p.len() > 1 => kobo::route(app, a, &format!("http://{host}{KOBO}{}", p[1]), &p[2..], &r, token),
+        (Some(p), Some("opds")) if r.method == "GET" => opds::route(app, &p[1..], &r).map(|r| (r, String::new())),
+        _ => Err(home::gone()),
+    };
+    // the address of a Kobo has its key in it: it is not written in the log
+    done.unwrap_or_else(|e| { if e.status >= 500 { app.log(&format!("e-reader {}: {} {}", a["nome"], e.msg, e.data["detail"])); } (Reply::Json(e.status, json!({ "error": e.msg })), String::new()) })
 }

@@ -184,6 +184,11 @@ CREATE TABLE invii (
   modo TEXT NOT NULL CHECK (modo IN ('cavo','posta')), formato TEXT NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX invii_libro ON invii(libro_id);
+-- What each Kobo was given: the print of it and the turn it went out in (see kobo.rs). `accesso` is in the settings.
+CREATE TABLE consegne (
+  accesso TEXT NOT NULL, voce TEXT NOT NULL CHECK (voce IN ('libro','lista','stato')), numero INTEGER NOT NULL,
+  impronta TEXT NOT NULL, giro INTEGER NOT NULL, PRIMARY KEY (accesso, voce, numero)
+) WITHOUT ROWID;
 -- The files seen in the folders one follows: those not in the library are proposed, unless they were set aside.
 CREATE TABLE seguiti (
   percorso TEXT PRIMARY KEY, dimensione INTEGER NOT NULL, modificato INTEGER NOT NULL, impronta TEXT NOT NULL,

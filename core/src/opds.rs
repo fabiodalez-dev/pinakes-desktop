@@ -37,12 +37,20 @@ fn feed(w: &Words, at: &str, title: &str, kind: &str, next: Option<String>, insi
 /// A door of the catalogue that leads to another page.
 fn door(at: &str, title: &str, kind: &str) -> String { format!("<entry><id>urn:pinakes:{0}</id><title>{1}</title><updated>2000-01-01T00:00:00Z</updated><content type=\"text\">{1}</content>{2}</entry>", x(at), x(title), link("subsection", kind, at)) }
 
+/// Who wrote it; the others only when nobody is said to have.
+pub(crate) fn writers(b: &Value) -> Vec<&str> {
+    let all: Vec<&Value> = b["autori"].as_array().into_iter().flatten().collect();
+    let first: Vec<&Value> = all.iter().filter(|a| a["ruolo"] == "principale" || a["ruolo"] == "co-autore").copied().collect();
+    let mut v: Vec<&str> = if first.is_empty() { all } else { first }.iter().filter_map(|a| a["nome"].as_str()).collect();
+    v.dedup();
+    v
+}
 fn entry(c: &rusqlite::Connection, b: &Value) -> Res<String> {
     let id = b["id"].as_i64().unwrap_or(0);
     let s = |k: &str| b[k].as_str().unwrap_or("");
     let names = |k: &str| b[k].as_array().into_iter().flatten().filter_map(|a| a["nome"].as_str()).map(x).collect::<Vec<_>>();
     let mut e = format!("<entry><id>urn:pinakes:item:{id}</id><title>{}</title><updated>{}</updated>", x(s("titolo")), when(&b["updated_at"]));
-    for a in names("autori") { e += &format!("<author><name>{a}</name></author>"); }
+    for a in writers(b) { e += &format!("<author><name>{}</name></author>", x(a)); }
     for p in names("editori") { e += &format!("<dc:publisher>{p}</dc:publisher>"); }
     if let Some(l) = s("lingua").split(", ").next().filter(|l| !l.is_empty()) { e += &format!("<dc:language>{}</dc:language>", x(&lang::code(l))); }
     if let Some(y) = b["anno_pubblicazione"].as_i64() { e += &format!("<dc:issued>{y:04}</dc:issued>"); }

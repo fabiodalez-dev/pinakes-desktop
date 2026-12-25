@@ -338,6 +338,31 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     c.execute("UPDATE digitali SET punto = ?, fatto = ?, letto_il = ?, secondi = ?, seduta_id = ? WHERE id = ?", params![at.to_string(), part, now(), all, sitting, id])?;
     Ok(say)
 }
+/// How far one got on a reader. The place, when the chapter it names is in the book. Who had finished stays so.
+pub fn reported(c: &Connection, f: &Value, part: f64, ended: bool, place: Option<Value>, when: &str) -> Res<()> {
+    let (item, book) = (catalog::get(c, f["libro_id"].as_i64().unwrap_or(0))?, f["libro_id"].as_i64());
+    // near the end is not the end, until the reader says so
+    let part = if ended { 1.0 } else { part.clamp(0.0, 0.99) };
+    if item["is_desiderata"] != 1 && ["da_leggere", "in_lettura"].contains(&item["stato_lettura"].as_str().unwrap_or("")) {
+        let mut f = f.clone();
+        f["fatto"] = json!(part);
+        if let Some(m) = bookmark(&item, &f, &json!({}), part) { catalog::save(c, book, &Value::Object(m))?; }
+    }
+    c.execute("UPDATE digitali SET punto = coalesce(?, punto), fatto = ?, letto_il = ? WHERE id = ?", params![place.map(|p| p.to_string()), part, when, f["id"].as_i64()])?;
+    Ok(())
+}
+/// The place so far inside the chapter another program calls by its file.
+pub fn place(app: &App, f: &Value, file: &str, part: f64) -> Option<Value> {
+    let mut e = Epub::open(&digital::there(app, f).ok()?).ok()?;
+    let name = ebook::url_plain(file.split('#').next()?);
+    let mut good = (0..e.spine.len()).filter(|n| { let p = &e.parts[e.spine[*n]].path; *p == name || p.ends_with(&format!("/{name}")) || name.ends_with(&format!("/{p}")) });
+    // two by the same name say nothing
+    let (n, None) = (good.next()?, good.next()) else { return None };
+    drop(good);
+    let path = e.parts[e.spine[n]].path.clone();
+    let at = (letters(&mut e, &path)?.len() as f64 * part.clamp(0.0, 1.0)) as i64;
+    Some(json!({ "parte": n, "da": at, "a": at }))
+}
 /// The day comes first: the last file listened to is the one with the latest moment.
 fn now() -> String { chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string() }
 /// As `bookmark`, for what is heard: a recording in more files is one recording.

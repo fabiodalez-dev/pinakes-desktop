@@ -52,7 +52,7 @@ fn linked(p: &Path) -> Res<String> { Ok(std::path::absolute(p)?.to_str().ok_or_e
 pub fn of(c: &Connection, book: i64) -> Res<Vec<Value>> {
     Ok(rows(c, "SELECT id, libro_id, posto, collegato, originale IS NOT NULL AS originale, nome, formato, dimensione, protetto, durata, punto, fatto, letto_il, quando FROM digitali WHERE libro_id = ? ORDER BY in_ordine(nome), id", &[Sql::Integer(book)])?.into_iter().map(told).collect())
 }
-fn told(mut v: Value) -> Value {
+pub(crate) fn told(mut v: Value) -> Value {
     // the path of another computer is not even looked for: on a network that alone would call somebody
     let wait = v["collegato"] == 2;
     v["da_confermare"] = json!(wait);

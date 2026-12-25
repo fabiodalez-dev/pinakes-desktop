@@ -1,5 +1,5 @@
 //! The e-readers: those connected with a cable, which show themselves as a disk, and those a file reaches by e-mail.
-use crate::{catalog::{self, rows}, db, doors, home, digital::{self, gone}, ebook, mail, program, App, Error, Req, Res};
+use crate::{catalog::{self, rows}, db, doors, home, kobo, digital::{self, gone}, ebook, mail, program, App, Error, Req, Res};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -61,7 +61,7 @@ fn state(app: &App) -> Res<Value> {
     let (near, home_on, home_at) = (connected(app)?, home::on(app), home::roots(app));
     let c = app.db();
     let b = letterbox(&c)?;
-    Ok(json!({ "cavo": near.iter().map(|r| json!({ "id": r.id, "nome": r.name, "percorso": r.dir, "libero": fs4::available_space(r.dir.parent().filter(|_| !r.dir.exists()).unwrap_or(&r.dir)).ok(), "formati": r.takes })).collect::<Vec<_>>(),
+    Ok(json!({ "cavo": near.iter().map(|r| json!({ "id": r.id, "nome": r.name, "percorso": r.dir, "libero": fs4::available_space(r.dir.parent().filter(|_| !r.dir.exists()).unwrap_or(&r.dir)).ok(), "formati": r.takes, "su_pinakes": r.name == "Kobo" && kobo::set_here(&r.dir) })).collect::<Vec<_>>(),
         "rete": home_on, "indirizzi": home_at, "accessi": doors::list(&c)?, "cartella": db::setting(&c, FOLDER)?, "posta": addresses(&c)?, "server": { "server": b.server, "porta": b.port, "utente": b.user, "mittente": b.from, "password": !b.password.is_empty() } }))
 }
 
@@ -166,7 +166,18 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Value> {
         }
         ("DELETE", ["ereaders", "mail", id]) => { let c = app.db(); let mut l = addresses(&c)?; l.retain(|x| x["id"] != *id); db::set_setting(&c, POST, &json!(l).to_string())?; }
         // the key is told here and never again
-        ("POST", ["ereaders", "access"]) => { let key = doors::add(app, &r.json()?)?; let mut v = state(app)?; v["chiave"] = json!(key); return Ok(v); }
+        ("POST", ["ereaders", "access"]) => { let key = doors::add(app, &r.json()?)?; let mut v = state(app)?; v["da_scrivere"] = json!(kobo::addresses(app, &key)); v["chiave"] = json!(key); return Ok(v); }
+        ("PUT", ["ereaders", "access", id]) => doors::change(app, id, &r.json()?)?,
+        // the line in the settings of a Kobo on the cable: to this library with a key, back to the shop without
+        ("POST", ["ereaders", "kobo"]) => {
+            let b = r.json()?;
+            let k = connected(app)?.into_iter().find(|x| x.name == "Kobo" && x.id == word(&b, "lettore") && x.id != "cavo:scelta").ok_or_else(|| Error::new(409, "Il lettore non è collegato."))?;
+            let to = word(&b, "indirizzo");
+            let key = to.rsplit('/').next().unwrap_or("");
+            let mine = doors::whole(app, key)? && kobo::addresses(app, key).iter().any(|a| a == to);
+            if !to.is_empty() && !mine { return bad("Indirizzo non valido.", "indirizzo"); }
+            kobo::set(&k.dir, Some(to).filter(|t| !t.is_empty()))?;
+        }
         ("DELETE", ["ereaders", "access", id]) => doors::drop(app, id)?,
         ("PUT", ["ereaders", "server"]) => {
             let b = r.json()?;

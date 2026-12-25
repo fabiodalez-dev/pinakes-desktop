@@ -88,3 +88,42 @@ test('a reading program gets a key, finds the book and is sent away', async ({ a
   expect((await ask()).status).toBe(404);
   await lib.api('PUT', '/net', { accesa: false });
 });
+
+test('a Kobo on the cable is set on the library, takes the books and gives back how far one is', async ({ app, lib }, info) => {
+  const root = path.join(lib.dir, 'dischi', 'KOBOeReader', '.kobo', 'Kobo'), conf = path.join(root, 'Kobo eReader.conf');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(conf, '[OneStoreServices]\napi_endpoint=https://storeapi.kobo.com\n');
+  const { id: list } = await lib.api('POST', '/collections', { nome: 'Per il mare' });
+  await lib.api('POST', `/collections/${list}/books`, { ids: [book] });
+  await lib.api('PUT', '/net', { porta: 8780 + info.parallelIndex }); await lib.api('PUT', '/net', { accesa: true });
+  await app.open('/dispositivi');
+  await app.getByLabel('Nome del Kobo').fill('Kobo di casa');
+  await app.getByRole('button', { name: 'Aggiungi un Kobo' }).click();
+  await app.getByRole('checkbox', { name: 'Per il mare' }).check();
+  await app.getByRole('button', { name: 'Continua' }).click();
+  await expect(app.locator('dialog h2')).toHaveText('Impostazione di Kobo di casa');
+  // a computer in no network has no address to write
+  test.skip(!await app.locator('[data-riga]').count(), 'no network here');
+  await app.getByRole('button', { name: 'Imposta il Kobo collegato' }).click();
+  await expect(app.locator('#esito')).toContainText('Il Kobo è impostato.');
+  await app.locator('dialog').getByRole('button', { name: 'Chiudi' }).click();
+  await expect(app.locator('#kobo li')).toContainText('Invio: Per il mare');
+  // the reader, without its cable, finds this computer where it was told
+  const at = fs.readFileSync(conf, 'utf8').match(/api_endpoint=(.+)/)[1].replace(/\/\/[^:]+:/, '//127.0.0.1:');
+  const sent = await (await fetch(at + '/v1/library/sync')).json();
+  expect(sent.map(x => Object.keys(x)[0])).toEqual(['NewEntitlement', 'NewTag']);
+  const uuid = sent[0].NewEntitlement.BookEntitlement.Id;
+  await fetch(`${at}/v1/library/${uuid}/state`, { method: 'PUT', body: JSON.stringify({ ReadingStates: [{ CurrentBookmark: { ProgressPercent: 40 }, StatusInfo: { Status: 'Reading' }, LastModified: new Date().toISOString() }] }) });
+  await app.open(`/libro/${book}`);
+  await expect(app.locator('main')).toContainText('40%');
+  await expect(app.locator('main')).toContainText('In lettura');
+  await app.open('/dispositivi');
+  await app.getByRole('button', { name: 'Ripristina il negozio Kobo' }).click();
+  await app.toast('Salvato.');
+  expect(fs.readFileSync(conf, 'utf8')).toContain('api_endpoint=https://storeapi.kobo.com');
+  await app.getByRole('button', { name: 'Modifica: Kobo di casa' }).click();
+  await app.getByRole('checkbox', { name: 'Per il mare' }).uncheck();
+  await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
+  await expect(app.locator('#kobo li')).toContainText('Invio: Tutti gli EPUB');
+  await lib.api('PUT', '/net', { accesa: false });
+});

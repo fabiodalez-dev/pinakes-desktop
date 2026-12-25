@@ -479,10 +479,22 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
         else if doors::mine(url) {
             let origin = h("origin");
             let who = if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
-                else { waits(app, from).and_then(|()| doors::known(app, from, h("authorization")).map_err(|e| { if e.status == 403 { missed(app, from); return Error::new(401, &e.msg); } e })) };
+                else { waits(app, from).and_then(|()| doors::known(app, from, url, h("authorization")).map_err(|e| { if e.status == 403 { missed(app, from); return Error::new(401, &e.msg); } e })) };
+            let len: u64 = h("content-length").parse().unwrap_or(0);
             match who {
-                Err(e) => { let mut o = error(e); if o.status == 401 { o.more += "WWW-Authenticate: Basic realm=\"Pinakes\", charset=\"UTF-8\"\r\n"; } o }
-                Ok(_) => { slow.more(300); let _turn = lock(&app.home.pages); carried(doors::answer(app, Req::new(method, url, vec![])), false) }
+                Err(e) => { if len <= 1 << 20 { std::io::copy(&mut r.by_ref().take(len), &mut std::io::sink())?; } let mut o = error(e); if o.status == 401 { o.more += "WWW-Authenticate: Basic realm=\"Pinakes\", charset=\"UTF-8\"\r\n"; } o }
+                Ok(_) if len > 1 << 20 => error(Error::new(413, "Il file è troppo grande.")),
+                Ok(a) => {
+                    slow.more(300);
+                    let mut body = vec![];
+                    r.by_ref().take(len).read_to_end(&mut body)?;
+                    if (body.len() as u64) < len { return Ok(()); }
+                    let _turn = lock(&app.home.pages);
+                    let (r, head) = doors::answer(app, &a, h("host"), h("x-kobo-synctoken"), Req::new(method, url, body));
+                    let mut o = carried(r, false);
+                    o.more += &head;
+                    o
+                }
             }
         }
         else if !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }

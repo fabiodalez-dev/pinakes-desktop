@@ -1,13 +1,17 @@
-//! The catalogue for reading programs, asked through a real connection.
+//! The catalogue for reading programs and what a Kobo asks, through a real connection.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use pinakes_core::{home, scrape::Recorded, App, Reply, Req};
 use serde_json::{json, Value};
 use std::{io::{Read, Write}, net::TcpStream, path::PathBuf, sync::Arc};
 
+fn disks() -> &'static std::path::Path {
+    static D: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    D.get_or_init(|| { let d = tempfile::tempdir().unwrap(); std::fs::create_dir_all(d.path().join("KOBOeReader/.kobo/Kobo")).unwrap(); d }).path()
+}
 struct House { app: Arc<App>, dir: tempfile::TempDir, port: u16 }
 fn fixture(n: &str) -> PathBuf { PathBuf::from("tests/fixtures").canonicalize().unwrap().join(n) }
 fn house(port: u16) -> House {
-    std::env::set_var("PINAKES_DISKS", "/nessuno");
+    std::env::set_var("PINAKES_DISKS", disks());
     let dir = tempfile::tempdir().unwrap();
     let app = Arc::new(App::with(dir.path(), Box::new(Recorded("tests/fixtures".into()))).unwrap());
     home::attach(&app, Box::new(|p| (p == "index.html").then(|| b"<h1>".to_vec())));
@@ -134,4 +138,190 @@ fn a_long_list_goes_on_page_after_page() {
     assert!(one.matches("<entry>").count() == 50 && one.contains("rel=\"next\"") && one.contains("/opds/books?page=2"));
     let (_, two) = h.page(&key, "/opds/books?page=2");
     assert!(two.matches("<entry>").count() == 11 && !two.contains("rel=\"next\""));
+}
+
+/// A Kobo as it speaks: it keeps the token, and comes back until there is no more.
+struct Kobo<'a> { h: &'a House, at: String, token: String }
+impl Kobo<'_> {
+    fn send(&self, m: &str, p: &str, b: Value) -> (u16, String, Value) {
+        let b = if b.is_null() { String::new() } else { b.to_string() };
+        let token = if self.token.is_empty() { String::new() } else { format!("x-kobo-synctoken: {}\r\n", self.token) };
+        let mut s = TcpStream::connect(("127.0.0.1", self.h.port)).unwrap();
+        write!(s, "{m} {}{p} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{token}Content-Length: {}\r\n\r\n{b}", self.at, self.h.port, b.len()).unwrap();
+        let mut out = vec![];
+        s.read_to_end(&mut out).unwrap();
+        let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&out[..at]).to_string();
+        (head.split(' ').nth(1).unwrap().parse().unwrap(), head, serde_json::from_slice(&out[at + 4..]).unwrap_or(Value::Null))
+    }
+    /// One answer, without saying that it arrived.
+    fn once(&self) -> (Vec<Value>, String, bool) {
+        let (s, head, v) = self.send("GET", "/v1/library/sync?Filter=ALL", Value::Null);
+        assert_eq!(s, 200, "{v}");
+        let token = head.lines().find_map(|l| l.strip_prefix("x-kobo-synctoken: ")).unwrap().to_string();
+        (v.as_array().unwrap().clone(), token, head.contains("x-kobo-sync: continue"))
+    }
+    fn sync(&mut self) -> Vec<Value> {
+        let mut all = vec![];
+        loop { let (l, t, more) = self.once(); all.extend(l); self.token = t; if !more { return all; } }
+    }
+}
+fn kinds(l: &[Value]) -> Vec<&str> { l.iter().map(|x| x.as_object().unwrap().keys().next().unwrap().as_str()).collect() }
+fn kobo<'a>(h: &'a House, lists: Value) -> (Kobo<'a>, String, String) {
+    let v = h.ask("POST", "/api/ereaders/access", json!({ "tipo": "kobo", "nome": "Kobo di casa", "raccolte": lists }));
+    let key = v["chiave"].as_str().unwrap().to_string();
+    (Kobo { h, at: format!("/kobo/{key}"), token: String::new() }, key, v["accessi"].as_array().unwrap().last().unwrap()["id"].as_str().unwrap().into())
+}
+
+#[test]
+fn a_kobo_takes_books_and_lists_and_only_what_is_new() {
+    let h = house(18645);
+    let epub = h.item("pinocchio.epub", json!({ "titolo": "Pinocchio", "collana": "Classici", "numero_serie": "2" }));
+    h.item("dante.pdf", Value::Null);
+    let list = h.ask("POST", "/api/collections", json!({ "nome": "Per il mare" }))["id"].clone();
+    h.ask("POST", &format!("/api/collections/{list}/books"), json!({ "ids": [epub] }));
+    assert_eq!(h.wire("GET", "/kobo/0123456789abcdef0123456789abcdef/v1/library/sync", "").0, 404);
+    let (mut k, key, id) = kobo(&h, json!([]));
+    assert_eq!(h.wire("GET", "/kobo/0123456789abcdef0123456789abcdef/v1/library/sync", "").0, 401);
+    // everything it is told leads here, and nothing to the shop
+    let (_, _, v) = k.send("GET", "/v1/initialization", Value::Null);
+    let base = format!("http://127.0.0.1:{}{}", h.port, k.at);
+    assert_eq!(v["Resources"]["library_sync"], json!(format!("{base}/v1/library/sync")));
+    assert!(!v.to_string().contains("kobo.com"));
+    assert!(k.send("POST", "/v1/auth/device", json!({ "UserKey": "u" })).2["AccessToken"].is_string());
+    assert_eq!(k.send("POST", "/v1/analytics/event", json!({ "Events": [] })).0, 200);
+    // an answer that got lost comes again
+    assert_eq!(kinds(&k.once().0), ["NewEntitlement", "NewTag"]);
+    k.token = B64.encode(r#"{"pinakes":0}"#);
+    let l = k.sync();
+    assert_eq!(kinds(&l), ["NewEntitlement", "NewTag"]);
+    let m = &l[0]["NewEntitlement"]["BookMetadata"];
+    assert_eq!((&m["Title"], &m["Contributors"], &m["Series"]["Name"], &m["Series"]["Number"], &m["Language"]), (&json!("Pinocchio"), &json!(["Carlo Collodi"]), &json!("Classici"), &json!("2"), &json!("it")));
+    let uuid = l[0]["NewEntitlement"]["BookEntitlement"]["Id"].as_str().unwrap().to_string();
+    assert_eq!((&l[1]["NewTag"]["Tag"]["Name"], &l[1]["NewTag"]["Tag"]["Items"][0]["RevisionId"]), (&json!("Per il mare"), &json!(uuid)));
+    // the file and the cover are where it was told
+    let path = |u: &str| u.strip_prefix(&format!("http://127.0.0.1:{}", h.port)).unwrap().to_string();
+    let (s, _, b) = h.wire("GET", &path(m["DownloadUrls"][0]["Url"].as_str().unwrap()), "");
+    assert!(s == 200 && b == std::fs::read(fixture("pinocchio.epub")).unwrap());
+    let image = path(v["Resources"]["image_url_template"].as_str().unwrap()).replace("{ImageId}", m["CoverImageId"].as_str().unwrap()).replace("{Width}", "300").replace("{Height}", "400");
+    let (s, _, b) = h.wire("GET", &image, "");
+    assert!(s == 200 && b.starts_with(&[0xff, 0xd8]));
+    assert_eq!(k.send("GET", "/download/00000001-0000-4000-a000-000000000000/epub", Value::Null).0, 404);
+    // nothing new, nothing sent; what changes goes, what goes in the bin is taken off, what comes back returns
+    assert!(k.sync().is_empty());
+    h.ask("PUT", &format!("/api/books/{epub}"), json!({ "private_comment": "solo mio" }));
+    assert!(k.sync().is_empty());
+    h.ask("PUT", &format!("/api/books/{epub}"), json!({ "titolo": "Le avventure" }));
+    assert_eq!(kinds(&k.sync()), ["ChangedEntitlement"]);
+    h.ask("DELETE", &format!("/api/books/{epub}"), Value::Null);
+    let l = k.sync();
+    assert_eq!((kinds(&l), &l[0]["ChangedEntitlement"]["BookEntitlement"]["IsRemoved"]), (vec!["ChangedEntitlement", "DeletedTag"], &json!(true)));
+    assert!(k.sync().is_empty());
+    h.ask("POST", &format!("/api/books/{epub}/restore"), Value::Null);
+    assert_eq!(kinds(&k.sync()), ["NewEntitlement", "NewTag"]);
+    // deleted on the reader it does not come back by itself, but when it is asked for
+    assert_eq!(k.send("DELETE", &format!("/v1/library/{uuid}"), Value::Null).0, 200);
+    k.sync();
+    assert!(!kinds(&k.sync()).contains(&"NewEntitlement"));
+    assert!(h.ask("GET", &format!("/api/books/{epub}"), Value::Null)["digitali"][0].is_object(), "the library keeps it");
+    h.ask("PUT", &format!("/api/ereaders/access/{id}"), json!({ "di_nuovo": true }));
+    assert!(kinds(&k.sync()).contains(&"NewEntitlement"));
+    // its key opens nothing else, and once taken back opens nothing
+    assert_eq!((h.page(&key, "/opds").0, h.wire("GET", "/api/books", "").0), (404, 401));
+    h.ask("DELETE", &format!("/api/ereaders/access/{id}"), Value::Null);
+    assert_eq!(k.send("GET", "/v1/library/sync", Value::Null).0, 404);
+}
+
+#[test]
+fn a_kobo_takes_only_the_lists_chosen_and_many_books_in_more_answers() {
+    let h = house(18646);
+    let one = h.item("pinocchio.epub", Value::Null);
+    let c = rusqlite::Connection::open(h.dir.path().join("biblioteca.db")).unwrap();
+    for i in 0..120 {
+        let n = h.ask("POST", "/api/books", json!({ "titolo": format!("Volume {i:03}") }))["id"].as_i64().unwrap();
+        c.execute("INSERT INTO digitali (libro_id, posto, nome, formato, dimensione, impronta) SELECT ?, posto, nome, formato, dimensione, impronta FROM digitali WHERE libro_id = ?", [n, one]).unwrap();
+    }
+    let list = |name: &str, ids: Value| { let l = h.ask("POST", "/api/collections", json!({ "nome": name }))["id"].clone(); h.ask("POST", &format!("/api/collections/{l}/books"), json!({ "ids": ids })); l };
+    let (sea, hills) = (list("Mare", json!([one, one + 1])), list("Monti", json!([one + 2])));
+    let (mut all, _, _) = kobo(&h, json!([]));
+    let (first, _, more) = all.once();
+    assert!(first.len() == 100 && more);
+    all.token.clear();
+    assert_eq!(kinds(&all.sync()).iter().filter(|k| **k == "NewEntitlement").count(), 121);
+    assert_eq!(h.raw("POST", "/api/ereaders/access", json!({ "tipo": "kobo", "nome": "x", "raccolte": [999] })).0, 422);
+    let (mut some, _, id) = kobo(&h, json!([sea]));
+    assert_eq!(kinds(&some.sync()), ["NewEntitlement", "NewEntitlement", "NewTag"]);
+    // another choice: the books of the first are taken off, those of the second come
+    h.ask("PUT", &format!("/api/ereaders/access/{id}"), json!({ "raccolte": [hills] }));
+    let l = some.sync();
+    let mut k = kinds(&l);
+    k.sort();
+    assert_eq!(k, ["ChangedEntitlement", "ChangedEntitlement", "DeletedTag", "NewEntitlement", "NewTag"]);
+}
+
+#[test]
+fn how_far_one_has_read_goes_and_comes() {
+    let h = house(18647);
+    let b = h.item("pinocchio.epub", json!({ "numero_pagine": 200 }));
+    let (mut k, _, _) = kobo(&h, json!([]));
+    let l = k.sync();
+    let e = &l[0]["NewEntitlement"];
+    assert_eq!(e["ReadingState"]["StatusInfo"]["Status"], "ReadyToRead");
+    let uuid = e["BookEntitlement"]["Id"].as_str().unwrap().to_string();
+    let say = |k: &Kobo, status: &str, part: f64, at: &str| { let (s, _, v) = k.send("PUT", &format!("/v1/library/{uuid}/state"), json!({ "ReadingStates": [{ "EntitlementId": uuid, "LastModified": at, "CurrentBookmark": { "LastModified": at, "ProgressPercent": part, "ContentSourceProgressPercent": 50, "Location": { "Source": "OEBPS/niente.xhtml", "Type": "KoboSpan", "Value": "kobo.1.1" } }, "Statistics": { "SpentReadingMinutes": 3 }, "StatusInfo": { "LastModified": at, "Status": status } }] })); assert!(s == 200 && v["RequestResult"] == "Success", "{v}"); };
+    let item = || h.ask("GET", &format!("/api/books/{b}"), Value::Null);
+    let now = chrono::Utc::now();
+    let t = |s: i64| (now + chrono::Duration::seconds(s)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    // opened and left there it is not being read
+    say(&k, "ReadyToRead", 0.0, &t(-3000));
+    assert_eq!(item()["stato_lettura"], "da_leggere");
+    say(&k, "Reading", 25.0, &t(-2000));
+    let i = item();
+    assert_eq!((&i["stato_lettura"], &i["pagina_corrente"], &i["digitali"][0]["fatto"]), (&json!("in_lettura"), &json!(50), &json!(0.25)));
+    // what it said is not told back to it
+    assert!(k.sync().is_empty());
+    // read on here: the reader is told, and an older word of the reader does not take it back
+    let f = i["digitali"][0]["id"].clone();
+    h.ask("PUT", &format!("/api/digital/{f}/place"), json!({ "punto": { "parte": 1, "da": 5 }, "fatto": 0.6, "secondi": 60 }));
+    let l = k.sync();
+    assert_eq!((kinds(&l), &l[0]["ChangedReadingState"]["ReadingState"]["CurrentBookmark"]["ProgressPercent"]), (vec!["ChangedReadingState"], &json!(60)));
+    say(&k, "Reading", 30.0, &t(-1000));
+    assert_eq!(item()["digitali"][0]["fatto"], 0.6);
+    assert_eq!(kinds(&k.sync()), ["ChangedReadingState"]);
+    // the last page is not the end until it says so
+    say(&k, "Reading", 100.0, &t(3600));
+    assert_eq!(item()["stato_lettura"], "in_lettura");
+    say(&k, "Finished", 100.0, &t(3600));
+    let i = item();
+    assert_eq!((&i["stato_lettura"], &i["pagina_corrente"], i["date_read"].is_string()), (&json!("letto"), &json!(200), true));
+    // the chapter it names is found in the book, and half of it is half of its letters
+    let (s, _, _) = k.send("PUT", &format!("/v1/library/{uuid}/state"), json!({ "ReadingStates": [{ "LastModified": t(7200), "CurrentBookmark": { "ProgressPercent": 80, "ContentSourceProgressPercent": 50, "Location": { "Source": "OEBPS/testo/due.xhtml#x" } }, "StatusInfo": { "Status": "Reading" } }] }));
+    let at = h.ask("GET", &format!("/api/digital/{f}/marks"), Value::Null)["punto"].clone();
+    assert!(s == 200 && at["parte"] == 1 && at["da"].as_i64().is_some_and(|n| n > 100), "{at}");
+    // rubbish is refused and changes nothing
+    assert_eq!(k.send("PUT", "/v1/library/niente/state", json!({})).0, 404);
+}
+
+#[test]
+fn a_kobo_on_the_cable_is_set_and_put_back() {
+    let h = house(18648);
+    let root = disks().join("KOBOeReader");
+    let conf = root.join(".kobo/Kobo/Kobo eReader.conf");
+    let id = h.ask("GET", "/api/ereaders", Value::Null)["cavo"].as_array().unwrap().iter().find(|r| r["nome"] == "Kobo").unwrap()["id"].clone();
+    assert_eq!(h.raw("POST", "/api/ereaders/kobo", json!({ "lettore": id, "indirizzo": "" })).0, 409);
+    let was = "[ApplicationPreferences]\r\nLanguage=it\r\n\r\n[OneStoreServices]\r\napi_endpoint=https://storeapi.kobo.com\r\nother=1\r\n";
+    std::fs::write(&conf, was).unwrap();
+    let v = h.ask("POST", "/api/ereaders/access", json!({ "tipo": "kobo", "nome": "Kobo" }));
+    // an address that is not of here is not written
+    for a in ["http://altrove.example/kobo/0123", "http://127.0.0.1:1/kobo/x"] { assert_eq!(h.raw("POST", "/api/ereaders/kobo", json!({ "lettore": id, "indirizzo": a })).0, 422); }
+    // a machine in no network has none
+    if let Some(a) = v["da_scrivere"].as_array().unwrap().first() {
+        h.ask("POST", "/api/ereaders/kobo", json!({ "lettore": id, "indirizzo": a }));
+        let now = std::fs::read_to_string(&conf).unwrap();
+        assert_eq!(now, was.replace("https://storeapi.kobo.com", a.as_str().unwrap()));
+        assert_eq!(std::fs::read_to_string(conf.with_file_name("Kobo eReader.conf.pinakes")).unwrap(), was);
+        assert!(h.ask("GET", "/api/ereaders", Value::Null)["cavo"].as_array().unwrap().iter().any(|r| r["su_pinakes"] == true));
+    }
+    h.ask("POST", "/api/ereaders/kobo", json!({ "lettore": id, "indirizzo": "" }));
+    assert_eq!(std::fs::read_to_string(&conf).unwrap(), was);
 }

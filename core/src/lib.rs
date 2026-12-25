@@ -45,6 +45,7 @@ pub mod types;
 pub mod fields;
 mod ereaders;
 mod doors;
+mod kobo;
 mod opds;
 pub mod followed;
 pub mod tags;
