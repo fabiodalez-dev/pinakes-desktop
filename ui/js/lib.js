@@ -5,7 +5,16 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 const val = v => v == null || v === false || v === true ? '' : v instanceof Html ? v.s : Array.isArray(v) ? v.map(val).join('') : String(v).replace(/[&<>"']/g, c => ESC[c]);
 /** Every interpolated value is escaped unless it is itself an h`` template. */
 export const h = (s, ...v) => new Html(s.reduce((o, x, i) => o + x + (i < v.length ? val(v[i]) : ''), ''));
-export const put = (el, x) => { el.innerHTML = val(x); return el; };
+export const put = (el, x) => {
+  el.innerHTML = val(x);
+  // on a narrow window a row with buttons is a card: each cell carries the name of its column
+  for (const tb of $$('.tabw>.tab', el)) if ($('td .azioni', tb)) {
+    const names = $$('thead th', tb).map(c => $('.sr', c) || [t('Titolo'), t('Nome')].includes(c.textContent) ? '' : c.textContent);
+    tb.classList.add('schede');
+    for (const r of $$('tbody tr', tb)) [...r.children].forEach((c, i) => { if ($('.azioni', c)) c.classList.add('fai'); else if ($('input', c)) c.classList.add('scegli'); else if (names[i] && c.textContent.trim()) c.dataset.nome = names[i]; });
+  }
+  return el;
+};
 export const $ = (s, e = document) => e.querySelector(s);
 export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 
@@ -127,7 +136,7 @@ export const frameTheme = tema => native && call('set_theme', { tema });
 export const openFile = id => call('open_file', { id });
 export const openAttachment = id => call('open_attachment', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
-export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
+export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini k${(b.id ?? 0) % 5}"></div>`;
 
 export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };
 const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' }, videogioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' }, gioco: { da_leggere: 'Da giocare', in_lettura: 'In gioco', letto: 'Giocato' } };

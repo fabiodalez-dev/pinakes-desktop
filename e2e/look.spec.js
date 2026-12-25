@@ -140,3 +140,18 @@ test('the bar of who browses keeps its search readable, and no page is wider tha
     }
   }
 });
+
+test('on a narrow window the rows of a table are whole, with their buttons and the names of the columns', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'La storia' }), s = await lib.api('POST', '/shelves', { stanza: 'Studio', scaffale: 'Alta', mensola: '1' });
+  await lib.api('POST', '/loans', { libro_id: b.id, persona: 'Marta', data_prestito: '2026-01-10', data_scadenza: '2026-02-10' });
+  await app.setViewportSize({ width: 420, height: 860 });
+  for (const to of ['/prestiti', '/scaffali', '/archivio/autori', '/tipi', '/persone']) {
+    await app.open(to);
+    expect(await app.locator('.tabw').first().evaluate(e => e.scrollWidth - e.clientWidth), to).toBeLessThanOrEqual(0);
+  }
+  await app.open('/prestiti');
+  await expect(app.locator('td[data-nome="Rientro"]')).toBeVisible();
+  await app.getByRole('button', { name: 'Restituito' }).click();
+  await app.open('/scaffali'); await app.locator(`tr[data-id="${s.id}"]`).getByRole('button').last().click();
+  await expect(app.locator('dialog[open]')).toBeVisible();
+});
