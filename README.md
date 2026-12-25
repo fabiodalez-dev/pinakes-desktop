@@ -23,6 +23,11 @@ There is no server, no account and no database to install. The application goes 
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
 - **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.
+- **A list of ISBNs, pasted.** In any form, with words around them: it says which are wrong, repeated or already yours, and looks up the rest.
+- **Compare and correct.** What the catalogues say beside what you have, field by field; find and replace a text in many items, seeing every change first.
+- **Pages of the authors.** Life, dates and portrait from Wikipedia when you ask, with source and licence, and all their works you own or want.
+- **On paper.** A PDF catalogue by author, place or genre, and an inventory with the values for an insurer.
+- **Open formats.** The whole library as [JSON](docs/json.md), there and back; a page to read or print; [Markdown notes](docs/markdown.md) for Obsidian, where what you add stays.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match.
 - **In five languages:** Italian, English, French, German and Danish.
 

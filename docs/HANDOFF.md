@@ -141,6 +141,17 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
   - nothing is encrypted: a home computer has no certificate a phone would trust. The settings say so.
   - devices, password (PBKDF2 with SHA-512) and port are in `exchange::KEYS`: they never enter a backup and are never taken from one.
 
+## Codes, comparisons, authors, exports (0.5.0)
+
+- `isbn::in_text` finds codes in any text; `POST codes` says which are wrong, repeated or owned, and the page of *To tidy up* hands the rest to its queue.
+- `GET books/{id}/compare` puts present and found side by side; `ui/js/changes.js` has the dialog (`pickFields`), used for authors too. Filling the gaps (`enrich`) is another road and has not changed.
+- `replace.rs` tries the change inside a transaction and rolls it back for the preview. Authors, publishers and series are not among its fields: they are renamed in *Authors and genres*.
+- `authors.rs` asks Wikidata, Wikipedia and Commons. Text and portrait are kept with source and licence, and a portrait without a known licence is not offered. Portraits are files `p<id>-….jpg` in the folder of the covers.
+- `services::links` makes the links to Goodreads, WorldCat, LibraryThing and Google Books from the numbers or the ISBN. Europeana (`europeana.rs`) needs a key and is asked last; its fixtures are made up from the documentation.
+- `whole.rs` is the library as JSON, read from the schema: see `docs/json.md`. A new table is in it by itself, and `core/tests/whole.rs` fails until that test puts a row in it, or the table is named in `LEFT_OUT`. A new column that is worked out from others goes in `DERIVED`. A new column that names a file in the folder of the covers goes in `copies::PICTURES`, from which copies, restore and JSON all read. References that are not foreign keys, as in `archivio_relazioni`, need a line of their own in `join`.
+- `markdown.rs` writes the notes: see `docs/markdown.md`. `print.rs` makes catalogue and inventory, laid on pages first and drawn after; the letters are those of the labels, which have no Chinese or Japanese.
+- `words.rs` gives the library the translations of `ui/i18n` for what it writes itself. Use `.say("…")` with the sentence in full: the test on the languages looks for it.
+
 ## Traps already met
 
 - `autofocus` on what a page inserts is followed late by WebKit, after somebody may have begun to write elsewhere. The field to begin from is marked `data-primo`, and `render` in `app.js` goes there only if nobody has chosen one.
