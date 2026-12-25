@@ -3,6 +3,7 @@ import { $, $$, api, by, count, cover, get, h, HALVES, HOUSE, icon, inside, MAKE
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
 import { nearly, shelfGrid, table } from './books.js';
+import { nearby } from './emeroteca.js';
 
 const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections', tag: 'tags' }, PER = 60;
 const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
@@ -46,7 +47,7 @@ export async function catalogue(el, _m, q) {
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const none = h`<div class="vuoto"><h2>${chosen.length || media ? t('Nessun libro corrisponde') : t('Lo scaffale è ancora vuoto')}</h2><p>${chosen.length || media ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : inside.looks ? '' : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
   const draw = l => view === 'lista' ? table(l, null, 'scheda') : shelfGrid(l, null, 'scheda');
-  const papers = p.q ? (await get('/archives/units', { q: p.q, per: 1, pubblici: 1 })).total : 0;
+  const papers = p.q ? (await get('/archives/units', { q: p.q, per: 1, pubblici: 1 })).total : 0, press = await nearby(p, '/catalogo');
   // with nothing chosen, the last arrivals stand in front; a search or a filter goes straight to what it finds
   const faces = chosen.length || !items.length ? [] : (await get('/books', { desiderata: 0, per: 24, ...(media ? { media } : {}) })).items;
   const front = [...faces.filter(b => b.copertina), ...faces.filter(b => !b.copertina)].slice(0, 11);
@@ -57,7 +58,7 @@ export async function catalogue(el, _m, q) {
       <div class="fila"><div class="chips"><p class="esiti" role="status">${t('Risultati: {n}', { n: count(first.total) })}</p>${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${chosen.length ? h`<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</div>
       <form class="barra"><label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.raccolta ? [['raccolta', t('Ordine della raccolta')]] : []), ...(media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form></div></div>
-    ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}
+    ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}${press}
     <div id="esito">${items.length ? draw(items) : none}</div>
     <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div><div class="quasi"></div></div>`);
   nearly($('.quasi', el), query(at), to, draw);

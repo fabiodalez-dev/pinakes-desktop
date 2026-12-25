@@ -4,6 +4,7 @@ import { historyDialog, lendDialog, loanTable, wireLoans } from './rest.js';
 import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere } from './services.js';
 import { dropPhotos, waiting } from './camera.js';
 import { copySection, wireCopies } from './exemplars.js';
+import { nearby } from './emeroteca.js';
 import { groupSection, putDialog, wireGroups } from './groups.js';
 import { attachSection, ownBox, ownFilters, ownInputs, ownRows, ownValues, tagDialog, tagLine, wireAttachments } from './mine.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
@@ -37,7 +38,7 @@ export async function list(el, _m, q, wish) {
   const [r, genres, shelves, opt, { items: tags }, { items: own }] = await Promise.all([get('/books', ask_), get('/genres'), get('/shelves'), get('/options'), get('/tags'), get('/fields')]), mine = ownFilters(own, p);
   const names_ = {};
   await Promise.all([['autore', 'authors'], ['editore', 'publishers'], ['collana', 'series'], ['raccolta', 'collections']].filter(([k]) => p[k]).map(async ([k, e]) => { names_[k] = (await get(`/${e}/${p[k]}`).catch(() => ({}))).nome; }));
-  const base = wish ? '/desideri' : '/libri';
+  const base = wish ? '/desideri' : '/libri', press = wish ? '' : await nearby(p, '');
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = [...FILTERS, ...mine.keys].filter(k => p[k]);
   const label = { ...mine.said, tag: v => tags.find(x => x.id == v)?.nome, stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: kindName, lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: count(+v) }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, ore: v => t('Entro {n} ore', { n: v }), preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
@@ -60,7 +61,7 @@ export async function list(el, _m, q, wish) {
       ${field('anno_da', t('Anno, dal'), p.anno_da, { type: 'number' })}${field('anno_a', t('Anno, al'), p.anno_a, { type: 'number' })}${field('ore', t('Si finisce in, ore'), p.ore, { type: 'number', attrs: 'min="0.5" step="0.5"', help: t('Al tuo passo, da dove sei arrivato.') })}${mine.inputs}</div>
       <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
-    <div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
+    ${press}<div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
     ${pager(r)}<div class="quasi"></div>
     <button class="b ico cima" hidden aria-label="${t('Torna in cima')}">${icon('sopra')}</button>
     <div class="scelti" hidden></div>`);

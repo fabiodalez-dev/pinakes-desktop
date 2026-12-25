@@ -81,6 +81,7 @@ const P = {
   cuffie: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H4zM16.500 14H20v6h-3.500z', scatola: 'M4 8l8-4 8 4v8.500l-8 4-8-4zM4 8l8 4 8-4M12 12v8.500',
   esci: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9',
   foglio: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  giornale: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 8h7M7 12h3v4H7zM12.500 12H14M12.500 15.500H14',
   pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
   barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', fumetto: 'M4 4h16v12h-8l-5 5v-5H4zM8 8h8M8 12h5', pad: 'M7 8h10a5 5 0 0 1 4.800 6.400l-.8 2.800a2 2 0 0 1-3.500.7L15 15H9l-2.500 2.900a2 2 0 0 1-3.500-.7l-.8-2.800A5 5 0 0 1 7 8zM8 10v3M6.500 11.500h3M15.500 10.500h.01M17.500 12.500h.01', dado: 'M4 4h16v16H4zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
   bollo: 'M5 4h14v16H5zM8 7h8v7H8zM8 17h5', moneta: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.500 9a3.500 3.500 0 1 0 0 6', mappa: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14', attrezzo: 'M14.500 6a4 4 0 0 1 5-3L17 5.500 18.500 7 21 4.500a4 4 0 0 1-5 5l-9 10a2 2 0 0 1-3-3z',
@@ -118,10 +119,14 @@ export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small 
 export const faceUrl = p => `${base}p${p.id}?v=${p.foto}&mini=1`;
 /** A picture of an archive. */
 export const fileUrl = (f, small) => `${base}a${f.unita_id}?v=${f.file}${small ? '&mini=1' : ''}`;
+/** A picture of a periodical: the first two letters of its name say whether of a masthead or of an issue. */
+export const issueUrl = (file, small) => `${base}${file.split('-')[0]}?v=${file}${small ? '&mini=1' : ''}`;
 /** Opens a file of an archive with the program this computer uses for it. */
 /** The frame of the window goes with the pages. */
 export const frameTheme = tema => native && call('set_theme', { tema });
 export const openFile = id => call('open_file', { id });
+/** The PDF of an issue (`p`) or of an article (`a`). */
+export const openPdf = (what, id) => call('open_pdf', { what, id });
 export const openAttachment = id => call('open_attachment', { id });
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
