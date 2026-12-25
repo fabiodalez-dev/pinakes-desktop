@@ -1,6 +1,7 @@
 //! Readings, notes, photographs and what is written about a loan.
 mod common;
 use common::*;
+use image::ImageEncoder;
 use serde_json::{json, Value};
 
 fn diary(l: &Lib, id: i64) -> Value { l.get(&format!("/api/books/{id}/diary")) }
@@ -220,4 +221,16 @@ fn a_merge_keeps_both_diaries() {
     let e = l.book(json!({ "titolo": "Vuoto", "stato_lettura": "letto", "date_read": "2021-01-01" }));
     l.post("/api/books/merge", json!({ "tieni": c, "altri": [e] }));
     assert_eq!(times(&l, c), [pair("", "2021-01-01")], "the same time is not written twice");
+}
+
+#[test]
+fn a_picture_that_unfolds_beyond_the_memory_is_refused() {
+    let l = lib();
+    let id = l.book(json!({ "titolo": "Bomba" }));
+    // 300 MB of black in a small file
+    let mut png = vec![];
+    image::codecs::png::PngEncoder::new_with_quality(&mut png, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::NoFilter)
+        .write_image(&vec![0; 10_000 * 10_000 * 3], 10_000, 10_000, image::ExtendedColorType::Rgb8).unwrap();
+    assert!(png.len() < 5_000_000, "{}", png.len());
+    assert_eq!(l.send(&format!("/api/books/{id}/photos"), &png).0, 422);
 }

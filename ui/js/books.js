@@ -4,7 +4,7 @@ import { lendDialog, loanTable, wireLoans } from './rest.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
 
 export const shelfGrid = (items, pick) => h`<ul class="scaffale">${items.map(b => h`<li class="volume"><a href="#/libro/${b.id}">${cover(b)}<b>${b.titolo}</b><span class="a">${by(b)}</span>${state(b)} ${rating(b.rating)}</a>${pick ? h`<label class="sel"><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''}><span class="sr">${t('Seleziona')} ${b.titolo}</span></label>` : ''}</li>`)}</ul>`;
-export const table = (items, pick) => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
+export const table = (items, pick) => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
 
 const picked = new Set();
 let view = null;
@@ -66,7 +66,7 @@ export async function list(el, _m, q, wish) {
   };
   const ACT = {
     tutti: () => { $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = true; picked.add(+c.value); }); draw(); },
-    ogni: async () => { const { page, per, sort, dir, ...f } = ask_; try { (await get('/books/ids', f)).ids.forEach(i => picked.add(i)); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = picked.has(+c.value); }); draw(); } catch (e) { fail(e); } },
+    ogni: async () => { const f = Object.fromEntries(Object.entries(ask_).filter(([k]) => !['page', 'per', 'sort', 'dir'].includes(k))); try { (await get('/books/ids', f)).ids.forEach(i => picked.add(i)); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = picked.has(+c.value); }); draw(); } catch (e) { fail(e); } },
     niente: () => { picked.clear(); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = false; }); draw(); },
     esporta: () => exportDialog([...picked]), etichette: () => labelDialog({ ids: [...picked] }), completa: () => complete([...picked]),
     modifica: () => bulkEdit(genres.items, shelves.items),

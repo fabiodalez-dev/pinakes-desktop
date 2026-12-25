@@ -345,6 +345,34 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
     }
 }
 
+/// Puts the item itself before its covers: whoever searches for a title alone finds many artists under it,
+/// and the one with the most editions is the one everybody means. Ties keep the order of the catalogue.
+fn nearest_first(q: &str, out: &mut [Value]) {
+    const COPIES: [&str; 12] = ["tribute", "karaoke", "cover", "covers", "covered", "lullaby", "renditions", "originally", "performed", "instrumental", "tributo", "hommage"];
+    const SMALL: [&str; 12] = ["the", "a", "an", "il", "lo", "la", "le", "les", "der", "die", "das", "and"];
+    let words = |t: &str| -> Vec<String> { text::fold(t).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() };
+    let asked = words(q);
+    let extra = |t: &str| words(t).into_iter().filter(|w| !asked.contains(w) && !SMALL.contains(&w.as_str())).collect::<Vec<_>>();
+    let work = |x: &Value| (words(s(&x["autore"])), words(s(&x["titolo"])).into_iter().filter(|w| asked.contains(w)).collect::<Vec<_>>());
+    let all: Vec<_> = out.iter().map(work).collect();
+    // the artist counts only when some of the words were for him: half of his name, and not a word of the title
+    let named = |x: &Value| {
+        let (who, title) = (words(s(&x["autore"])).into_iter().filter(|w| !SMALL.contains(&w.as_str())).collect::<Vec<_>>(), words(s(&x["titolo"])));
+        let said = who.iter().filter(|w| asked.contains(w) && !title.contains(w)).count();
+        said > 0 && said * 2 >= who.len()
+    };
+    let mut keyed: Vec<_> = out.iter().zip(&all).map(|(x, w)| {
+        let (title, who) = (extra(s(&x["titolo"])), extra(s(&x["autore"])));
+        let copy = title.iter().chain(&who).any(|w| COPIES.contains(&w.as_str()));
+        let any = out.iter().any(&named);
+        let named = named(x);
+        let editions = all.iter().filter(|o| o.0 == w.0 && o.1 == w.1).count();
+        ((copy, any && !named, title.len() + if named { who.len() } else { 0 }, std::cmp::Reverse(editions)), x.clone())
+    }).collect();
+    keyed.sort_by_key(|k| k.0);
+    for (to, (_, x)) in out.iter_mut().zip(keyed) { *to = x; }
+}
+
 pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
     let q = text::collapse(&q.replace(['"', '\\', '*', '?', ':', '(', ')', '[', ']', '/', '!', '~', '^', '{', '}'], " "));
     if q.chars().count() < 2 {
@@ -386,8 +414,6 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
             },
         }
     }
-    // the fewer words that were not asked for, the nearer the item; ties keep the order of the catalogue
-    let asked: Vec<String> = q.to_lowercase().split(' ').map(str::to_string).collect();
-    out.sort_by_key(|x| format!("{} {}", s(&x["titolo"]), s(&x["autore"])).to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !asked.iter().any(|a| a == w)).count());
+    nearest_first(&q, &mut out);
     Ok(json!({ "items": out, "avviso": failed.filter(|e| e == "token").map(|_| "Discogs rifiuta il token: controllalo nelle impostazioni.") }))
 }

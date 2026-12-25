@@ -19,6 +19,45 @@ pub trait Fetch: Send + Sync {
     fn get_within(&self, url: &str, key: Key, _secs: u64) -> Result<Page, String> {
         self.get(url, key)
     }
+    /// Somebody has answered in full: whoever is still silent is not waited for much longer.
+    fn enough(&self) {}
+    /// What is asked from here on has all its time again.
+    fn afresh(&self) {}
+}
+
+/// The same catalogues for a person who is waiting: once one of them has given a complete record,
+/// the others have a few seconds to add what they know.
+pub struct Hurried { web: std::sync::Arc<dyn Fetch>, grace: Duration, until: Mutex<Option<Instant>> }
+
+impl Hurried {
+    pub fn new(web: std::sync::Arc<dyn Fetch>, grace: Duration) -> Self { Hurried { web, grace, until: Mutex::default() } }
+
+    fn wait(&self, ask: impl FnOnce(&dyn Fetch) -> Result<Page, String> + Send + 'static) -> Result<Page, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let web = self.web.clone();
+        std::thread::spawn(move || { let _ = tx.send(ask(&*web)); });
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(r) => return r,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("internal".into()),
+                Err(_) if self.until.lock().unwrap().is_some_and(|t| Instant::now() > t) => return Err("slow".into()),
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+impl Fetch for Hurried {
+    fn get(&self, url: &str, key: Key) -> Result<Page, String> {
+        let (u, k) = (url.to_string(), key.map(|(a, b)| (a.to_string(), b.to_string())));
+        self.wait(move |w| w.get(&u, k.as_ref().map(|(a, b)| (a.as_str(), b.as_str()))))
+    }
+    fn get_within(&self, url: &str, key: Key, secs: u64) -> Result<Page, String> {
+        let (u, k) = (url.to_string(), key.map(|(a, b)| (a.to_string(), b.to_string())));
+        self.wait(move |w| w.get_within(&u, k.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), secs))
+    }
+    fn enough(&self) { self.until.lock().unwrap().get_or_insert(Instant::now() + self.grace); }
+    fn afresh(&self) { *self.until.lock().unwrap() = None; }
 }
 
 pub const UA: &str = concat!("PinakesDesktop/", env!("CARGO_PKG_VERSION"), " (https://github.com/fabiodalez-dev/Pinakes)");
@@ -804,7 +843,10 @@ pub fn sources(i13: &str) -> Vec<&'static str> {
 
 pub(crate) const CUSTOM: &str = "Fonte personale";
 
-fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Book>, String> {
+/// Every catalogue of books, by name: the weekly check asks each one.
+pub fn catalogues() -> Vec<&'static str> { ["SBN", "Open Library"].into_iter().chain(SRU.iter().map(|c| c.name)).collect() }
+
+pub fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Book>, String> {
     match name {
         "SBN" => sbn(web, i13),
         "Open Library" => open_library(web, i13),
@@ -831,8 +873,14 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     }
     let round = |names: &[&'static str]| -> Vec<(&'static str, Result<Option<Book>, String>)> {
         std::thread::scope(|s| {
-            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ let i13 = &i13; move || ask(web, n, i13, keys) }))).collect();
-            h.into_iter().map(|(n, t)| (n, t.join().unwrap_or_else(|_| Err("internal".into())))).collect()
+            let h: Vec<_> = names.iter().map(|n| (*n, s.spawn({ let i13 = &i13; move || {
+                let r = ask(web, n, i13, keys);
+                if matches!(&r, Ok(Some(b)) if ["titolo", "autori", "editori", "anno_pubblicazione"].iter().all(|k| b.contains_key(*k))) { web.enough(); }
+                r
+            } }))).collect();
+            let r = h.into_iter().map(|(n, t)| (n, t.join().unwrap_or_else(|_| Err("internal".into())))).collect();
+            web.afresh();
+            r
         })
     };
     let mut found = round(&names);

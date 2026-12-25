@@ -143,3 +143,32 @@ fn the_key_of_google_is_tried() {
     let l = lib();
     assert_eq!((l.get("/api/settings/google")["stato"].clone(), l.no("GET", "/api/settings/altro", Value::Null).0), (json!("assente"), 404));
 }
+
+/// Two catalogues: Open Library answers at once, the national one after `0`.
+struct OneIsSlow(std::time::Duration, bool);
+impl Fetch for OneIsSlow {
+    fn get(&self, url: &str, _: Key) -> Result<Page, String> {
+        let page = |b: &str| Ok(Page { status: 200, bytes: b.as_bytes().to_vec() });
+        if url.contains("sbn.it") { std::thread::sleep(self.0); return Err("late".into()); }
+        if url.contains("openlibrary.org/isbn") || url.contains("openlibrary.org/api") {
+            return page(if self.1 { r#"{"title":"Pronto","publishers":["Casa"],"publish_date":"2001","authors":[{"key":"/authors/OL1A"}]}"# } else { r#"{"title":"Pronto"}"# });
+        }
+        if url.contains("/authors/OL1A") { return page(r#"{"name":"Ada Neri"}"#); }
+        Ok(Page { status: 404, bytes: vec![] })
+    }
+}
+
+#[test]
+fn a_complete_answer_does_not_wait_for_a_slow_catalogue() {
+    use std::{sync::Arc, time::{Duration, Instant}};
+    let ask = |full: bool| {
+        let t = Instant::now();
+        let v = scrape::by_isbn(&scrape::Hurried::new(Arc::new(OneIsSlow(Duration::from_secs(3), full)), Duration::from_millis(200)), "9788807900389", &Keys::default()).unwrap();
+        (v, t.elapsed())
+    };
+    let ((full, soon), (half, late)) = std::thread::scope(|s| { let (a, b) = (s.spawn(|| ask(true)), s.spawn(|| ask(false))); (a.join().unwrap(), b.join().unwrap()) });
+    assert_eq!((full["libro"]["titolo"].as_str(), full["errori"][0]["nome"].as_str()), (Some("Pronto"), Some("SBN")));
+    assert!(soon < late && soon < Duration::from_millis(2900), "{soon:?} {late:?}");
+    // what is still missing is worth the wait
+    assert!(late >= Duration::from_secs(3) && half["libro"]["titolo"] == "Pronto", "{late:?}");
+}

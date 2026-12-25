@@ -388,3 +388,21 @@ fn a_long_filter_gives_its_choices_with_their_figures() {
     let many = l.get("/api/overview/autore");
     assert_eq!((many["items"].as_array().unwrap().len(), many["total"].clone()), (60, json!(72)));
 }
+
+#[test]
+fn the_original_comes_before_its_covers() {
+    let r = |id: u8, t: &str, a: &str| json!({ "id": format!("{id:08}-0000-0000-0000-000000000000"), "title": t, "artist-credit": [{ "name": a }] });
+    let order = |q: &str, rel: Vec<Value>| -> Vec<String> {
+        let f = fake(vec![("musicbrainz.org", 200, json!({ "releases": rel }))]);
+        items::search(&f, "disco", q, &Keys::default()).unwrap()["items"].as_array().unwrap().iter().map(|x| format!("{} / {}", x["autore"].as_str().unwrap(), x["titolo"].as_str().unwrap())).collect()
+    };
+    let moon = || vec![r(1, "Dark Side of the Moon", "Dune"), r(2, "The Dark Side of the Moon", "The Tribute Players"), r(3, "The Dark Side of the Moon", "Pink Floyd"), r(4, "Dub Side of the Moon", "Easy Star All-Stars"), r(5, "The Dark Side of the Moon", "Pink Floyd"), r(6, "The Dark Side of the Moon (Karaoke)", "Pink Floyd")];
+    let o = order("dark side of the moon", moon());
+    assert_eq!(o[..3], ["Pink Floyd / The Dark Side of the Moon", "Pink Floyd / The Dark Side of the Moon", "Dune / Dark Side of the Moon"], "{o:?}");
+    assert!(o[4..].iter().all(|x| x.contains("Tribute") || x.contains("Karaoke")), "{o:?}");
+    assert_eq!(order("dune dark side of the moon", moon())[0], "Dune / Dark Side of the Moon");
+    assert_eq!(order("tribute dark side of the moon", moon())[0], "The Tribute Players / The Dark Side of the Moon");
+    // a word of the title that is also somebody's name does not make him the artist asked for
+    let o = order("london calling", vec![r(1, "Calling the Sea", "London Symphony Orchestra"), r(2, "London Calling", "The Clash")]);
+    assert_eq!(o[0], "The Clash / London Calling");
+}

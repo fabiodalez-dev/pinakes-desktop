@@ -36,8 +36,11 @@ fn decode(from: impl std::io::BufRead + std::io::Seek) -> Option<image::DynamicI
     // a small file may unfold into a picture larger than the memory
     let mut most = image::Limits::default();
     (most.max_image_width, most.max_image_height, most.max_alloc) = (Some(12_000), Some(12_000), Some(256 * 1024 * 1024));
-    r.limits(most);
+    r.limits(most.clone());
     let mut d = r.into_decoder().ok()?;
+    // the decoder counts only what it uses itself: the picture has to fit as well
+    most.reserve(d.total_bytes()).ok()?;
+    d.set_limits(most).ok()?;
     let way = d.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut i = image::DynamicImage::from_decoder(d).ok()?;
     i.apply_orientation(way);

@@ -99,7 +99,7 @@ pub struct App {
     files: Mutex<()>,
     /// The day whose first change has already been seen.
     day: Mutex<Option<chrono::NaiveDate>>,
-    pub(crate) web: Box<dyn scrape::Fetch>,
+    pub(crate) web: std::sync::Arc<dyn scrape::Fetch>,
 }
 
 impl App {
@@ -118,7 +118,7 @@ impl App {
     pub fn with(dir: &Path, web: Box<dyn scrape::Fetch>) -> Res<App> {
         std::fs::create_dir_all(dir.join("copertine"))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web })
+        Ok(App { dir: dir.into(), db: Mutex::new(db), files: Mutex::new(()), day: Mutex::new(None), web: web.into() })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         self.db.lock().unwrap_or_else(|p| p.into_inner())

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 11] = ["lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 12] = ["primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
@@ -305,7 +305,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let mut v = if !r.q("rif").is_empty() { items::by_ref(&*app.web, r.q("rif"), &k)? }
                 // a barcode that is no ISBN is on a record, or on something no free catalogue knows
                 else if isbn::typed(code).is_none() && (isbn::normalize_ean(code).is_some() || r.q("tipo") == "disco") { items::by_code(&*app.web, code, &k)? }
-                else { scrape::by_isbn(&*app.web, code, &k)? };
+                else { scrape::by_isbn(&scrape::Hurried::new(app.web.clone(), std::time::Duration::from_secs(3)), code, &k)? };
             v["posseduto"] = owned(app, v["libro"]["ean"].as_str().unwrap_or(code))?;
             ok(v)
         }

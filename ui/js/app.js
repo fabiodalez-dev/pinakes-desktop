@@ -30,19 +30,33 @@ export const KINDS = () => ({
 });
 const CHOICES = ['q', 'stato', 'genere', 'posizione', 'lingua', 'anno_da', 'anno_a', 'preferiti', 'prestati'];
 
+/** What to do first, for who has just arrived: each step is ticked by itself, and the box goes away when told. */
+function firstSteps(s, set, shelves) {
+  if (set.primi_passi || s.totali.libri >= 25) return '';
+  const steps = [
+    [s.totali.libri > 0, t('Aggiungi qualcosa'), t('Un codice a barre, un titolo, o un elenco che hai già.'), '#/aggiungi', t('Aggiungi'), '#/scambio', t('Importa un file')],
+    [shelves > 0, t('Disegna i tuoi scaffali'), t('Stanza, scaffale e mensola: così ogni cosa si ritrova.'), '#/scaffali', t('Apri gli scaffali')],
+    [!!(set.discogs_token || set.google_key || set.custom_url), t('Collega i servizi, se vuoi'), t('I cataloghi pubblici sono già attivi. Discogs e Google vogliono una chiave tua, gratuita.'), '#/impostazioni', t('Apri le impostazioni')],
+    [!!(set.ultimo_backup || set.cartella_copie), t('Metti al sicuro la biblioteca'), t('Scegli una cartella: una volta alla settimana ci scrivo una copia completa.'), '#/scambio', t('Scegli la cartella')],
+  ];
+  if (steps.every(x => x[0])) return '';
+  return h`<section id="passi"><div class="testa"><h2>${t('Primi passi')}</h2><button type="button" class="link">${t('Nascondi')}</button></div><ol>${steps.map(([ok, title, words, to, label, to2, label2]) => h`<li class="${ok ? 'fatto' : ''}"><b>${title}${ok ? h`<span class="sr"> (${t('fatto')})</span>` : ''}</b><p>${words}</p><a class="link" href="${to}">${label}</a>${to2 ? h` · <a class="link" href="${to2}">${label2}</a>` : ''}</li>`)}</ol></section>`;
+}
 async function home(el, _m, q) {
   const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && (['media', 'sort', 'dir'].includes(k) || CHOICES.includes(k))));
   const media = p.media ?? '', chosen = CHOICES.some(k => p[k]), one = media ? { media } : {};
-  const [o, s, set_] = await Promise.all([get('/overview', p), get('/stats'), get('/settings')]);
+  const [o, s, set_, places] = await Promise.all([get('/overview', p), get('/stats'), get('/settings'), get('/shelves')]);
+  const steps = firstSteps(s, set_, places.items.length), hide = () => $('#passi button', el)?.addEventListener('click', async () => { try { await api('PUT', '/settings', { primi_passi: 'visti' }); $('#passi', el).remove(); $('h1', el).setAttribute('tabindex', -1); $('h1', el).focus(); } catch (e) { fail(e); } });
   // copies next to the library do not survive the disk they are on
   const old = s.totali.libri >= 20 && !(Date.now() - new Date(set_.ultimo_backup || 0) < 30 * 864e5);
   const kinds = KINDS(), [, , addOne, done, todo] = kinds[media] ?? kinds[''];
   const addTo = '#/aggiungi' + (['disco', 'dvd', 'audiolibro', 'altro'].includes(media) ? '?tipo=' + media : '');
   const T = o.totali, add = h`<a class="b p" href="${addTo}">${icon('piu')}${addOne}</a>`;
   if (!s.totali.libri && !s.desiderata) {
-    return put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div></div>
+    put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div></div>
       <div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Aggiungi il primo libro con il codice ISBN che trovi sul retro, oppure importa un elenco che hai già.')}</p>
-      <div class="azioni"><a class="b p" href="#/aggiungi">${icon('piu')}${t('Aggiungi un libro')}</a><a class="b" href="#/scambio">${t('Importa un file')}</a></div></div>`);
+      <div class="azioni"><a class="b p" href="#/aggiungi">${icon('piu')}${t('Aggiungi un libro')}</a><a class="b" href="#/scambio">${t('Importa un file')}</a></div></div>${steps ? h`<br>${steps}` : ''}`);
+    return hide();
   }
   const to = (n, path = '/') => { const u = new URLSearchParams(Object.entries({ ...p, ...n }).filter(([, v]) => v !== '' && v != null)).toString(); return path + (u ? '?' + u : ''); };
   const shows = chosen || p.sort;
@@ -60,7 +74,7 @@ async function home(el, _m, q) {
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const bars = (l, k, name) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.slice(0, 8).map(x => h`<li><span><a class="link" href="#${to({ [k]: x.id })}">${name(x)}</a></span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div>${add}</div>
-    ${old ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}
+    ${steps}${old ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}
     <nav class="tipi" aria-label="${t('Tipo')}">${tabs.map(([k, [name, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${name}</span><b>${count(k ? here[k] ?? 0 : o.tipi.reduce((a, x) => a + x.n, 0))}</b></a>`)}</nav>
     <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(T.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${t('desideri')}</a></li></ul>
     ${T.libri || chosen ? h`<form class="barra scegli-casa" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>
@@ -77,6 +91,7 @@ async function home(el, _m, q) {
     ${first.items.length ? h`<section class="sez" id="attesa"><div class="testa"><h2>${t('Ti aspettano da più tempo')}</h2><a class="link" href="#${to({ stato: 'da_leggere' })}">${t('Vedi tutti')}</a></div>${books.shelfGrid(first.items)}</section>` : ''}
     ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(o.posizioni, 'posizione', shelf)}</section>` : ''}</div>` : ''}
     ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`}`);
+  hide();
   const bar = $('.scegli-casa', el);
   if (bar) {
     // the page is drawn again after a choice: whoever uses the keyboard stays where they were
