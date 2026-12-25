@@ -219,3 +219,23 @@ fn what_comes_from_outside_is_checked() {
     assert!(s["custom_url"].is_null() && s["nome"] == "Mia", "{s}");
     assert!(!l.1.join("fuori.png").exists());
 }
+
+#[test]
+fn what_a_file_keeps_out_is_not_put_in_the_open_by_joining() {
+    let (from, to) = (lib(), lib());
+    for l in [&from, &to] { l.post("/api/tags", json!({ "nome": "privato" })); l.book(json!({ "titolo": "Dune", "isbn13": "9788806219352" })); }
+    let new = from.book(json!({ "titolo": "Diario" }));
+    from.put(&format!("/api/books/{new}/tags"), json!({ "tag": ["privato"] }));
+    let tag = from.get("/api/tags")["items"][0]["id"].clone();
+    from.put("/api/site", json!({ "tag": [tag] }));
+    from.put(&format!("/api/books/{}", new - 1), json!({ "non_pubblicare": 1 }));
+    let v: Value = serde_json::from_slice(&from.file("/api/export/json")).unwrap();
+    take(&to, &v, true);
+    let s = to.get("/api/site");
+    assert_eq!((s["totale"].as_i64(), s["titoli"].as_i64()), (Some(2), Some(0)));
+    // and a file that says nothing does not open what is shut here
+    let mut v = v;
+    v["tabelle"]["tag"][0]["fuori_pagina"] = json!(0);
+    take(&to, &v, true);
+    assert_eq!(to.get("/api/site")["titoli"], 0);
+}

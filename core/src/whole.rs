@@ -278,7 +278,8 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 if let Some(first) = owners.first() {
                     // it belongs to an item: it comes in with a new one, or to put an old one in something new
                     let on = match owners.iter().find(|o| o.0 == "libri") { Some(b) => b.2 || first.0 != "libri" && first.2, None => first.2 };
-                    if !on { continue; }
+                    // but what a person must not see is kept from them also when all is already here
+                    if !on && !t.name.starts_with("nascosti") { continue; }
                     // a code two things cannot share stays with the one that was here
                     for u in t.unique.iter().filter(|u| u.len() == 1) {
                         if !row[&u[0]].is_null() && tx.query_row(&format!("SELECT count(*) FROM \"{}\" WHERE \"{}\" = ?", t.name, u[0]), [sql(&row[&u[0]])], |r| r.get::<_, i64>(0))? > 0 { row[&u[0]] = Value::Null; }
@@ -286,7 +287,10 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 } else if t.id {
                     match twin(&tx, src, t, &row, old, &fresh) {
                         Ok(None) => {}
-                        Ok(Some(i)) => { map.entry(t.name.clone()).or_default().insert(old, (i, false)); here += (t.name == "libri") as i64; continue; }
+                        Ok(Some(i)) => {
+                            // what one of the two keeps out of the public page stays out
+                            for (of, k) in [("tag", "fuori_pagina"), ("libri", "non_pubblicare")] { if t.name == of && row[k] == 1 { tx.execute(&format!("UPDATE main.{of} SET {k} = 1 WHERE id = ?"), [i])?; } }
+                            map.entry(t.name.clone()).or_default().insert(old, (i, false)); here += (t.name == "libri") as i64; continue; }
                         // its codes are those of two items
                         Err(e) if e.status == 409 => { wrong.push(json!({ "titolo": row["titolo"], "errore": e.msg })); continue; }
                         Err(e) => return Err(e),

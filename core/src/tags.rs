@@ -39,7 +39,10 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
     })
 }
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
-    // what it kept out of the public page stays out by itself
+    // who does not see it does not take it away
+    one(c, id)?;
+    // from whom it kept its items they are still kept, one by one; and so out of the public page
+    c.execute("INSERT OR IGNORE INTO main.nascosti (lettore_id, libro_id) SELECT n.lettore_id, j.libro_id FROM main.nascosti_tag n JOIN main.libri_tag j ON j.tag_id = n.tag_id WHERE n.tag_id = ?", [id])?;
     c.execute("UPDATE main.libri SET non_pubblicare = 1 WHERE id IN (SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.id = ? AND t.fuori_pagina)", [id])?;
     if c.execute("DELETE FROM main.tag WHERE id = ?", [id])? == 0 { Err(missing()) } else { Ok(()) }
 }

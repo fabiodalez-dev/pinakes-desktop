@@ -153,3 +153,18 @@ fn a_link_in_place_of_a_page_is_replaced_and_what_it_led_to_is_untouched() {
     if s < 300 { for f in ["index.html", "catalogo.json"] { assert!(!std::fs::symlink_metadata(d.join(f)).unwrap().is_symlink() && read(&d.join(f)).contains("Due"), "{f}"); } }
     assert!(!std::fs::read_dir(&d).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".tmp")));
 }
+
+#[test]
+fn an_age_somebody_at_home_has_not_keeps_the_item_out_too() {
+    let l = lib();
+    let (d, _t) = folder();
+    for (t, a) in [("Per adulti", json!("VM 18")), ("Non si capisce", json!("chissà")), ("Per tutti", json!("PER TUTTI")), ("Senza", Value::Null)] { l.book(json!({ "titolo": t, "classificazione_eta": a })); }
+    assert_eq!(l.get("/api/site")["nascosti"], 0, "nobody at home has an age");
+    let lia = l.post("/api/readers", json!({ "nome": "Lia", "livello": "guarda", "eta": 10 }))["id"].clone();
+    let p = shown(&l, &d);
+    assert!(p.contains("Per tutti") && p.contains("Senza") && !p.contains("Per adulti") && !p.contains("Non si capisce"), "{p}");
+    // what the page leaves out is what that person does not see
+    let ids: Vec<i64> = l.get("/api/books")["items"].as_array().unwrap().iter().map(|b| b["id"].as_i64().unwrap()).collect();
+    let unseen = ids.iter().filter(|i| l.get(&format!("/api/books/{i}/hidden"))["items"].as_array().unwrap().iter().any(|r| r["id"] == lia && (r["per_eta"] == 1 || r["eta_ignota"] == 1))).count();
+    assert_eq!(l.get("/api/site")["nascosti"], unseen);
+}

@@ -50,6 +50,13 @@ const THROUGH: [(&str, Joined, bool); 7] = [
     ("generi", &[("libri", "genere_id")], true), ("collane", &[("libri", "collana_id"), ("libri_collane", "collana_id")], true), ("posizioni", &[("libri", "posizione_id"), ("copie", "posizione_id")], true),
 ];
 
+/// Whether the item `l` is kept from the person `r` (a number, or where to find one): by hand, by a tag, by its age. The only
+/// place that says it, for the eyes of a person and for what is shown to everybody (site.rs).
+pub(crate) fn kept(r: &str) -> String {
+    format!("(EXISTS (SELECT 1 FROM main.nascosti n WHERE n.lettore_id = {r} AND n.libro_id = l.id) OR EXISTS (SELECT 1 FROM main.nascosti_tag n JOIN main.libri_tag t ON t.tag_id = n.tag_id WHERE n.lettore_id = {r} AND t.libro_id = l.id) \
+        OR coalesce(eta(l.classificazione_eta) > (SELECT eta FROM main.lettori WHERE id = {r}), 0))")
+}
+
 /// Gives the connection the eyes of a person.
 pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
     let had: Vec<String> = c.prepare("SELECT name FROM temp.sqlite_master WHERE type = 'view'")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
@@ -62,7 +69,7 @@ pub(crate) fn see(c: &Connection, w: Who) -> rusqlite::Result<()> {
     if w.id > 0 {
         let cols: Vec<String> = c.prepare("SELECT name FROM pragma_table_info('libri', 'main')")?.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?.into_iter()
             .map(|k| match OWN.iter().find(|x| x.0 == k) { None => format!("l.{k}"), Some((_, "")) => format!("p.{k}"), Some((_, d)) => format!("coalesce(p.{k}, {d}) AS {k}") }).collect();
-        let hidden = if w.limited { format!("WHERE NOT EXISTS (SELECT 1 FROM main.nascosti n WHERE n.lettore_id = {0} AND n.libro_id = l.id) AND NOT EXISTS (SELECT 1 FROM main.nascosti_tag n JOIN main.libri_tag t ON t.tag_id = n.tag_id WHERE n.lettore_id = {0} AND t.libro_id = l.id) AND coalesce(eta(l.classificazione_eta) <= (SELECT eta FROM main.lettori WHERE id = {0}), 1)", w.id) } else { String::new() };
+        let hidden = if w.limited { format!("WHERE NOT {}", kept(&w.id.to_string())) } else { String::new() };
         sql += &format!("CREATE TEMP VIEW libri AS SELECT {} FROM main.libri l LEFT JOIN main.personali p ON p.lettore_id = {} AND p.libro_id = l.id {hidden};", cols.join(", "), w.id);
     }
     if limited {

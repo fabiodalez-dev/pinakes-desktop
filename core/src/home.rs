@@ -439,6 +439,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
         (_, ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
+        // so is a tag that keeps something from somebody
+        ("DELETE", ["tags", id]) if app.db().query_row("SELECT EXISTS (SELECT 1 FROM main.nascosti_tag WHERE tag_id = CAST(? AS INTEGER))", [id], |r| r.get(0)).unwrap_or(true) => return no(),
         _ => {}
     }
     // from here on the library is as this person sees it

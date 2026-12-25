@@ -155,3 +155,17 @@ fn who_writes_names_the_real_table() {
         }
     }
 }
+
+#[test]
+fn a_tag_that_is_deleted_leaves_its_items_kept_from_the_same_people() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "Per grandi" }));
+    l.put(&format!("/api/books/{b}/tags"), json!({ "tag": ["adulti"] }));
+    let tag = l.get("/api/tags")["items"][0]["id"].clone();
+    let lia = l.post("/api/readers", json!({ "nome": "Lia", "livello": "guarda", "tag": [tag] }))["id"].clone();
+    let ugo = l.post("/api/readers", json!({ "nome": "Ugo", "livello": "guarda" }))["id"].clone();
+    l.del(&format!("/api/tags/{tag}"));
+    let h = l.get(&format!("/api/books/{b}/hidden"));
+    let of = |i: &Value| h["items"].as_array().unwrap().iter().find(|r| &r["id"] == i).unwrap()["nascosto"].clone();
+    assert_eq!((of(&lia), of(&ugo)), (json!(1), json!(0)));
+}

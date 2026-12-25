@@ -1,6 +1,6 @@
 //! The library as a folder of pages, for whoever wants to show it: written on this computer and nothing more. Publishing it is
 //! up to the person, on any place that holds files. Prices, loans, notes, votes and people are never in it.
-use crate::{catalog, db, exchange, home, markdown, pictures, print, routes::tx, text, words::Words, App, Error, Req, Res};
+use crate::{catalog, db, exchange, home, markdown, pictures, print, readers, routes::tx, text, words::Words, App, Error, Req, Res};
 use html_escape::encode_quoted_attribute as attr;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, path::Path};
@@ -27,7 +27,7 @@ fn keep(c: &rusqlite::Connection, b: &Value) -> Res<Value> {
     how(c)
 }
 /// Whoever keeps something from a person of the house does not mean to show it to everybody.
-const HIDDEN: &str = "SELECT libro_id FROM main.nascosti UNION SELECT j.libro_id FROM main.libri_tag j JOIN main.nascosti_tag n ON n.tag_id = j.tag_id";
+fn hidden() -> String { format!("SELECT l.id FROM main.libri l WHERE l.deleted_at IS NULL AND EXISTS (SELECT 1 FROM main.lettori r WHERE {})", readers::kept("r.id")) }
 fn clean(b: &Value) -> Value {
     let mut o: serde_json::Map<String, Value> = YES.iter().map(|(k, d)| (k.to_string(), json!(b[k].as_bool().or_else(|| b[k].as_i64().map(|n| n == 1)).unwrap_or(*d)))).collect();
     o.insert("testo".into(), json!(text::trim(b["testo"].as_str().unwrap_or("")).chars().take(2000).collect::<String>()));
@@ -35,7 +35,7 @@ fn clean(b: &Value) -> Value {
 }
 /// What would go in the pages: the items, without the ones kept out one by one, by tag, or because they are only wanted.
 fn chosen(c: &rusqlite::Connection, o: &Value) -> Res<Vec<Value>> {
-    let out: HashSet<i64> = c.prepare(&format!("SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.fuori_pagina{}", if o["nascosti"] == true { String::new() } else { format!(" UNION {HIDDEN}") }))?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let out: HashSet<i64> = c.prepare(&format!("SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.fuori_pagina{}", if o["nascosti"] == true { String::new() } else { format!(" UNION {}", hidden()) }))?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut all = catalog::list(c, &Req::new("GET", "/api/books?sort=autore", vec![]), true)?["items"].as_array_mut().map(std::mem::take).unwrap_or_default();
     all.retain(|b| b["non_pubblicare"] != 1 && (o["desideri"] == true || b["is_desiderata"] != 1) && b["id"].as_i64().is_some_and(|i| !out.contains(&i)));
     Ok(all)
@@ -47,7 +47,7 @@ pub fn state(app: &App) -> Res<Value> {
     let n = chosen(&c, &o)?.len();
     let total: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     let alone: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND non_pubblicare = 1", [], |r| r.get(0))?;
-    let hidden: i64 = c.query_row(&format!("SELECT count(*) FROM main.libri WHERE deleted_at IS NULL AND id IN ({HIDDEN})"), [], |r| r.get(0))?;
+    let hidden: i64 = c.query_row(&format!("SELECT count(*) FROM ({})", hidden()), [], |r| r.get(0))?;
     Ok(json!({ "nascosti": hidden, "opzioni": o, "cartella": db::setting(&c, FOLDER)?.unwrap_or_default(), "titoli": n, "totale": total, "esclusi": alone }))
 }
 
