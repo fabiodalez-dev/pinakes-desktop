@@ -379,7 +379,7 @@ fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
             if !mine { o.remove("private_comment"); }
-            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti",
+            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "non_pubblicare",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(|v| hush(v, mine));
@@ -434,7 +434,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
-        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
+        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "site" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer

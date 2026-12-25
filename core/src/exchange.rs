@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 60] = [
+const HOME: [(&str, &[&str]); 61] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -53,7 +53,7 @@ const HOME: [(&str, &[&str]); 60] = [
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
     ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
     ("pagina_corrente", &["pagina_corrente"]), ("avanzamento_in", &["avanzamento_in"]),
-    ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
+    ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]), ("non_pubblicare", &["non_pubblicare", "non pubblicare"]),
     ("sceneggiatore", &["sceneggiatore", "sceneggiatura", "scriptwriter", "scénariste"]), ("disegnatore", &["disegnatore", "disegni", "penciller", "penciler", "dessinateur"]), ("inchiostratore", &["inchiostratore", "chine", "inker", "encreur"]), ("letterista", &["letterista", "lettering", "letterer", "lettreur"]),
     ("piattaforma", &["piattaforma", "platform", "plateforme", "plattform"]), ("giocatori", &["giocatori", "players", "joueurs", "spieler", "spillere"]), ("personaggi", &["personaggi", "characters", "personnages", "figuren", "figurer"]), ("arco", &["arco", "arco narrativo", "story arc"]),
     ("classificazione_eta", &["classificazione_eta", "età consigliata", "età", "age"]), ("tag", &["tag", "i miei tag"]),
@@ -148,7 +148,7 @@ const FAMILIES: [(&str, &[&str]); 23] = [
     ("anno", &["anno_pubblicazione"]), ("lingua", &["lingua", "original_languages"]), ("edizione", &["edizione"]), ("pagine", &["numero_pagine"]), ("formato", &["formato", "tipo_media"]),
     ("prezzo", &["prezzo", "value"]), ("collana", &["collana", "numero_serie"]), ("dewey", &["classificazione_dewey"]),
     ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta"]), ("tag", &["tag"]), ("campi", &["campi"]),
-    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "pagina_corrente", "avanzamento_in", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
+    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "pagina_corrente", "avanzamento_in", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare", "non_pubblicare"]),
 ];
 
 impl Families {
@@ -237,7 +237,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     }
     for k in ["date_read", "date_started", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
-    for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
+    for k in ["preferito", "firmata", "non_prestare", "non_pubblicare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
     if let Some(p) = catalog::price(get("value").unwrap_or("")).ok().flatten() { r.book.insert("value".into(), json!(p)); }
     let place = ["stanza", "scaffale", "mensola"].map(|k| text::collapse(get(k).unwrap_or("")));
     if place.iter().any(|s| !s.is_empty()) { r.shelf = Some(place); }
@@ -696,7 +696,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "pagina_corrente", "avanzamento_in", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto").chain(["tipo_acquisizione", "original_languages", "issn", "peso", "dimensioni"]).chain(catalog::DETAILS)); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "pagina_corrente", "avanzamento_in", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "non_pubblicare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto").chain(["tipo_acquisizione", "original_languages", "issn", "peso", "dimensioni"]).chain(catalog::DETAILS)); }
     let mut of: std::collections::HashMap<i64, String> = Default::default();
     // a kind made at home has a name that means something elsewhere, not a code
     let kinds: HashMap<String, String> = types::list(c)?.iter().filter(|t| t["di_serie"] == 0).map(|t| (cell(&t["codice"]), cell(&t["nome"]))).collect();
@@ -968,7 +968,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti'";
 /// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
 pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%')") }
 

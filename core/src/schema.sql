@@ -81,6 +81,8 @@ CREATE TABLE libri (
   -- the day the catalogues last had nothing for it, and whether what they gave was only a guess
   -- whose it is at home, whether it is signed and by whom, and whether it never leaves
   proprietario TEXT, firmata INTEGER NOT NULL DEFAULT 0 CHECK (firmata IN (0,1)), dedica TEXT, non_prestare INTEGER NOT NULL DEFAULT 0 CHECK (non_prestare IN (0,1)),
+  -- kept out of the pages made for others (site.rs)
+  non_pubblicare INTEGER NOT NULL DEFAULT 0 CHECK (non_pubblicare IN (0,1)),
   cercato_il TEXT, da_ricontrollare INTEGER NOT NULL DEFAULT 0 CHECK (da_ricontrollare IN (0,1)),
   cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '', ordine_autore TEXT NOT NULL DEFAULT '', ordine_titolo TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT

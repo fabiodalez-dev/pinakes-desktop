@@ -76,6 +76,7 @@ export const backup = () => TAURI ? call('backup') : save('/backup');
 export const restoreFrom = file => TAURI ? call('restore') : upload('/restore', file);
 export const chooseFolder = () => call('choose_folder');
 export const openFolder = () => call('open_folder');
+export const openSite = () => call('open_site');
 export const openLink = url => TAURI ? TAURI.core.invoke('open_link', { url }) : window.open(url, '_blank', 'noopener');
 const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;

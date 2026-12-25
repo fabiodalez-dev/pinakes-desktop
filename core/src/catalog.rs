@@ -10,7 +10,7 @@ enum Kind { Text, Int, Real, Bool, Date, Vote }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 63] = [
+const FIELDS: [(&str, Kind); 64] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
@@ -19,7 +19,7 @@ const FIELDS: [(&str, Kind); 63] = [
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int), ("avanzamento_in", Text),
     ("rating", Vote), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
-    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
+    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool), ("non_pubblicare", Bool),
     ("piattaforma", Text), ("giocatori", Text), ("personaggi", Text), ("arco", Text),
     ("created_at", Text), ("updated_at", Text),
 ];

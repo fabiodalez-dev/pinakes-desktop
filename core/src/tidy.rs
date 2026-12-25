@@ -100,7 +100,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
         for (k, v) in o["identificatori"].as_object().into_iter().flatten() {
             if mine["identificatori"][k].is_null() && set.get("identificatori").is_none_or(|s| s[k].is_null()) { set.entry("identificatori").or_insert(json!({}))[k] = v.clone(); }
         }
-        for k in ["preferito", "firmata", "non_prestare", "desidera"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
+        for k in ["preferito", "firmata", "non_prestare", "non_pubblicare", "desidera"] { if o[k] == 1 { set.insert(k.into(), json!(1)); } }
         if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
     }
     let all = || std::iter::once(&mine).chain(&others);

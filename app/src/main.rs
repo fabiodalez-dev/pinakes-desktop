@@ -109,6 +109,13 @@ fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
     app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// The pages written for others, in the browser.
+#[tauri::command(async)]
+fn open_site(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
+    let p = pinakes_core::site::first(&lib).ok_or("Operazione non riuscita.")?;
+    app.opener().open_path(p.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// The frame of the window, and what is seen before the page is drawn, light or dark as chosen; with no choice, as the system.
 fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
     let _ = w.set_theme(match tema { "chiaro" => Some(Theme::Light), "scuro" => Some(Theme::Dark), _ => None });
@@ -234,7 +241,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }

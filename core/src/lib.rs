@@ -43,6 +43,7 @@ pub mod tmdb;
 pub mod tidy;
 pub mod types;
 pub mod fields;
+pub mod site;
 pub mod tags;
 pub mod attachments;
 mod comicvine;
