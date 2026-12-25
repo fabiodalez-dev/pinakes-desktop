@@ -142,6 +142,18 @@ impl Families {
     fn allows(&self, k: &str) -> bool { !self.0.as_ref().is_some_and(|off| off.iter().any(|x| x == k)) }
 }
 
+/// The families in which two states of an item differ.
+fn differing(a: &Value, b: &Value) -> impl Iterator<Item = &'static str> {
+    let who = |x: &Value, role: &str| -> Vec<Value> { x["autori"].as_array().into_iter().flatten().filter(|a| a["ruolo"] == role).map(|a| a["id"].clone()).collect() };
+    let houses = |x: &Value| -> Vec<Value> { x["editori"].as_array().into_iter().flatten().map(|e| e["id"].clone()).collect() };
+    let same = move |a: &Value, b: &Value, k: &str| match k {
+        "editori" => houses(a) == houses(b),
+        k if catalog::ROLES.contains(&k) => who(a, k) == who(b, k),
+        k => a[k] == b[k],
+    };
+    FAMILIES.iter().filter(|(_, keys)| !keys.iter().all(|k| same(a, b, k))).map(|(f, _)| *f).collect::<Vec<_>>().into_iter()
+}
+
 type Cells = HashMap<String, String>;
 
 fn yes(s: &str) -> bool {
@@ -499,6 +511,7 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
     let (mut wrong, mut nameless) = (vec![], 0);
     let tx = c.unchecked_transaction()?;
     let (mut new, mut upd, mut skip, mut ids, mut errors, mut sample) = (0, 0, 0, vec![], vec![], vec![]);
+    let mut changes: std::collections::BTreeMap<&str, i64> = Default::default();
     for (line, rc) in lines {
         let mut title = String::new();
         c.execute_batch("SAVEPOINT riga")?;
@@ -526,7 +539,9 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
                 wrong.push(json!({ "riga": line, "titolo": title, "valore": v }));
             }
             if hit.is_some() && !fam.update() { skip += 1; return Ok(()); }
+            let was = hit.filter(|_| !run).map(|i| catalog::get_any(c, i)).transpose()?;
             let id = apply(c, &row, hit, fam)?;
+            if let Some(w) = was { for f in differing(&w, &catalog::get_any(c, id)?) { *changes.entry(f).or_default() += 1; } }
             if sample.len() < 30 {
                 let b = catalog::get_any(c, id)?;
                 sample.push(json!({ "titolo": b["titolo"], "autore": b["autori"][0]["nome"], "editore": b["editori"][0]["nome"], "anno": b["anno_pubblicazione"], "isbn": b["isbn13"], "nuovo": hit.is_none() }));
@@ -542,7 +557,7 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
         c.execute_batch("RELEASE riga")?;
     }
     if run { tx.commit()? } else { tx.rollback()?; ids.clear() }
-    Ok(json!({ "formato": if lt { "librarything" } else { "csv" }, "nuovi": new, "aggiornati": upd, "saltati": skip, "senza_titolo": nameless, "isbn_errati": wrong, "errori": errors, "ids": ids, "anteprima": sample }))
+    Ok(json!({ "formato": if lt { "librarything" } else { "csv" }, "nuovi": new, "aggiornati": upd, "saltati": skip, "senza_titolo": nameless, "isbn_errati": wrong, "errori": errors, "ids": ids, "cambi": changes, "anteprima": sample }))
 }
 
 // ---- out -------------------------------------------------------------------

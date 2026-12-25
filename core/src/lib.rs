@@ -12,9 +12,11 @@ pub mod labels;
 pub mod lang;
 pub mod media;
 pub mod names;
+mod pictures;
 mod routes;
 pub mod scrape;
 pub mod search;
+pub mod tidy;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};

@@ -108,7 +108,9 @@ fn main() {
             let path = format!("/api/covers{}", req.uri().path_and_query().map(|p| p.as_str()).unwrap_or(""));
             std::thread::spawn(move || {
                 let r = match lib.handle(Req::new("GET", &path, vec![])) {
-                    Reply::File { mime, bytes, .. } => http::Response::builder().header("Content-Type", mime).body(bytes),
+                    Reply::File { mime, bytes, .. } => http::Response::builder().header("Content-Type", mime)
+                        // the address of a cover changes with its picture
+                        .header("Cache-Control", if path.contains("?v=") { "max-age=31536000, immutable" } else { "no-store" }).body(bytes),
                     _ => http::Response::builder().status(404).body(vec![]),
                 };
                 responder.respond(r.unwrap());

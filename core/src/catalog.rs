@@ -10,7 +10,7 @@ enum Kind { Text, Int, Real, Bool, Date }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 52] = [
+const FIELDS: [(&str, Kind); 53] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
@@ -19,7 +19,7 @@ const FIELDS: [(&str, Kind); 52] = [
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
     ("rating", Int), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
-    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text),
+    ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool),
     ("created_at", Text), ("updated_at", Text),
 ];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
@@ -327,6 +327,10 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             let set: Vec<String> = cols.iter().map(|k| format!("{k} = ?")).collect();
             vals.push(Sql::Integer(i));
             c.execute(&format!("UPDATE libri SET {}, updated_at = datetime('now') WHERE id = ?", set.join(",")), params_from_iter(vals))?;
+            // with another title or code the catalogues may know it after all
+            if ["titolo", "isbn10", "isbn13", "ean", "numero_catalogo", "autori"].iter().any(|k| b.get(*k).is_some_and(|v| old.as_ref().is_none_or(|o| *k == "autori" || o[*k] != *v))) {
+                c.execute("UPDATE libri SET cercato_il = NULL WHERE id = ?", [i])?;
+            }
             i
         }
     };
@@ -502,6 +506,7 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     match r.q("desiderata") { "1" => w.push("l.is_desiderata = 1".into()), "0" => w.push("l.is_desiderata = 0".into()), _ => {} }
     if r.q("preferiti") == "1" { w.push("l.preferito = 1".into()) }
     if r.q("prestati") == "1" { w.push("EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)".into()) }
+    if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
     if r.q("senza_copertina") == "1" { w.push("l.copertina IS NULL".into()) }
     if r.q("senza_posizione") == "1" { w.push("l.posizione_id IS NULL AND l.is_desiderata = 0".into()) }
     if r.query.contains_key("ids") {
@@ -535,6 +540,13 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
         relations(c, b)?;
     }
     Ok(json!({ "items": items, "total": total, "page": page, "per": per }))
+}
+
+/// The numbers of all the items a search finds.
+pub fn ids(c: &Connection, r: &Req) -> Res<Vec<i64>> {
+    let (w, p) = filter(r)?;
+    let v = c.prepare(&format!("SELECT l.id FROM libri l {w} ORDER BY l.id"))?.query_map(params_from_iter(&p), |r| r.get(0))?.collect::<Result<_, _>>()?;
+    Ok(v)
 }
 
 /// False when it was already in the bin.

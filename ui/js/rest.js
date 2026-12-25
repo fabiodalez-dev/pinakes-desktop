@@ -168,17 +168,19 @@ export async function files(el) {
       const r = await upload('/import', file);
       put(box, h`<br><h2>${file.name}</h2><p>${r.formato === 'librarything' ? t('Esportazione di LibraryThing') : /\.(xls\w?|ods)$/i.test(file.name) ? t('Foglio di calcolo') : t('Elenco CSV')}. ${t('Nuovi: {n}', { n: r.nuovi })}, ${t('già presenti: {n}', { n: r.aggiornati })}.</p>${errors(r)}${codes(r)}
         ${r.anteprima.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Autore')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th></th></tr></thead><tbody>${r.anteprima.slice(0, 8).map(x => h`<tr><td>${x.titolo}</td><td>${x.autore}</td><td>${x.editore}</td><td>${x.anno}</td><td>${x.nuovo ? t('Nuovo') : t('Già presente')}</td></tr>`)}</tbody></table></div>` : ''}
-        <form><br>${r.aggiornati ? h`${checkbox('aggiorna', t('Aggiorna i libri già presenti'), true)}<details><summary>${t('Scegli che cosa aggiornare')}</summary><div class="griglia">${Object.entries(FAM).map(([k, l]) => checkbox('f_' + k, t(l), true))}</div></details><p>${t('Le celle vuote non cancellano mai quello che c’è già.')}</p>` : ''}${checkbox('completa', t('Poi cerca copertine e dati mancanti nei cataloghi'), r.formato !== 'librarything')}<br><button class="b p" ${r.nuovi + r.aggiornati ? '' : h`disabled`}>${t('Importa')}</button></form>`);
+        <form><br>${r.aggiornati ? h`${checkbox('aggiorna', t('Aggiorna i libri già presenti'), true)}<details><summary>${t('Scegli che cosa aggiornare')}</summary><div class="griglia">${Object.entries(FAM).map(([k, l]) => h`<div class="fam">${checkbox('f_' + k, t(l), true)}${r.cambi[k] ? h` <small title="${t('Schede che cambiano')}">${count(r.cambi[k])}</small>` : ''}</div>`)}</div></details><p>${t('Le celle vuote non cancellano mai quello che c’è già.')}</p>` : ''}${checkbox('completa', t('Poi cerca copertine e dati mancanti nei cataloghi'), r.formato !== 'librarything')}<br><button class="b p" ${r.nuovi + r.aggiornati ? '' : h`disabled`}>${t('Importa')}</button></form>`);
       $('form', box).onsubmit = async e => {
         e.preventDefault();
         const v = values(e.target);
         const q = { esegui: 1, ...(r.aggiornati && !v.aggiorna ? { aggiorna: 0 } : {}), ...(r.aggiornati ? { campi: Object.keys(FAM).filter(k => v['f_' + k]).join(',') } : {}) };
-        $('button', e.target).disabled = true;
+        const b = $('button', e.target);
+        b.disabled = true;
+        b.after(put(document.createElement('p'), h`<br>${t('Importo le schede…')}<progress aria-label="${t('Importo le schede…')}"></progress>`));
         try {
           const d = await upload('/import?' + new URLSearchParams(q), file);
           put(box, h`<p class="avviso">${t('Importazione finita.')} ${t('Nuovi: {n}', { n: d.nuovi })}, ${t('aggiornati: {n}', { n: d.aggiornati })}${d.saltati ? h`, ${t('saltati: {n}', { n: d.saltati })}` : ''}. <a href="#/libri">${t('Vedi i libri')}</a></p>${errors(d)}`);
           if (v.completa && d.ids.length) await complete(d.ids, true);
-        } catch (x) { fail(x); $('button', e.target).disabled = false; }
+        } catch (x) { fail(x); b.disabled = false; $('progress', box)?.parentNode.remove(); }
       };
     } catch (e) { put(box, h`<p class="avviso male">${e.message}</p>`); }
   }

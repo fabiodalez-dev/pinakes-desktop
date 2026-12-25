@@ -7,7 +7,7 @@ export const table = (items, pick) => h`<div class="tabw"><table class="tab"><th
 
 const picked = new Set();
 let view = null;
-const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione'];
+const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare'];
 
 export async function list(el, _m, q, wish) {
   view ??= (await get('/settings')).vista || 'griglia';
@@ -19,7 +19,7 @@ export async function list(el, _m, q, wish) {
   const base = wish ? '/desideri' : '/libri';
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = FILTERS.filter(k => p[k]);
-  const label = { stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: v => t(MEDIA[v] || v), lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: v }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, preferiti: () => t('Preferiti'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
+  const label = { stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: v => t(MEDIA[v] || v), lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: v }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Quello che vorresti: non conta nella collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a></div></div>
     <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}" aria-describedby="virg"></label>
@@ -36,7 +36,7 @@ export async function list(el, _m, q, wish) {
       ${field('posizione', t('Posizione'), p.posizione, { options: [['', t('Tutte')], ...shelves.items.map(s => [s.id, shelf(s)])] })}
       ${field('voto', t('Voto minimo'), p.voto, { options: [['', t('Tutti')], ...[5, 4, 3, 2, 1].map(n => [n, '★'.repeat(n)])] })}
       ${field('anno_da', t('Anno, dal'), p.anno_da, { type: 'number' })}${field('anno_a', t('Anno, al'), p.anno_a, { type: 'number' })}</div>
-      <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}<button class="b p">${t('Applica')}</button></div></form>
+      <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
     <div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
     ${pager(r)}
@@ -60,11 +60,12 @@ export async function list(el, _m, q, wish) {
   const draw = () => {
     box.hidden = !picked.size;
     $('#esito', el).classList.toggle('scegli', !!picked.size);
-    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button><button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
+    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
     $$('[data-a]', box).forEach(b => b.onclick = () => ACT[b.dataset.a]());
   };
   const ACT = {
     tutti: () => { $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = true; picked.add(+c.value); }); draw(); },
+    ogni: async () => { const { page, per, sort, dir, ...f } = ask_; try { (await get('/books/ids', f)).ids.forEach(i => picked.add(i)); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = picked.has(+c.value); }); draw(); } catch (e) { fail(e); } },
     niente: () => { picked.clear(); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = false; }); draw(); },
     esporta: () => exportDialog([...picked]), etichette: () => labelDialog({ ids: [...picked] }), completa: () => complete([...picked]),
     modifica: () => bulkEdit(genres.items, shelves.items),
@@ -107,25 +108,39 @@ export async function complete(ids, stay) {
   document.body.append(d); d.showModal();
   $('button', d).onclick = () => { stop = true; d.close(); };
   d.oncancel = () => { stop = true; };
+  // too many questions, or nobody answers: everybody waits, then the same item is asked again
+  let rest = null, silent = 0;
+  const pause = secs => rest ??= (async () => {
+    for (let s = secs; s > 0 && !stop; s--) { $('p', d).textContent = t('I cataloghi chiedono una pausa: riprendo tra {n} secondi.', { n: s }); await new Promise(ok => setTimeout(ok, 1000)); }
+    rest = null;
+  })();
   const work = async () => {
-    while (!stop && at < ids.length) {
-      const id = ids[at++];
-      $('p', d).textContent = t('{n} di {m}', { n: at, m: ids.length });
+    let again = null, tried = 0;
+    while (!stop && (again || at < ids.length)) {
+      if (rest) { await rest; continue; }
+      const id = again ?? ids[at++];
+      again = null;
+      $('p', d).textContent = t('{n} di {m}', { n: Math.min(at, ids.length), m: ids.length });
       try {
         const r = await api('POST', `/books/${id}/enrich?titolo=1`);
         r.completati.length ? ok++ : none++;
+        silent = tried = 0;
         if (!r.sicuro && r.completati.length) check.push(r.libro);
-      } catch (e) { [429, 502].includes(e.status) ? bad++ : none++; }
+      } catch (e) {
+        if (e.status === 429 && tried++ < 3) { again = id; await pause(e.data?.attesa ?? 60); continue; }
+        tried = 0;
+        if (![429, 502].includes(e.status)) { none++; silent = 0; } else { bad++; if (++silent >= 6) stop = true; }
+      }
       $('progress', d).value = ok + none + bad;
     }
   };
   await Promise.all([work(), work()]);
   d.close(); d.remove();
-  const text = `${t('Completati: {n}', { n: ok })}. ${t('Senza novità: {n}', { n: none })}.${bad ? ' ' + t('Cataloghi non raggiungibili: {n}', { n: bad }) + '.' : ''}`;
+  const text = `${t('Completati: {n}', { n: ok })}. ${t('Senza novità: {n}', { n: none })}.${bad ? ' ' + t('Cataloghi non raggiungibili: {n}', { n: bad }) + '.' : ''}${at < ids.length ? ' ' + t('Restano: {n}. Puoi riprendere quando vuoi.', { n: ids.length - at }) : ''}`;
   // after an import the page keeps saying what came in
   if (!stay) { picked.clear(); render(); }
   if (!check.length) return toast(text, bad > 0);
-  const w = put(document.createElement('dialog'), h`<h2>${t('Da ricontrollare')}</h2><p>${text}</p><br><p>${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')}</p><ul>${check.slice(0, 200).map(b => h`<li><a href="#/libro/${b.id}">${b.titolo}</a>${b.editori[0] ? ` · ${b.editori[0].nome}` : ''}${b.anno_pubblicazione ? ` · ${b.anno_pubblicazione}` : ''}</li>`)}</ul><div class="azioni"><button class="b p">${t('Ho capito')}</button></div>`);
+  const w = put(document.createElement('dialog'), h`<h2>${t('Da ricontrollare')}</h2><p>${text}</p><br><p>${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')} ${t('Le ritrovi in «Da sistemare».')}</p><ul>${check.slice(0, 200).map(b => h`<li><a href="#/libro/${b.id}">${b.titolo}</a>${b.editori[0] ? ` · ${b.editori[0].nome}` : ''}${b.anno_pubblicazione ? ` · ${b.anno_pubblicazione}` : ''}</li>`)}</ul><div class="azioni"><button class="b p">${t('Ho capito')}</button></div>`);
   document.body.append(w); w.showModal(); w.addEventListener('close', () => w.remove());
   $$('a,button', w).forEach(x => x.addEventListener('click', () => w.close()));
 }
@@ -171,6 +186,7 @@ export async function show(el, m) {
   put(el, h`<div class="scheda"><div>${cover(b, true)}<div class="azioni" style="margin-top:18px"><button class="b" id="cop">${icon('foto')}${b.copertina ? t('Cambia copertina') : t('Aggiungi copertina')}</button></div></div>
     <div><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
       <p class="firme">${kind === 'dvd' && people(b, 'principale').length ? t('Regia') + ': ' : ''}${join(people(b, 'principale').map(a => link('autore', a)))}</p>
+      ${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
       <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_totali ? h`disabled` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
       ${b.is_desiderata ? '' : h`<section class="blocco"><h2>${kind === 'disco' ? t('Il mio ascolto') : kind === 'dvd' ? t('La mia visione') : t('La mia lettura')}</h2><div class="griglia">${field('stato_lettura', kind === 'libro' ? t('Lettura') : t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(kind)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${b.stato_lettura === 'in_lettura' ? field('pagina_corrente', t('Pagina'), b.pagina_corrente, { type: 'number', attrs: 'min="0"' }) : ''}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>
         ${b.review ? h`<br><h3>${t('Recensione')}</h3><p class="testo">${b.review}</p>` : ''}${b.private_comment ? h`<br><h3>${t('Note')}</h3><p class="testo">${b.private_comment}</p>` : ''}</section>`}
@@ -195,6 +211,7 @@ export async function show(el, m) {
       ready: d => genre.wire(d.querySelector('[name=genere]')), submit: v => api('PUT', `/books/${id}`, { genere_id: genre.id(v.genere) }),
     })) { toast(t('Salvato.')); render(); }
   };
+  $('#dubbio button', el)?.addEventListener('click', () => patch({ da_ricontrollare: 0 }, t('Salvato.')));
   $('#pref', el).onclick = () => patch({ preferito: b.preferito ? 0 : 1 });
   $('#preso', el)?.addEventListener('click', () => patch({ is_desiderata: 0, data_acquisizione: today() }, t('Ora è nella tua collezione.')));
   $('#presta', el)?.addEventListener('click', async () => { if (await lendDialog(b)) render(); });
@@ -240,7 +257,7 @@ export async function add(el, _m, q) {
     dvd: [t('Aggiungi un film'), t('DVD, Blu-ray e VHS: cerca il titolo e trovo regia, interpreti e durata.'), t('Titolo del film')],
   }[kind];
   put(el, h`<div class="testa"><div><h1>${wish ? t('Aggiungi un desiderio') : X[0]}</h1><p>${X[1]}</p></div><a class="b" href="#/nuovo?${new URLSearchParams({ ...(kind === 'libro' ? {} : { tipo: kind }), ...(wish ? { desiderio: 1 } : {}) })}">${t('Inserisci a mano')}</a></div>
-    <div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}</div>
+    ${kind === 'libro' && !wish ? h`<p><a class="link" href="#/aggiungi/raffica">${t('Ne hai molti? Aggiungili a raffica')}</a></p>` : ''}<div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}</div>
     <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" autofocus autocomplete="off" placeholder="${X[2]}"></label><button class="b p">${t('Cerca')}</button></form>${hint ? h`<p>${t('Con un token gratuito cerco i dischi prima su Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>` : ''}<div id="ris" aria-live="polite"></div>`);
   const f = $('form', el), box = $('#ris', el);
   let run = 0, asking = null;

@@ -258,7 +258,7 @@ fn none() -> Error {
 }
 fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
-    if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto."); }
+    if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
 }
 

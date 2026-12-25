@@ -1,0 +1,114 @@
+//! What is left to put in order: guessed editions, gaps, the same item written down twice.
+use crate::{catalog, db, Error, Res};
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+
+/// For so many days a catalogue that had nothing is not asked again about the same item.
+const REST: i64 = 30;
+const APART: &str = "non_doppioni";
+
+/// Items with a gap a catalogue could fill. Those asked lately are only counted, unless `all`.
+pub fn incomplete(c: &Connection, all: bool) -> Res<Value> {
+    let since = (chrono::Local::now().date_naive() - chrono::Duration::days(REST)).to_string();
+    let v: Vec<(i64, bool)> = c.prepare("SELECT id, coalesce(cercato_il > ?1, 0) FROM libri l WHERE deleted_at IS NULL AND (copertina IS NULL OR anno_pubblicazione IS NULL OR titolo IN (isbn13, isbn10, ean) OR (descrizione IS NULL AND tracce IS NULL) OR NOT EXISTS (SELECT 1 FROM libri_autori WHERE libro_id = l.id) OR NOT EXISTS (SELECT 1 FROM libri_editori WHERE libro_id = l.id)) ORDER BY id")?
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = v.iter().filter(|x| all || !x.1).map(|x| x.0).collect();
+    Ok(json!({ "recenti": v.len() - ids.len(), "ids": ids }))
+}
+
+/// The catalogues said all they know about this item today.
+pub fn asked(c: &Connection, id: i64) -> Res<()> {
+    c.execute("UPDATE libri SET cercato_il = ? WHERE id = ?", params![catalog::today(), id])?;
+    Ok(())
+}
+
+struct Card { id: i64, key: (String, String, String), codes: [Option<String>; 2], volume: Option<String> }
+
+/// Two records with the same title, author and kind, unless a code or a volume number tells them apart.
+fn alike(a: &Card, b: &Card, apart: &BTreeSet<(i64, i64)>) -> bool {
+    let differ = |x: &Option<String>, y: &Option<String>| matches!((x, y), (Some(x), Some(y)) if x != y);
+    a.key == b.key && !differ(&a.codes[0], &b.codes[0]) && !differ(&a.codes[1], &b.codes[1]) && !differ(&a.volume, &b.volume) && !apart.contains(&(a.id.min(b.id), a.id.max(b.id)))
+}
+
+fn apart(c: &Connection) -> Res<BTreeSet<(i64, i64)>> {
+    Ok(db::setting(c, APART)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+pub fn doubles(c: &Connection) -> Res<Vec<Vec<i64>>> {
+    let same = "ordine_titolo, ordine_autore, tipo_media";
+    let v: Vec<Card> = c.prepare(&format!("SELECT id, {same}, coalesce(isbn13, isbn10), coalesce(ean, isbn13), nullif(trim(numero_serie), '') FROM libri WHERE deleted_at IS NULL AND ({same}) IN (SELECT {same} FROM libri WHERE deleted_at IS NULL AND ordine_titolo <> '' GROUP BY 1, 2, 3 HAVING count(*) > 1) ORDER BY {same}, id"))?
+        .query_map([], |r| Ok(Card { id: r.get(0)?, key: (r.get(1)?, r.get(2)?, r.get(3)?), codes: [r.get(4)?, r.get(5)?], volume: r.get(6)? }))?.collect::<Result<_, _>>()?;
+    let no = apart(c)?;
+    let mut out: Vec<Vec<&Card>> = vec![];
+    for x in &v {
+        // in a group everyone is like everyone else
+        match out.iter_mut().rev().take_while(|g| g[0].key == x.key).find(|g| g.iter().all(|y| alike(x, y, &no))) {
+            Some(g) => g.push(x),
+            None => out.push(vec![x]),
+        }
+    }
+    Ok(out.into_iter().filter(|g| g.len() > 1).map(|g| g.iter().map(|x| x.id).collect()).collect())
+}
+
+/// These are not the same item: they are not proposed together again.
+pub fn keep_apart(c: &Connection, ids: &[i64]) -> Res<()> {
+    let mut no = apart(c)?;
+    for a in ids { for b in ids { if a < b { no.insert((*a, *b)); } } }
+    // numbers are never used again, so the pairs of items that are gone only take room
+    let here: BTreeSet<i64> = c.prepare("SELECT id FROM libri")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    no.retain(|(a, b)| here.contains(a) && here.contains(b));
+    db::set_setting(c, APART, &serde_json::to_string(&no)?)
+}
+
+/// What the page shows: how many items for each thing to do, and the doubles in full.
+pub fn overview(c: &Connection) -> Res<Value> {
+    let n = |w: &str| -> Res<i64> { Ok(c.query_row(&format!("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND {w}"), [], |r| r.get(0))?) };
+    let groups = doubles(c)?;
+    let shown = groups.iter().take(50).map(|g| g.iter().map(|i| catalog::get(c, *i)).collect::<Res<Vec<_>>>()).collect::<Res<Vec<_>>>()?;
+    let gaps = incomplete(c, false)?;
+    Ok(json!({
+        "da_ricontrollare": n("da_ricontrollare = 1")?, "senza_copertina": n("copertina IS NULL AND is_desiderata = 0")?, "senza_posizione": n("posizione_id IS NULL AND is_desiderata = 0")?,
+        "incompleti": gaps["ids"].as_array().map_or(0, |v| v.len()), "recenti": gaps["recenti"], "doppioni": groups.len(), "gruppi": shown,
+    }))
+}
+
+/// Makes one item of several: `keep` takes what it lacks, the loans and the readings of the others, which go to the bin.
+/// Gives the cover to copy, when the one kept has none. The caller owns the transaction.
+pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> Res<Option<String>> {
+    let mine = catalog::get(c, keep)?;
+    if others.is_empty() || others.contains(&keep) { return Err(Error::new(422, "Scegli almeno due schede da unire.")); }
+    let others = others.iter().map(|i| catalog::get(c, *i)).collect::<Res<Vec<_>>>()?;
+    if others.iter().any(|o| o["tipo_media"] != mine["tipo_media"]) { return Err(Error::new(422, "Un libro e un disco non si possono unire.")); }
+    let empty = |v: &Value| v.is_null() || *v == "" || v.as_array().is_some_and(|a| a.is_empty());
+    let mut set = Map::new();
+    let has = |set: &Map<String, Value>, k: &str| !empty(set.get(k).unwrap_or(&mine[k]));
+    for o in &others {
+        // fields that only make sense together are taken together
+        for group in [&["isbn10", "isbn13"][..], &["date_started", "date_read"], &["collana_id", "numero_serie"]] {
+            if !group.iter().any(|k| has(&set, k)) { for k in group { set.insert(k.to_string(), o[*k].clone()); } }
+        }
+        for k in ["sottotitolo", "ean", "issn", "anno_pubblicazione", "lingua", "original_languages", "edizione", "luogo_pubblicazione", "numero_pagine", "genere_id", "classificazione_dewey", "formato",
+            "descrizione", "parole_chiave", "posizione_id", "prezzo", "value", "data_acquisizione", "from_where", "tipo_acquisizione", "condition_lt", "peso", "dimensioni", "pagina_corrente", "rating", "review", "private_comment",
+            "durata_minuti", "interpreti", "sottotitoli", "classificazione_eta", "codice_regione", "tracce", "numero_catalogo", "paese", "autori", "editori"] {
+            if !has(&set, k) && !empty(&o[k]) { set.insert(k.into(), o[k].clone()); }
+        }
+        if o["preferito"] == 1 { set.insert("preferito".into(), json!(1)); }
+        if set.get("stato_lettura").unwrap_or(&mine["stato_lettura"]) == "da_leggere" { set.insert("stato_lettura".into(), o["stato_lettura"].clone()); }
+    }
+    let all = || std::iter::once(&mine).chain(&others);
+    let owned = all().any(|b| b["is_desiderata"] == 0);
+    for o in &others {
+        let id = o["id"].as_i64();
+        for t in ["prestiti", "letture"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        catalog::delete(c, id.unwrap_or(0))?;
+    }
+    set.insert("is_desiderata".into(), json!(!owned as i64));
+    let most = all().filter_map(|b| b["copie_totali"].as_i64()).max().unwrap_or(1);
+    set.insert("copie_totali".into(), json!(copies.unwrap_or(most).max(catalog::open_loans(c, keep)?).max(1)));
+    catalog::save(c, Some(keep), &Value::Object(set))?;
+    let mut extra = Map::new();
+    for b in others.iter().rev().chain([&mine]) { extra.extend(b["extra"].as_object().cloned().unwrap_or_default()); }
+    if !extra.is_empty() { c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(extra).to_string(), keep])?; }
+    Ok(if mine["copertina"].is_null() { others.iter().find_map(|o| o["copertina"].as_str().map(String::from)) } else { None })
+}

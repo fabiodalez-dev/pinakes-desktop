@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{catalog, copies, db, dewey, exchange, isbn, items, labels, lang, media, scrape, App, Error, Reply, Req, Res};
+use crate::{catalog, copies, db, dewey, exchange, isbn, items, labels, lang, media, pictures, scrape, tidy, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -42,7 +42,7 @@ fn drop_covers(app: &App, names: &[&Value]) {
     // when a copy cannot be read, better a picture too many than one too few
     let Ok(kept) = copies::named(app) else { return };
     for n in names.iter().filter(|n| !kept.contains(**n)) {
-        let _ = std::fs::remove_file(app.dir.join("copertine").join(n));
+        pictures::remove(app, n);
     }
 }
 
@@ -89,7 +89,33 @@ fn keys(app: &App) -> Res<scrape::Keys> {
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
 /// With `by_title` an item without a code, or with one nobody knows, is looked for by its title.
+/// Fills what an item lacks and remembers that the catalogues were asked, unless most of them could not answer.
 fn enrich(app: &App, id: i64, by_title: bool) -> Res<Value> {
+    let r = complete(app, id, by_title);
+    let heard = match &r {
+        Ok(_) => true,
+        // one library that is closed for the night is no reason to ask all the others again
+        Err(e) => { let n = |k: &str| e.data[k].as_array().map_or(0, |v| v.len()); [404, 422].contains(&e.status) && n("errori") * 2 <= n("fonti") }
+    };
+    if heard { tidy::asked(&app.db(), id)?; }
+    r
+}
+
+fn numbers(v: &Value) -> Vec<i64> { v.as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect() }
+
+/// One item out of several; the one kept takes a cover it lacks as a picture of its own.
+fn merge(app: &App, b: &Value) -> Res<Value> {
+    let keep = b["tieni"].as_i64().ok_or_else(not_found)?;
+    copies::make(app, &app.db(), "unione")?;
+    let cover = tx(app, |c| tidy::merge(c, keep, &numbers(&b["altri"]), b["copie"].as_i64()))?;
+    if let Some(n) = cover.filter(|n| exchange::safe_name(n)) {
+        // without its picture the item is still one
+        if let Ok(i) = std::fs::read(app.dir.join("copertine").join(n)) { set_cover(app, keep, &i)?; }
+    }
+    Ok(catalog::get(&app.db(), keep)?)
+}
+
+fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
     let (web, k) = (&*app.web, keys(app)?);
     let b = catalog::get(&app.db(), id)?;
     let t = |f: &str| b[f].as_str();
@@ -147,6 +173,8 @@ fn enrich(app: &App, id: i64, by_title: bool) -> Res<Value> {
     if filled.is_empty() {
         return Ok(json!({ "libro": b, "completati": [], "sicuro": sure }));
     }
+    // it stays marked until its owner says that this is the edition on the shelf
+    if !sure { set["da_ricontrollare"] = json!(1); }
     Ok(json!({ "libro": save_book(app, Some(id), &set)?, "completati": filled, "sicuro": sure }))
 }
 
@@ -206,8 +234,13 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["books"]) => ok(catalog::list(&app.db(), r, false)?),
         ("POST", ["books"]) => Ok(Reply::Json(201, save_book(app, None, &r.json()?)?)),
         ("POST", ["books", "bulk"]) => ok(bulk(app, &r.json()?)?),
+        // everything a search finds, to choose it all at once
+        ("GET", ["books", "ids"]) => ok(json!({ "ids": catalog::ids(&app.db(), r)? })),
         // what "complete the library" goes through
-        ("GET", ["books", "incomplete"]) => ok(json!({ "ids": catalog::rows(&app.db(), "SELECT id FROM libri l WHERE deleted_at IS NULL AND (copertina IS NULL OR anno_pubblicazione IS NULL OR titolo IN (isbn13, isbn10, ean) OR (descrizione IS NULL AND tracce IS NULL) OR NOT EXISTS (SELECT 1 FROM libri_autori WHERE libro_id = l.id) OR NOT EXISTS (SELECT 1 FROM libri_editori WHERE libro_id = l.id)) ORDER BY id", &[])?.iter().map(|r| r["id"].clone()).collect::<Vec<_>>() })),
+        ("GET", ["books", "incomplete"]) => ok(tidy::incomplete(&app.db(), r.q("tutti") == "1")?),
+        ("GET", ["tidy"]) => ok(tidy::overview(&app.db())?),
+        ("POST", ["tidy", "apart"]) => { tidy::keep_apart(&app.db(), &numbers(&r.json()?["ids"]))?; ok(json!({})) }
+        ("POST", ["books", "merge"]) => ok(merge(app, &r.json()?)?),
         ("GET", ["books", id]) => ok(catalog::get(&app.db(), num(id)?)?),
         ("PUT", ["books", id]) => ok(save_book(app, Some(num(id)?), &r.json()?)?),
         ("DELETE", ["books", id]) => {
@@ -237,9 +270,17 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             Ok(Reply::File { name: "copertina".into(), mime, bytes })
         }
         ("GET", ["covers", id]) => {
-            let name: Option<String> = app.db().query_row("SELECT copertina FROM libri WHERE id = ?", [num(id)?], |r| r.get(0))?;
-            let name = name.filter(|n| exchange::safe_name(n)).ok_or_else(not_found)?;
-            let bytes = std::fs::read(app.dir.join("copertine").join(&name)).map_err(|_| not_found())?;
+            let file = |n: &str| std::fs::read(app.dir.join("copertine").join(n)).map_err(|_| not_found());
+            // the page already says which picture it wants: the covers do not wait for a long import to end
+            let known = Some(r.q("v").to_string()).filter(|n| n.starts_with(&format!("{id}-")) && exchange::safe_name(n) && app.dir.join("copertine").join(n).is_file());
+            let name = match known {
+                Some(n) => n,
+                None => app.db().query_row("SELECT copertina FROM libri WHERE id = ?", [num(id)?], |r| r.get::<_, Option<String>>(0))?.filter(|n| exchange::safe_name(n)).ok_or_else(not_found)?,
+            };
+            if r.q("mini") == "1" {
+                if let Some(bytes) = pictures::small(app, &name) { return Ok(Reply::File { name, mime: "image/jpeg".into(), bytes }); }
+            }
+            let bytes = file(&name)?;
             let mime = scrape::image_kind(&bytes).map(|k| k.1).unwrap_or("application/octet-stream").into();
             Ok(Reply::File { name, mime, bytes })
         }
@@ -395,8 +436,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["options"]) => {
             let c = app.db();
-            ok(json!({ "lingue": lang::NATIVE, "media": media::TYPES, "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])?,
-                "parole": catalog::rows(&c, "SELECT DISTINCT parole_chiave AS nome FROM libri WHERE parole_chiave <> '' AND deleted_at IS NULL", &[])? }))
+            ok(json!({ "lingue": lang::NATIVE, "media": media::TYPES, "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])? }))
         }
         ("GET", ["dewey"]) => {
             let l = db::setting(&app.db(), "lingua")?.unwrap_or_default();

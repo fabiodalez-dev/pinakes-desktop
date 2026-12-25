@@ -122,7 +122,7 @@ fn sweep(app: &App, c: &Connection) -> Res<()> {
     for f in std::fs::read_dir(app.dir.join("copertine"))?.flatten() {
         let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|d| d > Duration::from_secs(3600));
         // a picture just written may belong to a book that is being saved
-        if old && f.path().is_file() && !used.contains(&*f.file_name().to_string_lossy()) { let _ = std::fs::remove_file(f.path()); }
+        if old && f.path().is_file() && !used.contains(&*f.file_name().to_string_lossy()) { crate::pictures::remove(app, &f.file_name().to_string_lossy()); }
     }
     Ok(())
 }

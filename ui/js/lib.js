@@ -59,6 +59,7 @@ const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
 
 const P = {
+  spunta: 'M4 6h9M4 12h6M4 18h6M13 16l3 3 5-7',
   casa: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', libri: 'M4 4h4v16H4zM8 4h4v16H8zM13.5 5l3.8-1 4 15.4-3.9 1z', piu: 'M12 5v14M5 12h14',
   cuore: 'M12 20.5 4.2 12.8a5 5 0 0 1 7.1-7l.7.7.7-.7a5 5 0 0 1 7.1 7z', mano: 'M4 8h13l-3-3M20 16H7l3 3', gente: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 3.500a4 4 0 0 1 0 7M18 15c2.500.8 4 3 4 6',
   luogo: 'M4 3v18M20 3v18M4 8h16M4 15h16M8 8V5M11 8V4M15 15v-4', grafico: 'M4 20V10M10 20V4M16 20v-7M22 20H2', file: 'M12 3v12M7 10l5 5 5-5M4 20h16', ruota: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
@@ -82,9 +83,9 @@ export const shown = a => a.pseudonimo ? `${a.pseudonimo} (${a.nome})` : a.nome;
 export const by = b => { const m = people(b, 'principale'); return (m.length ? m : people(b, 'co-autore')).map(a => a.pseudonimo || a.nome).join(', '); };
 const bare = b => h`<div class="senza"><span>${b.titolo}</span><small>${b.autori ? by(b) : ''}</small></div>`;
 // the drawn cover lies under the picture: it is what stays when the picture does not arrive
-export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tipo_media === 'disco' ? 'quadra' : ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
+export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${b.tipo_media === 'disco' ? 'quadra' : ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
 document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
-export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}" alt="" loading="lazy">` : h`<div class="mini"></div>`;
+export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini"></div>`;
 
 export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };
 const WORDS = { disco: { da_leggere: 'Da ascoltare', in_lettura: 'In ascolto', letto: 'Ascoltato' }, dvd: { da_leggere: 'Da vedere', in_lettura: 'In visione', letto: 'Visto' } };
