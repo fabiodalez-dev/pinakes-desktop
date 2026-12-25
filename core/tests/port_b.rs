@@ -642,7 +642,7 @@ fn what_is_a_film() {
     let mut s = Seen::default();
     for f in ["dvd", "DVD", "Blu-ray", "bluray", "Blu-ray Disc", "VHS", "VHS videocassette", "videocassetta PAL", "videocassetta", "4K UHD", "movie", "Film", "film e video"] { s.same(media::resolve(f, ""), "dvd", f); }
     s.same((media::resolve("libro", "dvd"), media::resolve("DVD", "libro")), ("dvd", "libro"), "the type wins over the format");
-    for (f, want) in [("Audiobook CD", "audiolibro"), ("audio cassette", "disco"), ("audiocassetta", "disco"), ("cdrom", "libro"), ("CD", "disco"), ("Vinile", "disco"), ("Cartaceo", "libro"), ("help", "libro"), ("video game", "libro")] { s.same(media::infer(f), want, f); }
+    for (f, want) in [("Audiobook CD", "audiolibro"), ("audio cassette", "disco"), ("audiocassetta", "disco"), ("cdrom", "libro"), ("CD", "disco"), ("Vinile", "disco"), ("Cartaceo", "libro"), ("help", "libro"), ("video game", "videogioco")] { s.same(media::infer(f), want, f); }
     s.end()
 }
 

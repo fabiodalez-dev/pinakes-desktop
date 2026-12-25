@@ -172,3 +172,16 @@ fn a_library_of_0_4_0_loses_nothing() {
         for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
     }
 }
+/// What was fixed in the program is a table now: every item keeps its kind, and the kinds are all there.
+#[test]
+fn a_library_of_0_4_0_has_the_kinds_and_the_roles_of_today() {
+    let f = fixtures().join("library-0.4.0.db");
+    let l = opened_from(&f);
+    let kinds: Vec<String> = l.get("/api/types")["items"].as_array().unwrap().iter().map(|t| t["codice"].as_str().unwrap().into()).collect();
+    assert_eq!(kinds, pinakes_core::media::TYPES);
+    let c = Connection::open(l.1.join("biblioteca.db")).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    let id = l.get("/api/books")["items"][0]["id"].clone();
+    let b = l.put(&format!("/api/books/{id}"), serde_json::json!({ "tipo_media": "fumetto", "tag": ["Nuovo"], "autori": [{ "nome": "Ada Neri", "ruolo": "letterista" }] }));
+    assert_eq!((&b["tipo_media"], &b["tag"][0]["nome"], &b["autori"][0]["ruolo"]), (&"fumetto".into(), &"Nuovo".into(), &"letterista".into()));
+}

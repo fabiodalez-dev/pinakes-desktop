@@ -328,18 +328,35 @@ pub fn file_kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
 /// Whether a file of this name is one of an archive, which may be larger than a cover and is not always a picture.
 pub fn is_file(name: &str) -> bool { re!(r"\Aa\d{1,19}-\d{1,20}\.(?:jpg|png|gif|webp|pdf|tif|mp4|m4a|wav|ogg|flac|webm|mp3)\z").is_match(name) }
 
+/// Writes a file in the folder of the library, under a name of its own: `whose` it is and when.
+pub(crate) fn keep(app: &App, whose: &str, ext: &str, bytes: &[u8]) -> Res<String> {
+    let file = format!("{whose}-{}.{ext}", chrono::Utc::now().timestamp_micros());
+    let to = app.dir.join("copertine").join(&file);
+    // two files in the same instant must not become one
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&to)?;
+    // a disk that is full leaves no half of a file behind
+    if let Err(e) = std::io::Write::write_all(&mut f, bytes) { let _ = std::fs::remove_file(&to); return Err(e.into()); }
+    Ok(file)
+}
+/// The name a file came with, without the folders it was in.
+pub(crate) fn said(name: &str) -> String { text::collapse(name.rsplit(['/', '\\']).next().unwrap_or("")).chars().filter(|c| !c.is_control()).take(200).collect() }
+/// The same name as every system takes it; `or` when nothing is left of it.
+pub(crate) fn safe_title(name: &str, or: &str) -> String {
+    let mut name: String = name.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+    // Windows forgets the dots and the spaces at the end
+    name.truncate(name.trim_end_matches(['.', ' ']).len());
+    if name.trim_matches(['.', ' ', '_']).is_empty() { or.into() } else { name }
+}
+
 pub fn attach(app: &App, unit: i64, name: &str, bytes: &[u8]) -> Res<Value> {
     if bytes.len() > LARGEST { return Err(Error::new(413, "Il file supera i 100 MB.")); }
     let (ext, mime) = file_kind(bytes).ok_or_else(|| Error::new(422, "Non riconosco questo file: accetto immagini, PDF, audio e video."))?;
     row(&app.db(), &UNITS, unit)?;
-    let file = format!("a{unit}-{}.{ext}", chrono::Utc::now().timestamp_micros());
-    let to = app.dir.join("copertine").join(&file);
-    // two files in the same instant must not become one
-    std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(&to)?, bytes)?;
+    let file = keep(app, &format!("a{unit}"), ext, bytes)?;
     let c = app.db();
-    let said: String = text::collapse(name.rsplit(['/', '\\']).next().unwrap_or("")).chars().filter(|c| !c.is_control()).take(200).collect();
+    let said = said(name);
     if let Err(e) = c.execute("INSERT INTO archivio_file (unita_id, file, nome, mime, ordine) VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(ordine), 0) + 1 FROM archivio_file WHERE unita_id = ?1))", params![unit, file, said, mime]) {
-        let _ = std::fs::remove_file(&to);
+        let _ = std::fs::remove_file(app.dir.join("copertine").join(&file));
         return Err(e.into());
     }
     Ok(json!({ "id": c.last_insert_rowid(), "unita_id": unit, "file": file, "nome": said, "mime": mime }))
@@ -356,14 +373,11 @@ pub fn read(app: &App, id: i64) -> Res<(String, String, Vec<u8>)> {
     let own = f["file"].as_str().filter(|n| is_file(n)).ok_or_else(gone)?;
     let bytes = std::fs::read(app.dir.join("copertine").join(own)).map_err(|_| gone())?;
     let ext = own.rsplit('.').next().unwrap_or("");
-    let mut name: String = f["nome"].as_str().unwrap_or("").chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
-    if name.trim_matches(['.', ' ', '_']).is_empty() { name = own.into(); }
+    let mut name = safe_title(f["nome"].as_str().unwrap_or(""), own);
     // The system opens a file by the end of its name, so that is told by what it holds and never by who gave it:
     // «Lettera.bat» with a PDF inside is «Lettera.bat.pdf». The row, too, may come from a copy made by somebody else.
     let (ext, mime) = file_kind(&bytes).unwrap_or((ext, "application/octet-stream"));
     let ends: &[&str] = match ext { "jpg" => &["jpg", "jpeg"], "tif" => &["tif", "tiff"], "mp4" => &["mp4", "m4v", "mov"], "ogg" => &["ogg", "oga", "ogv", "opus"], "webm" => &["webm", "mkv"], e => &[e][..] };
-    // Windows forgets the dots and the spaces at the end
-    name.truncate(name.trim_end_matches(['.', ' ']).len());
     if !name.rsplit_once('.').is_some_and(|(_, e)| ends.contains(&e.to_lowercase().as_str())) { name = format!("{name}.{ext}"); }
     Ok((name, mime.into(), bytes))
 }

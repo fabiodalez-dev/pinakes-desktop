@@ -1,6 +1,6 @@
 //! Records and films. Discogs (with the owner's token) and MusicBrainz know records, Deezer lends
 //! a cover, Wikidata and Wikipedia know films.
-use crate::{isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys}, services, text, tmdb, Error, Res};
+use crate::{comicvine, isbn, lang, scrape::{self, enc, get_json, person, put, Fetch, Keys}, services, text, tmdb, Error, Res};
 use serde_json::{json, Map, Value};
 
 type Book = Map<String, Value>;
@@ -223,10 +223,55 @@ fn entities(web: &dyn Fetch, q: &[String], props: &str, l: &str) -> Got<Value> {
     Ok(wikidata(web, &format!("wbgetentities&ids={}&props={props}&languages={l}%7Cen%7Cit%7Cmul", q.join("%7C")))?["entities"].take())
 }
 
+/// What Wikidata calls a video game and a game for a table: with the films, what is looked for there.
+const VIDEO_GAMES: [&str; 5] = ["Q7889", "Q16070115", "Q4393107", "Q21125433", "Q1121542"];
+const TABLE_GAMES: [&str; 5] = ["Q131436", "Q788553", "Q142714", "Q734698", "Q1643932"];
+
+/// A quantity in one of these units; 1 is a plain number.
+fn amount(e: &Value, p: &str, units: &[&str]) -> Option<i64> {
+    let v = list(&e["claims"][p]).filter(|c| c["rank"] != "deprecated").map(|c| &c["mainsnak"]["datavalue"]["value"]).find(|v| units.iter().any(|u| s(&v["unit"]).rsplit('/').next() == Some(u)))?;
+    s(&v["amount"]).trim_start_matches('+').parse::<f64>().ok().map(|m| m.round() as i64).filter(|n| *n > 0)
+}
+
+/// Who made a game goes where a film has its director: the studio of a video game, the designers of a board game.
+fn game(web: &dyn Fetch, q: &str, e: &Value, l: &str) -> Got<Option<Book>> {
+    let table = !ids(e, "P31").iter().any(|k| VIDEO_GAMES.contains(&k.as_str()));
+    let get = |p: &str, n: usize| ids(e, p).into_iter().take(n).collect::<Vec<_>>();
+    let designers = get("P287", 5);
+    let by = if table && !designers.is_empty() { designers } else { get("P178", 3) };
+    let (drawn, house, on, land, kind, series, pegi) = (get("P110", 5), get("P123", 2), get("P400", 12), get("P495", 3), get("P136", 5), get("P179", 1), get("P908", 1));
+    let need: Vec<String> = [&by, &drawn, &house, &on, &land, &kind, &series, &pegi].into_iter().flatten().cloned().collect();
+    // at most 37: they fit in one question
+    let names = entities(web, &need, "labels", l)?;
+    let say = |v: &[String]| v.iter().map(|i| label(&names[i], l)).filter(|n| !n.is_empty()).collect::<Vec<_>>();
+    let mut b = Book::new();
+    put(&mut b, "titolo", label(e, l));
+    b.insert("tipo_media".into(), json!(if table { "gioco" } else { "videogioco" }));
+    credited(&mut b, say(&by).into_iter());
+    for n in say(&drawn) { person(&mut b, &n, "illustratore"); }
+    if !house.is_empty() { b.insert("editori".into(), json!(say(&house))); }
+    put(&mut b, "piattaforma", say(&on).join(", "));
+    put(&mut b, "paese", say(&land).join(", "));
+    put(&mut b, "parole_chiave", say(&kind).join(", "));
+    put(&mut b, "collana", say(&series).join(""));
+    let players = match (amount(e, "P1872", &["1"]), amount(e, "P1873", &["1"])) { (Some(a), Some(z)) if a < z => format!("{a}-{z}"), (Some(a), Some(_)) => a.to_string(), (Some(a), None) => format!("{a}+"), (None, Some(1)) => "1".into(), (None, Some(z)) => format!("1-{z}"), _ => String::new() };
+    put(&mut b, "giocatori", players);
+    // minutes, or hours
+    if let Some(m) = amount(e, "P2047", &["Q7727"]).or_else(|| amount(e, "P2047", &["Q25235"]).map(|h| h * 60)) { b.insert("durata_minuti".into(), json!(m)); }
+    let pegi = say(&pegi).join("");
+    let age = amount(e, "P2899", &["1", "Q24564698", "Q577"]).map(|a| format!("{a}+"));
+    put(&mut b, "classificazione_eta", age.unwrap_or(if pegi.is_empty() || pegi.contains("PEGI") { pegi } else { format!("PEGI {pegi}") }));
+    if let Some(y) = first_year(e) { b.insert("anno_pubblicazione".into(), json!(y)); }
+    numbered(&mut b, &[("wikidata", q.into()), ("bgg", word(e, "P2339").unwrap_or_default())]);
+    told(web, e, l, &mut b);
+    Ok(b.contains_key("titolo").then_some(b))
+}
+
 fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
     let all = entities(web, &[q.to_string()], "labels%7Cclaims%7Csitelinks", l)?;
     let e = &all[q];
     if !e["claims"].is_object() { return Ok(None); }
+    if ids(e, "P31").iter().any(|k| VIDEO_GAMES.iter().chain(&TABLE_GAMES).any(|g| g == k)) { return game(web, q, e, l); }
     let get = |p: &str, n: usize| ids(e, p).into_iter().take(n).collect::<Vec<_>>();
     let (by, cast, studio, land, tongue, kind) = (get("P57", 5), get("P161", 12), get("P272", 1), get("P495", 3), get("P364", 1), get("P136", 5));
     let need: Vec<String> = [&by, &cast, &studio, &land, &tongue, &kind].into_iter().flatten().cloned().collect();
@@ -246,17 +291,20 @@ fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
     if let Some(m) = s(&long["amount"]).trim_start_matches('+').parse::<f64>().ok().filter(|_| s(&long["unit"]).ends_with("Q7727")) { b.insert("durata_minuti".into(), json!(m.round() as i64)); }
     b.insert("tipo_media".into(), json!("dvd"));
     elsewhere(&mut b, q, e);
-    // the plot comes from Wikipedia, in the reader's language when there is one
+    told(web, e, l, &mut b);
+    Ok(b.contains_key("titolo").then_some(b))
+}
+/// The plot comes from Wikipedia, in the reader's language when there is one.
+fn told(web: &dyn Fetch, e: &Value, l: &str, b: &mut Book) {
     for l in [l, "en"] {
         let page = s(&e["sitelinks"][format!("{l}wiki")]["title"]);
         if page.is_empty() { continue }
         if let Ok(Some(w)) = get_json(web, &format!("https://{l}.wikipedia.org/api/rest_v1/page/summary/{}", enc(&page.replace(' ', "_")).replace('+', "%20")), None) {
-            if !s(&w["extract"]).is_empty() { put(&mut b, "descrizione", format!("{} (Wikipedia, CC BY-SA)", s(&w["extract"]))); }
-            put(&mut b, "copertina_url", s(&w["originalimage"]["source"]));
+            if !s(&w["extract"]).is_empty() { put(b, "descrizione", format!("{} (Wikipedia, CC BY-SA)", s(&w["extract"]))); }
+            put(b, "copertina_url", s(&w["originalimage"]["source"]));
         }
         break;
     }
-    Ok(b.contains_key("titolo").then_some(b))
 }
 
 /// A film as TMDB tells it, with what only Wikidata has: the country in the reader's language, the other sites.
@@ -295,6 +343,7 @@ pub(crate) fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
     if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
     if e == "tmdb" { return Error::new(502, "TMDB rifiuta la chiave: controllala nelle impostazioni."); }
+    if e == "comicvine" { return Error::new(502, "Comic Vine rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "token" { Error::new(502, "Discogs rifiuta il token: controllalo nelle impostazioni.") } else { Error::new(502, "I cataloghi non rispondono: controlla la connessione e riprova.").with(json!(e)) }
 }
 
@@ -381,6 +430,7 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
             let t = keys.tmdb.as_deref().ok_or_else(none)?;
             answer(web, film_of_tmdb(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }, t).map_err(down)?, "TMDB")
         }
+        Some(("comicvine", i)) if services::number("comicvine", i).as_deref() == Some(i) => answer(web, comicvine::one(web, i, keys.comicvine.as_deref().ok_or_else(none)?).map_err(down)?, "Comic Vine"),
         _ => Err(none()),
     }
 }
@@ -389,7 +439,7 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
 /// A catalogue that cannot answer now is an error, not an item without a number.
 pub fn by_number(web: &dyn Fetch, numbers: &Value, keys: &Keys) -> Res<Option<Value>> {
     let mut busy = None;
-    for (k, r) in [("tmdb", "tmdb"), ("discogs_release", "discogs"), ("mb_release", "musicbrainz"), ("wikidata", "wikidata")] {
+    for (k, r) in [("tmdb", "tmdb"), ("discogs_release", "discogs"), ("mb_release", "musicbrainz"), ("comicvine", "comicvine"), ("wikidata", "wikidata")] {
         let Some(n) = numbers[k].as_str() else { continue };
         match by_ref(web, &format!("{r}:{n}"), keys) {
             Ok(v) => return Ok(Some(v)),
@@ -399,6 +449,9 @@ pub fn by_number(web: &dyn Fetch, numbers: &Value, keys: &Keys) -> Res<Option<Va
     }
     busy.map_or(Ok(None), Err)
 }
+
+/// Whether this kind has catalogues of its own here; a comic has one only for who has the key, and else is a book like others.
+pub fn searched(kind: &str, keys: &Keys) -> bool { ["disco", "dvd", "videogioco", "gioco"].contains(&kind) || (kind == "fumetto" && keys.comicvine.is_some()) }
 
 /// Puts the item itself before its covers: whoever searches for a title alone finds many artists under it,
 /// and the one with the most editions is the one everybody means. Ties keep the order of the catalogue.
@@ -434,9 +487,10 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
         return Err(Error::new(422, "Scrivi almeno due lettere."));
     }
     let l = if keys.lingua.is_empty() { "it" } else { keys.lingua.as_str() };
-    if kind == "dvd" {
+    if let (true, Some(k)) = (kind == "fumetto", &keys.comicvine) { return Ok(json!({ "items": comicvine::search(web, &q, k).map_err(down)? })); }
+    if ["dvd", "videogioco", "gioco"].contains(&kind) {
         let mut warn = Value::Null;
-        if let Some(t) = &keys.tmdb {
+        if let Some(t) = keys.tmdb.as_ref().filter(|_| kind == "dvd") {
             match tmdb::search(web, &q, l, t) {
                 Ok(v) if !v.is_empty() => return Ok(json!({ "items": v })),
                 Err(e) if e == "tmdb" => warn = json!("TMDB rifiuta la chiave: controllala nelle impostazioni."),
@@ -444,12 +498,16 @@ pub fn search(web: &dyn Fetch, kind: &str, q: &str, keys: &Keys) -> Res<Value> {
             }
         }
         // films, series, short, animated and documentary films
-        let d = wikidata(web, &format!("query&list=search&srlimit=12&srsearch={}", enc(&format!("{q} haswbstatement:P31=Q11424|P31=Q5398426|P31=Q24862|P31=Q202866|P31=Q93204|P31=Q506240|P31=Q29168811|P31=Q1259759")))).map_err(down)?;
+        const FILMS: [&str; 8] = ["Q11424", "Q5398426", "Q24862", "Q202866", "Q93204", "Q506240", "Q29168811", "Q1259759"];
+        let what = match kind { "videogioco" => &VIDEO_GAMES[..], "gioco" => &TABLE_GAMES, _ => &FILMS };
+        let what = what.iter().map(|k| format!("P31={k}")).collect::<Vec<_>>().join("|");
+        let d = wikidata(web, &format!("query&list=search&srlimit=12&srsearch={}", enc(&format!("{q} haswbstatement:{what}")))).map_err(down)?;
         let found: Vec<String> = list(&d["query"]["search"]).map(|x| s(&x["title"]).to_string()).filter(|i| i.starts_with('Q')).collect();
         let e = entities(web, &found, "labels%7Cclaims", l).map_err(down)?;
-        let by: Vec<String> = found.iter().filter_map(|i| ids(&e[i], "P57").into_iter().next()).collect();
+        let maker = |i: &str| ["P57", "P287", "P178"].iter().skip(usize::from(kind != "dvd")).find_map(|p| ids(&e[i], p).into_iter().next());
+        let by: Vec<String> = found.iter().filter_map(|i| maker(i)).collect();
         let names = entities(web, &by, "labels", l).map_err(down)?;
-        return Ok(json!({ "avviso": warn, "items": found.iter().filter(|i| !label(&e[*i], l).is_empty()).map(|i| json!({ "rif": format!("wikidata:{i}"), "titolo": label(&e[i], l), "autore": ids(&e[i], "P57").first().map(|d| label(&names[d], l)), "anno": first_year(&e[i]), "fonte": "Wikidata" })).collect::<Vec<_>>() }));
+        return Ok(json!({ "avviso": warn, "items": found.iter().filter(|i| !label(&e[*i], l).is_empty()).map(|i| json!({ "rif": format!("wikidata:{i}"), "titolo": label(&e[i], l), "autore": maker(i).map(|d| label(&names[&d], l)), "anno": first_year(&e[i]), "fonte": "Wikidata" })).collect::<Vec<_>>() }));
     }
     let (mut out, mut failed) = (vec![], None);
     if let Some(t) = &keys.discogs {

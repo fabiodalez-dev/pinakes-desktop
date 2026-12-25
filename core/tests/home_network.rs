@@ -306,3 +306,25 @@ fn a_byte_now_and_then_does_not_hold_the_place() {
     };
     assert!(ended);
 }
+
+#[test]
+fn tags_fields_and_attachments_are_for_the_owner() {
+    let (app, _dir) = library(18483);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let f = ask(&app, "POST", "/api/fields", json!({ "nome": "Pagato", "tipo": "testo" }))["id"].clone();
+    let k = ask(&app, "POST", "/api/types", json!({ "nome": "Francobollo" }))["codice"].clone();
+    for (t, v) in [("Alfa", "tantissimo"), ("Beta", "poco")] { ask(&app, "POST", "/api/books", json!({ "titolo": t, "tipo_media": k, "tag": [format!("Segreto di {t}")], "campi": { f.to_string(): v } })); }
+    let Reply::Json(201, a) = app.handle(Req::new("POST", "/api/books/1/attachments?nome=scontrino.txt", b"ciao".to_vec())) else { panic!() };
+    let p = invited(&app, 18483, false);
+    for g in ["/api/books", "/api/books/1", "/api/overview", "/api/options", "/api/types"] {
+        let (s, v) = p.get(g);
+        let said = v.to_string();
+        assert!(s == 200 && !said.contains("Segreto") && !said.contains("tantissimo") && !said.contains("scontrino") && !said.contains("Pagato"), "{g}: {v}");
+    }
+    assert!(p.get("/api/types").1["items"].as_array().unwrap().iter().any(|t| t["codice"] == k), "a kind is how an item looks, it is no secret");
+    for g in ["/api/tags".to_string(), "/api/fields".into(), "/api/overview/tag".into(), format!("/api/attachments/{}", a["id"]), format!("/api/covers/{}", a["file"].as_str().unwrap())] { assert!(p.get(&g).0 >= 400, "{g}"); }
+    // nor by asking, and reading the answer in how many there are or in what order
+    for (q, n) in [("q=Segreto", 0), ("q=tantissimo", 0), ("tag=1", 2), ("campo_1=poco", 2), ("q=tantissimo&pubblici=0", 0)] { assert_eq!(p.get(&format!("/api/books?{q}")).1["total"], n, "{q}"); }
+    assert_eq!(p.get("/api/books?sort=campo_1").1["items"], p.get("/api/books").1["items"]);
+}

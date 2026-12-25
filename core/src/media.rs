@@ -1,6 +1,9 @@
 //! Port of App\Support\MediaLabels (type resolution).
 
-pub const TYPES: [&str; 5] = ["libro", "disco", "audiolibro", "dvd", "altro"];
+/// The kinds the program comes with; those made at home are in `types`.
+pub const TYPES: [&str; 8] = ["libro", "disco", "audiolibro", "dvd", "fumetto", "videogioco", "gioco", "altro"];
+/// Those that Pinakes on the web has.
+pub const WEB: [&str; 5] = ["libro", "disco", "audiolibro", "dvd", "altro"];
 const MUSIC: [&str; 7] = ["cdaudio", "compactdisc", "vinile", "vinyl", "cassetta", "cassette", "audiocassetta"];
 
 fn candidates(v: &str) -> Vec<String> {
@@ -33,6 +36,9 @@ pub fn normalize(v: &str) -> Option<&'static str> {
             | "videocassette" | "videodisc" | "videodisco" | "movie" | "movies" | "film" | "films" | "film_e_video" | "filmevideo" => {
                 return Some("dvd")
             }
+            "comic" | "comics" | "comic_book" | "comicbook" | "fumetti" | "graphic_novel" | "graphicnovel" | "manga" | "bd" | "bande_dessinée" | "tegneserie" => return Some("fumetto"),
+            "videogame" | "videogames" | "video_game" | "video_games" | "videogiochi" | "jeu_vidéo" | "videospiel" | "videospil" => return Some("videogioco"),
+            "boardgame" | "boardgames" | "board_game" | "board_games" | "gioco_da_tavolo" | "giochi_da_tavolo" | "jeu_de_société" | "brettspiel" | "brætspil" => return Some("gioco"),
             "other" => return Some("altro"),
             _ => {}
         }

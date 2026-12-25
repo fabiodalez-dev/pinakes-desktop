@@ -1,5 +1,5 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
-use crate::{archives, catalog, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
+use crate::{archives, attachments, catalog, fields, tags, types, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
 use rusqlite::{OptionalExtension, params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 29] = [
+const HOME: [(&str, &[&str]); 39] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -53,16 +53,28 @@ const HOME: [(&str, &[&str]); 29] = [
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
     ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
     ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
+    ("sceneggiatore", &["sceneggiatore", "sceneggiatura", "scriptwriter", "scénariste"]), ("disegnatore", &["disegnatore", "disegni", "penciller", "penciler", "dessinateur"]), ("inchiostratore", &["inchiostratore", "chine", "inker", "encreur"]), ("letterista", &["letterista", "lettering", "letterer", "lettreur"]),
+    ("piattaforma", &["piattaforma", "platform", "plateforme", "plattform"]), ("giocatori", &["giocatori", "players", "joueurs", "spieler", "spillere"]), ("personaggi", &["personaggi", "characters", "personnages", "figuren", "figurer"]), ("arco", &["arco", "arco narrativo", "story arc"]),
+    ("classificazione_eta", &["classificazione_eta", "età consigliata", "età", "age"]), ("tag", &["tag", "i miei tag"]),
 ];
 /// Role in the catalogue, CSV column, label LibraryThing readers understand.
-const ROLES: [(&str, &str, &str); 5] = [
+const ROLES: [(&str, &str, &str); 9] = [
     ("co-autore", "co_autori", "Co-author"), ("traduttore", "traduttore", "Translator"), ("illustratore", "illustratore", "Illustrator"),
     ("curatore", "curatore", "Editor"), ("colorista", "colorista", "Colorist"),
+    ("sceneggiatore", "sceneggiatore", "Scriptwriter"), ("disegnatore", "disegnatore", "Penciller"), ("inchiostratore", "inchiostratore", "Inker"), ("letterista", "letterista", "Letterer"),
 ];
+/// Pinakes on the web has not the roles of the comics: there who wrote is an author and who drew an illustrator.
+fn on_web(role: &str) -> &str { match role { "sceneggiatore" => "co-autore", "disegnatore" | "inchiostratore" | "letterista" => "illustratore", r => r } }
 
 pub fn header(h: &str) -> String {
     let l = text::trim(h).to_lowercase();
     HEADERS.iter().chain(&HEADERS_MORE).chain(&HOME).find(|(_, v)| v.contains(&l.as_str())).map(|(k, _)| k.to_string()).unwrap_or_else(|| h.to_string())
+}
+
+/// Whether a column with this name is already a field of the application, in some language.
+pub fn known(h: &str) -> bool {
+    let l = text::trim(h).to_lowercase();
+    HEADERS.iter().chain(&HEADERS_MORE).chain(&HOME).any(|(k, v)| *k == l || v.contains(&l.as_str())) || ["raccolte", "altre_copie", "luogo_pubblicazione"].contains(&l.as_str())
 }
 
 pub fn escape_formula(s: &str) -> String {
@@ -116,18 +128,22 @@ pub struct Row {
     /// Room, bookcase, shelf.
     pub shelf: Option<[String; 3]>,
     pub loan: Option<Loan>,
+    pub tags: Vec<String>,
+    /// The fields made at home, by number, and the kind as the file calls it.
+    pub own: Map<String, Value>,
+    pub kind: Option<String>,
 }
 
 /// What an import may change on books already here. New books always take every column.
 pub struct Families(Option<Vec<String>>);
 
 /// Family -> what it covers.
-const FAMILIES: [(&str, &[&str]); 21] = [
-    ("autori", &["principale"]), ("contributori", &["co-autore", "traduttore", "illustratore", "curatore", "colorista"]), ("editore", &["editori"]), ("genere", &["genere_id"]),
+const FAMILIES: [(&str, &[&str]); 23] = [
+    ("autori", &["principale"]), ("contributori", &["co-autore", "traduttore", "illustratore", "curatore", "colorista", "sceneggiatore", "disegnatore", "inchiostratore", "letterista"]), ("editore", &["editori"]), ("genere", &["genere_id"]),
     ("parole_chiave", &["parole_chiave"]), ("descrizione", &["descrizione"]), ("isbn", &["isbn10", "isbn13"]), ("ean", &["ean"]), ("titolo", &["titolo"]), ("sottotitolo", &["sottotitolo"]),
     ("anno", &["anno_pubblicazione"]), ("lingua", &["lingua", "original_languages"]), ("edizione", &["edizione"]), ("pagine", &["numero_pagine"]), ("formato", &["formato", "tipo_media"]),
     ("prezzo", &["prezzo", "value"]), ("collana", &["collana", "numero_serie"]), ("dewey", &["classificazione_dewey"]),
-    ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese"]),
+    ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta"]), ("tag", &["tag"]), ("campi", &["campi"]),
     ("personali", &["stato_lettura", "rating", "date_read", "date_started", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
 ];
 
@@ -158,7 +174,7 @@ fn differing(a: &Value, b: &Value) -> impl Iterator<Item = &'static str> {
 
 type Cells = HashMap<String, String>;
 
-fn yes(s: &str) -> bool {
+pub(crate) fn yes(s: &str) -> bool {
     ["1", "true", "yes", "y", "si", "sì", "sí", "oui", "ja"].contains(&text::trim(s).to_lowercase().as_str())
 }
 fn reading(s: &str) -> Option<&'static str> {
@@ -180,7 +196,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
         return Err(Error::new(422, "La riga descrive un articolo, non un libro."));
     }
     let mut r = Row { id: get("id").and_then(|s| s.parse().ok()), external: get("external_id").and_then(|s| s.parse().ok()), ..Default::default() };
-    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "condition_lt", "proprietario", "dedica", "numero_catalogo", "interpreti", "tracce", "paese"] {
+    for k in ["titolo", "sottotitolo", "edizione", "descrizione", "formato", "collana", "numero_serie", "parole_chiave", "classificazione_dewey", "review", "private_comment", "from_where", "condition_lt", "proprietario", "dedica", "numero_catalogo", "interpreti", "tracce", "paese", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta"] {
         if let Some(v) = get(k) { r.book.insert(k.into(), json!(v)); }
     }
     // an ISBN in the wrong column still names the same edition
@@ -200,7 +216,8 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
         if let Some(v) = v.filter(|v| k == "anno_pubblicazione" || *v > 0) { r.book.insert(k.into(), json!(if k == "copie_totali" { v.min(2000) } else { v })); }
     }
     if let Some(l) = get("lingua") { r.book.insert("lingua".into(), json!(lang::normalize(l))); }
-    if let Some(t) = get("tipo_media").and_then(media::normalize) { r.book.insert("tipo_media".into(), json!(t)); }
+    r.kind = get("tipo_media").map(text::collapse);
+    r.tags = get("tag").unwrap_or("").split(';').map(text::collapse).filter(|t| !t.is_empty()).collect();
     if let Some(p) = catalog::price(get("prezzo").unwrap_or(""))? { r.book.insert("prezzo".into(), json!(p)); }
     if c.get("is_desiderata").is_some_and(|s| yes(s)) { r.book.insert("is_desiderata".into(), json!(1)); }
     if let Some(n) = get("durata_minuti").and_then(|s| s.parse::<i64>().ok()).filter(|n| (1..10_000).contains(n)) { r.book.insert("durata_minuti".into(), json!(n)); }
@@ -280,7 +297,7 @@ fn repair(s: &str) -> String {
     [("©♭", "é"), ("©¨", "è"), ("©†", "à"), ("Ã©", "é"), ("Ã¨", "è"), ("Ã ", "à"), ("Ã¹", "ù"), ("Ã²", "ò"), ("Ã¬", "ì")].iter().fold(s.to_string(), |s, (a, b)| s.replace(a, b))
 }
 
-fn date(s: &str) -> Option<String> {
+pub(crate) fn date(s: &str) -> Option<String> {
     let s = text::trim(s);
     ["%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y"].iter()
         .find_map(|f| chrono::NaiveDate::parse_from_str(s, f).ok())
@@ -360,7 +377,7 @@ pub fn librarything_row(c: &Cells, has_series: bool) -> Res<Row> {
     for (n, a) in get("Secondary Author").unwrap_or("").split(';').map(text::collapse).filter(|s| !s.is_empty()).enumerate() {
         let x = roles.get(n).map(|s| s.as_str()).unwrap_or("");
         let has = |w: &[&str]| w.iter().any(|w| x.contains(w));
-        let role = if has(&["co-author", "coauthor", "co-autore"]) { "co-autore" } else if has(&["translator", "traduttore"]) { "traduttore" } else if has(&["illustrator", "illustratore"]) { "illustratore" } else if has(&["colorist", "colourist"]) { "colorista" } else if has(&["editor", "curator"]) { "curatore" } else {
+        let role = if has(&["co-author", "coauthor", "co-autore"]) { "co-autore" } else if has(&["translator", "traduttore"]) { "traduttore" } else if has(&["illustrator", "illustratore"]) { "illustratore" } else if has(&["colorist", "colourist"]) { "colorista" } else if has(&["editor", "curator"]) { "curatore" } else if has(&["scriptwriter"]) { "sceneggiatore" } else if has(&["penciller", "penciler"]) { "disegnatore" } else if has(&["inker"]) { "inchiostratore" } else if has(&["letterer"]) { "letterista" } else {
             if !r.authors.contains(&a) { r.authors.push(a) }
             continue;
         };
@@ -460,6 +477,7 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
         if !crate::dewey::is_valid(d) { b.remove("classificazione_dewey"); }
     }
     let extra = b.remove("extra");
+    if !r.own.is_empty() && fam.allows("campi") { b.insert("campi".into(), Value::Object(r.own.clone())); }
     let may = |k: &str| old.is_none() || fam.allows(k);
     if let Some(g) = r.genre.as_ref().filter(|_| may("genere_id")) { b.insert("genere_id".into(), json!(genre(c, g)?)); }
     if let Some(s) = r.shelf.as_ref().filter(|_| may("posizione_id")) { b.insert("posizione_id".into(), json!(shelf(c, s)?)); }
@@ -486,6 +504,8 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     }
     b.insert("autori".into(), json!(a));
     let id = catalog::save(c, existing, &Value::Object(b))?;
+    // the tags of the file are added: the ones put here by hand stay
+    if fam.allows("tag") { tags::put(c, id, &json!(r.tags))?; }
     if let Some(Value::Object(x)) = extra {
         let mut all = old.as_ref().and_then(|o| o["extra"].as_object().cloned()).unwrap_or_default();
         all.extend(x);
@@ -569,6 +589,9 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
     let has_series = raw.iter().any(|h| h.eq_ignore_ascii_case("series"));
     let shelf = Shelf::of(&raw);
     let head: Vec<String> = raw.iter().map(|h| if lt { h.clone() } else if let Some(s) = shelf { s.header(h) } else { header(h) }).collect();
+    // a column with the name of a field made at home fills it
+    let mine: Vec<(usize, i64)> = raw.iter().enumerate().map(|(n, h)| Ok(fields::called(c, h)?.map(|i| (n, i)))).collect::<Res<Vec<_>>>()?.into_iter().flatten().collect();
+    let mut strange = std::collections::BTreeSet::new();
     let (mut wrong, mut nameless) = (vec![], 0);
     let tx = c.unchecked_transaction()?;
     let (mut new, mut upd, mut skip, mut ids, mut errors, mut sample) = (0, 0, 0, vec![], vec![], vec![]);
@@ -588,6 +611,12 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
             if shelf.is_some() { from_shelf(&mut cells); }
             title = cells.get("titolo").or(cells.get("Title")).map(|t| text::collapse(t)).unwrap_or_default();
             let mut row = if lt { librarything_row(&cells, has_series)? } else { csv_row(&cells)? };
+            for (n, i) in &mine {
+                if let Some(v) = rc.get(*n).map(|v| text::trim(unescape_formula(v))).filter(|v| !v.is_empty()) { row.own.insert(i.to_string(), json!(v)); }
+            }
+            if let Some(k) = row.kind.as_deref() {
+                match types::find(c, k)? { Some(t) => { row.book.insert("tipo_media".into(), json!(t)); } None if strange.len() < 50 => { strange.insert(k.to_string()); } None => {} }
+            }
             title = row.book.get("titolo").and_then(|t| t.as_str()).unwrap_or("").into();
             let hit = find(c, &row)?;
             let coded = |r: &Row| ["isbn13", "isbn10", "ean"].iter().find_map(|k| r.book.get(*k).and_then(|v| v.as_str()).map(String::from));
@@ -601,9 +630,10 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
                 wrong.push(json!({ "riga": line, "titolo": title, "valore": v }));
             }
             if hit.is_some() && !fam.update() { skip += 1; return Ok(()); }
-            let was = hit.filter(|_| !run).map(|i| catalog::get_any(c, i)).transpose()?;
+            let whole = |i: i64| -> Res<Value> { let mut v = catalog::get_any(c, i)?; v["tag"] = json!(tags::of(c, i)?); v["campi"] = fields::of(c, i)?; Ok(v) };
+            let was = hit.filter(|_| !run).map(whole).transpose()?;
             let id = apply(c, &row, hit, fam)?;
-            if let Some(w) = was { for f in differing(&w, &catalog::get_any(c, id)?) { *changes.entry(f).or_default() += 1; } }
+            if let Some(w) = was { for f in differing(&w, &whole(id)?) { *changes.entry(f).or_default() += 1; } }
             if sample.len() < 30 {
                 let b = catalog::get_any(c, id)?;
                 sample.push(json!({ "titolo": b["titolo"], "autore": b["autori"][0]["nome"], "editore": b["editori"][0]["nome"], "anno": b["anno_pubblicazione"], "isbn": b["isbn13"], "nuovo": hit.is_none() }));
@@ -619,7 +649,7 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
         c.execute_batch("RELEASE riga")?;
     }
     if run { tx.commit()? } else { tx.rollback()?; ids.clear() }
-    Ok(json!({ "formato": if lt { "librarything" } else { "csv" }, "nuovi": new, "aggiornati": upd, "saltati": skip, "senza_titolo": nameless, "isbn_errati": wrong, "errori": errors, "ids": ids, "cambi": changes, "anteprima": sample }))
+    Ok(json!({ "formato": if lt { "librarything" } else { "csv" }, "nuovi": new, "aggiornati": upd, "saltati": skip, "senza_titolo": nameless, "isbn_errati": wrong, "tipi_ignoti": strange, "errori": errors, "ids": ids, "cambi": changes, "anteprima": sample }))
 }
 
 // ---- out -------------------------------------------------------------------
@@ -662,8 +692,12 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto")); }
     let mut of: std::collections::HashMap<i64, String> = Default::default();
+    // a kind made at home has a name that means something elsewhere, not a code
+    let kinds: HashMap<String, String> = types::list(c)?.iter().filter(|t| t["di_serie"] == 0).map(|t| (cell(&t["codice"]), cell(&t["nome"]))).collect();
+    let own = if full { fields::list(c)? } else { vec![] };
+    let names: Vec<&str> = own.iter().filter_map(|f| f["nome"].as_str()).collect();
     if full {
         for x in catalog::rows(c, "SELECT j.libro_id, r.nome FROM raccolte_libri j JOIN raccolte r ON r.id = j.raccolta_id ORDER BY r.ordine, r.id", &[])? {
             let s = of.entry(x["libro_id"].as_i64().unwrap_or(0)).or_default();
@@ -671,10 +705,19 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
             s.push_str(x["nome"].as_str().unwrap_or(""));
         }
     }
-    let rows = books.into_iter().map(|b| head.iter().map(|k| match *k {
+    let mut rows = vec![];
+    for b in books {
+        let id = b["id"].as_i64().unwrap_or(0);
+        let mut row: Vec<String> = head.iter().map(|k| match *k {
         // numbers of this computer mean nothing in another library
         "id" => String::new(),
         "stanza" | "scaffale" | "mensola" => b["scaffale_"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|p| cell(&p[*k])).unwrap_or_default(),
+        "tipo_media" => match b["tipo_media"].as_str().unwrap_or("") {
+            t if full => kinds.get(t).cloned().unwrap_or_else(|| t.into()),
+            "fumetto" => "libro".into(),
+            t if media::WEB.contains(&t) => t.into(),
+            _ => "altro".into(),
+        },
         "raccolte" => of.get(&b["id"].as_i64().unwrap_or(0)).cloned().unwrap_or_default(),
         // to be read, not to be read back: the number of copies has its own column
         "altre_copie" if b["copie_totali"].as_i64() > Some(1) => others(c, b["id"].as_i64().unwrap_or(0)),
@@ -682,8 +725,20 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
         "descrizione" if !full && b["descrizione"].is_null() => cell(&b["tracce"]),
         "autori" => by_role(b, "principale").join(";"),
         "editore" => b["editori"].as_array().unwrap().iter().filter_map(|e| e["nome"].as_str()).collect::<Vec<_>>().join(";"),
-        k => match ROLES.iter().find(|(_, col, _)| *col == k) { Some((role, _, _)) => by_role(b, role).join(";"), None => cell(&b[k]) },
-    }).collect()).collect();
+        k => match ROLES.iter().find(|(_, col, _)| *col == k) {
+            Some((role, _, _)) if full => by_role(b, role).join(";"),
+            Some((role, _, _)) => { let mut v: Vec<&str> = vec![]; for r in catalog::ROLES.iter().filter(|r| on_web(r) == *role) { for n in by_role(b, r) { if !v.contains(&n) { v.push(n) } } } v.join(";") }
+            None => cell(&b[k]),
+        },
+        }).collect();
+        if full {
+            if let Some(at) = head.iter().position(|k| *k == "tag") { row[at] = tags::of(c, id)?.iter().map(|t| cell(&t["nome"])).collect::<Vec<_>>().join(";"); }
+            let v = fields::of(c, id)?;
+            row.extend(own.iter().map(|f| cell(&v[f["id"].to_string()])));
+        }
+        rows.push(row);
+    }
+    head.extend(names);
     Ok(Reply::File { name: format!("pinakes_{day}.csv"), mime: "text/csv; charset=utf-8".into(), bytes: write(b';', &head, rows)? })
 }
 
@@ -792,7 +847,7 @@ pub fn backup_to(app: &App, dest: &Path) -> Res<()> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
-    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n)).collect();
+    let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
     let mut z = zip::ZipWriter::new(std::fs::File::create(&part.0)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
@@ -856,6 +911,10 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         for f in catalog::rows(&src, "SELECT id, file FROM archivio_file", &[])? {
             if !f["file"].as_str().is_some_and(archives::is_file) { src.execute("DELETE FROM archivio_file WHERE id = ?", [f["id"].as_i64()])?; }
         }
+        for f in catalog::rows(&src, "SELECT id, file FROM allegati", &[])? {
+            if !f["file"].as_str().is_some_and(attachments::is_file) { src.execute("DELETE FROM allegati WHERE id = ?", [f["id"].as_i64()])?; }
+        }
+        types::mend(&src)?;
         // nor hold genres that stand under one another in a ring
         let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
         src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
@@ -863,15 +922,15 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
         for n in names {
-            let whole = archives::is_file(&n);
-            let most = if whole { archives::LARGEST as u64 } else { COVER }.min(left);
+            let (whole, any) = (archives::is_file(&n), attachments::is_file(&n));
+            let most = if whole || any { archives::LARGEST as u64 } else { COVER }.min(left);
             let mut img = vec![];
             z.by_name(&format!("copertine/{n}")).map_err(bad)?.take(most + 1).read_to_end(&mut img)?;
             if img.len() as u64 > most { return Err(big()); }
             left -= img.len() as u64;
             let to = app.dir.join("copertine").join(n);
             // the name of a picture is never used twice: one already here is the same
-            if (crate::scrape::image_kind(&img).is_some() || whole && archives::file_kind(&img).is_some()) && !to.exists() {
+            if (any || crate::scrape::image_kind(&img).is_some() || whole && archives::file_kind(&img).is_some()) && !to.exists() {
                 wrote.push(to.clone());
                 std::fs::write(to, img)?;
             }
@@ -896,7 +955,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi'";
+pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'custom_key', 'custom_url', 'cartella_copie', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi'";
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

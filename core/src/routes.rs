@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, catalog, collections, comicvine, copies, db, dewey, diary, discogs, exchange, exemplars, fields, isbn, items, labels, lang, pictures, scan, scrape, services, tags, tidy, tmdb, types, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 17] = ["tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 18] = ["tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
@@ -42,7 +42,7 @@ fn settings(c: &Connection) -> Res<Value> {
 
 /// Deletes pictures no book has any more. One that a copy still names goes later, with the last such copy.
 fn drop_covers(app: &App, names: &[&Value]) {
-    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n)).collect();
+    let names: Vec<&str> = names.iter().filter_map(|n| n.as_str()).filter(|n| exchange::safe_name(n) || archives::is_file(n) || attachments::is_file(n)).collect();
     if names.is_empty() { return; }
     // when a copy cannot be read, better a picture too many than one too few
     let Ok(kept) = copies::named(app) else { return };
@@ -105,7 +105,7 @@ fn votes(app: &App, id: i64) -> Res<()> {
             Some(v) => Some(v),
             // what a doubtful guess has filled in cannot confirm the guess
             None if b["da_ricontrollare"] == 1 => None,
-            None => named(&*web, &b, &k)?.filter(|f| f.sure && f.same).map(|f| f.item),
+            None => named(app, &*web, &b, &k)?.filter(|f| f.sure && f.same).map(|f| f.item),
         };
         let n = found.map(|v| v["libro"]["identificatori"].clone()).filter(|n| n["imdb"].is_string());
         let n = n.ok_or_else(|| Error::new(404, "Non so quale film sia: scrivi il suo numero IMDb, o incolla l'indirizzo della pagina, in Modifica."))?;
@@ -117,17 +117,20 @@ fn votes(app: &App, id: i64) -> Res<()> {
 }
 /// Found by the title: `sure` when nothing else could be meant, `same` when who made it or the year agree too.
 struct Named { item: Value, sure: bool, same: bool }
+fn kind_of_book(app: &App, kind: &str) -> Res<bool> { Ok(types::list(&app.db())?.iter().any(|t| t["codice"] == kind && t["mostra"].as_array().is_some_and(|m| m.iter().any(|x| x == "isbn")))) }
 /// A film, a record or a book found by its title.
-fn named(web: &dyn scrape::Fetch, b: &Value, k: &scrape::Keys) -> Res<Option<Named>> {
+fn named(app: &App, web: &dyn scrape::Fetch, b: &Value, k: &scrape::Keys) -> Res<Option<Named>> {
     let kind = b["tipo_media"].as_str().unwrap_or("libro");
     let title = b["titolo"].as_str().unwrap_or("");
     let who = b["autori"].as_array().unwrap().iter().find(|a| a["ruolo"] == "principale").and_then(|a| a["nome"].as_str());
     let q = format!("{title} {}", who.unwrap_or(""));
-    let disc = ["disco", "dvd"].contains(&kind);
-    let l = if disc { items::search(web, kind, if kind == "dvd" { title } else { &q }, k)? } else { scrape::by_text(web, &q, k)? };
+    // of a stamp or a tool the catalogues of books know nothing, and would give the book with that name
+    if !kind_of_book(app, kind)? && !items::searched(kind, k) { return Ok(None); }
+    let disc = items::searched(kind, k);
+    let l = if disc { items::search(web, kind, if kind == "disco" { &q } else { title }, k)? } else { scrape::by_text(web, &q, k)? };
     let Some((x, sure)) = scrape::pick(l["items"].as_array().unwrap(), title, who, b["editori"][0]["nome"].as_str(), b["anno_pubblicazione"].as_i64()) else { return Ok(None) };
     // a film of thirty years later with the same title is another film; a year more or less is the date of a country
-    let far = kind == "dvd" && b["anno_pubblicazione"].as_i64().zip(x["anno"].as_i64()).is_some_and(|(a, b)| (a - b).abs() > 1);
+    let far = ["dvd", "videogioco", "gioco"].contains(&kind) && b["anno_pubblicazione"].as_i64().zip(x["anno"].as_i64()).is_some_and(|(a, b)| (a - b).abs() > 1);
     let sure = sure && !far;
     let same = who.is_some() || (!b["anno_pubblicazione"].is_null() && x["anno"] == b["anno_pubblicazione"]);
     let item = if disc { items::by_ref(web, x["rif"].as_str().unwrap_or(""), k)? } else { scrape::by_isbn(web, x["isbn"].as_str().unwrap_or(""), k)? };
@@ -139,7 +142,7 @@ fn keys(app: &App) -> Res<scrape::Keys> {
     let off = db::setting(&c, services::OFF)?.unwrap_or_default();
     // the key of a service turned off stays written, and is not used
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty() && !services::ALL.iter().any(|s| s.key == Some(n) && services::is_off(&off, s.id)))) };
-    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
+    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -194,7 +197,7 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
     let kind = t("tipo_media").unwrap_or("libro");
     let nameless = [t("isbn13"), t("isbn10"), t("ean")].contains(&t("titolo"));
     let book = t("isbn13").or(t("isbn10")).or(t("ean").filter(|e| isbn::typed(e).is_some()));
-    let number = if ["disco", "dvd"].contains(&kind) { items::by_number(web, &b["identificatori"], &k)? } else { None };
+    let number = if items::searched(kind, &k) { items::by_number(web, &b["identificatori"], &k)? } else { None };
     let known = match number { Some(v) => Ok(v), None => match (book, t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
         (Some(i), _) => scrape::by_isbn(web, i, &k),
         (_, Some(c)) => items::by_code(web, c, &k),
@@ -203,7 +206,7 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
     let (mut sure, mut guessed, mut same) = (true, false, true);
     let found = match known {
         Err(e) if by_title && !nameless && [404, 422].contains(&e.status) => {
-            let f = named(web, &b, &k)?.ok_or_else(|| Error::new(404, "Nessun catalogo riconosce questo titolo."))?;
+            let f = named(app, web, &b, &k)?.ok_or_else(|| Error::new(404, "Nessun catalogo riconosce questo titolo."))?;
             (sure, guessed, same) = (f.sure, true, f.same);
             f.item
         }
@@ -284,7 +287,10 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
                 }
                 set["parole_chiave"] = json!(all.join(", "));
             }
-            catalog::save(&t, Some(id), &set).map(|_| true)
+            catalog::save(&t, Some(id), &set)?;
+            tags::put(&t, id, &b["aggiungi_tag"])?;
+            tags::take(&t, id, &list_of(b, "togli_tag"))?;
+            Ok(true)
         })();
         match r {
             Ok(x) => done += x as i64,
@@ -368,7 +374,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let gone = tx(app, |c| {
                 let mut x = catalog::rows(c, "SELECT id, copertina FROM libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
                 for b in &mut x {
-                    b["foto"] = json!(catalog::rows(c, "SELECT file FROM foto WHERE libro_id = ?", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?);
+                    b["foto"] = json!(catalog::rows(c, "SELECT file FROM foto WHERE libro_id = ?1 UNION ALL SELECT file FROM allegati WHERE libro_id = ?1", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?);
                     c.execute("DELETE FROM libri WHERE id = ?", [b["id"].as_i64()])?;
                 }
                 Ok(x)
@@ -387,7 +393,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(v)
         }
         ("GET", ["lookup", "search"]) => {
-            let mut v = if ["disco", "dvd"].contains(&r.q("tipo")) { items::search(&*web(app)?, r.q("tipo"), r.q("q"), &keys(app)?)? } else { scrape::by_text(&*web(app)?, r.q("q"), &keys(app)?)? };
+            let k = keys(app)?;
+            let mut v = if items::searched(r.q("tipo"), &k) { items::search(&*web(app)?, r.q("tipo"), r.q("q"), &k)? } else { scrape::by_text(&*web(app)?, r.q("q"), &k)? };
             for i in v["items"].as_array_mut().unwrap() {
                 i["posseduto"] = owned(app, i["isbn"].as_str().unwrap_or(""))?;
             }
@@ -438,6 +445,32 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let name = f["file"].as_str().filter(|n| exchange::safe_name(n)).ok_or_else(not_found)?;
             let img = std::fs::read(app.dir.join("copertine").join(name)).map_err(|_| not_found())?;
             ok(set_cover(app, f["libro_id"].as_i64().unwrap_or(0), &img)?)
+        }
+        // ---- kinds of items, fields and tags made at home
+        ("GET", ["types"]) => ok(json!({ "items": types::list(&app.db())?, "icone": types::ICONS, "mostra": types::SHOWS })),
+        ("POST", ["types"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "codice": tx(app, |c| types::save(c, None, &b))? }))) }
+        ("PUT", ["types", k]) => { let b = r.json()?; ok(json!({ "codice": tx(app, |c| types::save(c, Some(k), &b))? })) }
+        ("DELETE", ["types", k]) => { copies::make(app, &app.db(), "eliminazione")?; tx(app, |c| types::delete(c, k, r.q("sposta")))?; ok(json!({})) }
+        ("GET", ["fields"]) => ok(json!({ "items": fields::list(&app.db())? })),
+        ("POST", ["fields"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| fields::save(c, None, &b))? }))) }
+        ("PUT", ["fields", "order"]) => { let b = r.json()?; tx(app, |c| fields::order(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("PUT", ["fields", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| fields::save(c, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["fields", id]) => { let id = num(id)?; copies::make(app, &app.db(), "eliminazione")?; tx(app, |c| fields::delete(c, id))?; ok(json!({})) }
+        ("GET", ["tags"]) => ok(tags::list(&app.db())?),
+        ("POST", ["tags"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| tags::save(c, None, &b))? }))) }
+        ("POST", ["tags", "merge"]) => { let b = r.json()?; let keep = b["tieni"].as_i64().ok_or_else(not_found)?; copies::make(app, &app.db(), "unione")?; tx(app, |c| tags::merge(c, keep, &list_of(&b, "altri")))?; ok(json!({ "id": keep })) }
+        ("PUT", ["tags", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| tags::save(c, Some(id), &b))?; ok(json!({ "id": id })) }
+        ("DELETE", ["tags", id]) => { let id = num(id)?; copies::make(app, &app.db(), "eliminazione")?; tx(app, |c| tags::delete(c, id))?; ok(json!({})) }
+        ("PUT", ["books", id, "tags"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| tags::set(c, id, &b["tag"]))?; ok(json!({ "tag": tags::of(&app.db(), id)? })) }
+        // ---- files kept with an item
+        ("POST", ["books", id, "attachments"]) => Ok(Reply::Json(201, attachments::add(app, num(id)?, r.q("nome"), &r.body)?)),
+        ("GET", ["attachments", id]) => { let (name, bytes) = attachments::read(app, num(id)?)?; Ok(Reply::File { name, mime: "application/octet-stream".into(), bytes }) }
+        ("PUT", ["attachments", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| attachments::rename(c, id, b["nome"].as_str().unwrap_or("")))?; ok(json!({})) }
+        ("DELETE", ["attachments", id]) => {
+            let f = attachments::one(&app.db(), num(id)?)?;
+            tx(app, |c| diary::drop_row(c, "allegati", f["id"].as_i64().unwrap_or(0)))?;
+            drop_covers(app, &[&f["file"]]);
+            ok(json!({}))
         }
         // ---- the single copies ("copies" are the ones of the whole library)
         ("POST", ["books", id, "exemplars"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| exemplars::add(c, id, &b))? }))) }
@@ -587,6 +620,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(json!({ "stato": k.discogs.map_or("assente", |t| items::token_state(&*app.web, &t)) }))
         }
         ("GET", ["settings", "tmdb"]) => ok(json!({ "stato": keys(app)?.tmdb.map_or("assente", |t| tmdb::state(&*app.web, &t)) })),
+        ("GET", ["settings", "comicvine"]) => ok(json!({ "stato": keys(app)?.comicvine.map_or("assente", |t| comicvine::state(&*app.web, &t)) })),
         ("GET", ["settings", "omdb"]) => ok(json!({ "stato": keys(app)?.omdb.map_or("assente", |t| services::omdb_state(&*app.web, &t)) })),
         ("GET", ["services"]) => {
             let off = db::setting(&app.db(), services::OFF)?.unwrap_or_default();
@@ -611,7 +645,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["options"]) => {
             let c = app.db();
-            ok(json!({ "lingue": lang::NATIVE, "media": media::TYPES, "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])? }))
+            ok(json!({ "lingue": lang::NATIVE, "media": types::list(&c)?.iter().map(|t| t["codice"].clone()).collect::<Vec<_>>(), "lingue_usate": catalog::rows(&c, "SELECT DISTINCT lingua AS nome FROM libri WHERE lingua <> '' AND deleted_at IS NULL ORDER BY 1", &[])? }))
         }
         ("GET", ["dewey"]) => {
             let l = db::setting(&app.db(), "lingua")?.unwrap_or_default();

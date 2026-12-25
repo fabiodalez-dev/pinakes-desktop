@@ -3,14 +3,14 @@ use crate::{isbn, lang, media, names, search, text, Error, Req, Res};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension, Row};
 use serde_json::{json, Map, Value};
 
-pub const ROLES: [&str; 6] = ["principale", "co-autore", "traduttore", "illustratore", "curatore", "colorista"];
+pub const ROLES: [&str; 10] = ["principale", "co-autore", "traduttore", "illustratore", "curatore", "sceneggiatore", "disegnatore", "inchiostratore", "colorista", "letterista"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Text, Int, Real, Bool, Date }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 57] = [
+const FIELDS: [(&str, Kind); 61] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
@@ -20,6 +20,7 @@ const FIELDS: [(&str, Kind); 57] = [
     ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
     ("rating", Int), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
     ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
+    ("piattaforma", Text), ("giocatori", Text), ("personaggi", Text), ("arco", Text),
     ("created_at", Text), ("updated_at", Text),
 ];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
@@ -39,17 +40,20 @@ pub fn price(s: &str) -> Res<Option<f64>> {
     if text::trim(s).is_empty() {
         return Ok(None);
     }
+    match decimal(s) {
+        Some(v) if v < 0.0 => Err(bad("Prezzo non valido: non può essere negativo", "prezzo")),
+        Some(v) => Ok(Some(v)),
+        None => Err(bad("Prezzo non valido: deve essere un numero", "prezzo")),
+    }
+}
+pub(crate) fn decimal(s: &str) -> Option<f64> {
     let mut n: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '-')).collect();
     n = match (n.rfind(','), n.rfind('.')) {
         (Some(c), Some(d)) if c > d => n.replace('.', "").replace(',', "."),
         (Some(_), Some(_)) => n.replace(',', ""),
         _ => n.replace(',', "."),
     };
-    match n.parse::<f64>() {
-        Ok(v) if v < 0.0 => Err(bad("Prezzo non valido: non può essere negativo", "prezzo")),
-        Ok(v) if v.is_finite() => Ok(Some(v)),
-        _ => Err(bad("Prezzo non valido: deve essere un numero", "prezzo")),
-    }
+    n.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
@@ -64,8 +68,8 @@ fn to_sql(k: &str, kind: Kind, v: &Value) -> Res<Sql> {
         return Ok(if kind == Bool { Sql::Integer(0) } else { Sql::Null });
     }
     Ok(match kind {
-        Text if ["interpreti", "tracce"].contains(&k) => Sql::Text(text::lines(&s)),
-        Text if ["sottotitoli", "codice_regione"].contains(&k) => Sql::Text(text::collapse(&s)),
+        Text if ["interpreti", "tracce", "personaggi"].contains(&k) => Sql::Text(text::lines(&s)),
+        Text if ["sottotitoli", "codice_regione", "piattaforma", "giocatori", "arco"].contains(&k) => Sql::Text(text::collapse(&s)),
         Text if k == "classificazione_eta" => Sql::Text(text::collapse(&s).chars().take(50).collect()),
         Text => Sql::Text(s),
         Int => Sql::Integer(s.parse().map_err(|_| bad("Deve essere un numero intero.", k))?),
@@ -230,7 +234,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     if b.contains_key("tipo_media") || (id.is_none() && b.contains_key("formato")) {
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        b.insert("tipo_media".into(), json!(media::resolve(&s("formato"), &s("tipo_media"))));
+        b.insert("tipo_media".into(), json!(crate::types::find(c, &s("tipo_media"))?.unwrap_or_else(|| media::resolve(&s("formato"), "").into())));
     }
     if let Some(r) = b.get("rating").filter(|r| !r.is_null() && *r != "") {
         let n = r.as_i64().or_else(|| r.as_str().and_then(|s| s.parse().ok())).unwrap_or(-1);
@@ -247,6 +251,8 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     if let Some(col) = b.remove("collana") {
         let i = id_or_name(c, &col, "collane")?;
+        // a catalogue says how many issues a series has: that is what the missing ones are counted on
+        if let Some(n) = b.get("collana_volumi").and_then(Value::as_i64).filter(|n| (1..=9999).contains(n)) { c.execute("UPDATE collane SET volumi = ? WHERE id = ? AND volumi IS NULL", params![n, i])?; }
         b.insert("collana_id".into(), json!(i));
     }
     for (k, t) in [("genere_id", "generi"), ("posizione_id", "posizioni")] {
@@ -370,6 +376,8 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         }
     }
     if let Some(n) = b.get("identificatori").filter(|n| n.is_object()) { crate::services::save_numbers(c, id, n)?; }
+    if let Some(v) = b.get("campi").and_then(Value::as_object) { crate::fields::write(c, id, v)?; }
+    if let Some(t) = b.get("tag").filter(|t| t.is_array()) { crate::tags::set(c, id, t)?; }
     if let Some(a) = b.get("altre_collane").and_then(|v| v.as_array()) {
         c.execute("DELETE FROM libri_collane WHERE libro_id = ?", [id])?;
         for x in a {
@@ -393,7 +401,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
 /// Rebuilds the derived search and sort columns of one book.
 pub fn reindex(c: &Connection, id: i64) -> Res<()> {
     let b = get_any(c, id)?;
-    let mut parts: Vec<String> = ["titolo", "sottotitolo", "isbn10", "isbn13", "ean", "issn", "parole_chiave", "descrizione", "collana", "classificazione_dewey", "genere", "luogo_pubblicazione", "interpreti", "tracce", "numero_catalogo"]
+    let mut parts: Vec<String> = ["titolo", "sottotitolo", "isbn10", "isbn13", "ean", "issn", "parole_chiave", "descrizione", "collana", "classificazione_dewey", "genere", "luogo_pubblicazione", "interpreti", "tracce", "numero_catalogo", "piattaforma", "personaggi", "arco"]
         .iter().filter_map(|k| b[*k].as_str().map(String::from)).collect();
     for a in b["autori"].as_array().into_iter().flatten() {
         for n in ["nome", "pseudonimo"].iter().filter_map(|k| a[*k].as_str()) {
@@ -406,7 +414,7 @@ pub fn reindex(c: &Connection, id: i64) -> Res<()> {
     parts.extend(b["editori"].as_array().into_iter().flatten().filter_map(|e| e["nome"].as_str().map(String::from)));
     // A separator no query can contain, so a phrase never matches across two fields.
     let all = parts.join("\u{1f}");
-    let first = b["autori"].as_array().and_then(|a| ["principale", "co-autore"].iter().find_map(|r| a.iter().find(|a| a["ruolo"] == *r))).and_then(|a| a["pseudonimo"].as_str().filter(|p| !p.is_empty()).or(a["nome"].as_str()).map(names::invert)).unwrap_or_default();
+    let first = b["autori"].as_array().and_then(|a| ["principale", "co-autore", "sceneggiatore", "disegnatore"].iter().find_map(|r| a.iter().find(|a| a["ruolo"] == *r))).and_then(|a| a["pseudonimo"].as_str().filter(|p| !p.is_empty()).or(a["nome"].as_str()).map(names::invert)).unwrap_or_default();
     let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
     let title = text::sort_key(b["titolo"].as_str().unwrap_or(""), danish);
     let title = re!(r"^(?:(?:il|lo|la|i|gli|le|un|uno|una|the|an?|les?|une|der|die|das|ein|eine|den|det|en|et) |l')").replace(&title, "").into_owned();
@@ -476,6 +484,9 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
     b["identificatori"] = crate::services::numbers(c, id)?;
     b["altre_collane"] = json!(rows(c, "SELECT s.id, s.nome, j.numero_serie FROM libri_collane j JOIN collane s ON s.id = j.collana_id WHERE j.libro_id = ? ORDER BY in_ordine(s.nome)", &[Sql::Integer(id)])?);
     b["raccolte"] = json!(rows(c, "SELECT r.id, r.nome FROM raccolte_libri j JOIN raccolte r ON r.id = j.raccolta_id WHERE j.libro_id = ? ORDER BY r.ordine, in_ordine(r.nome)", &[Sql::Integer(id)])?);
+    b["tag"] = json!(crate::tags::of(c, id)?);
+    b["campi"] = crate::fields::of(c, id)?;
+    b["documenti"] = json!(crate::attachments::of(c, id)?);
     b["esemplari"] = json!(crate::exemplars::list(c, id)?);
     b["collegamenti"] = json!(crate::services::links(&b["identificatori"]));
     b["valutazioni"] = json!(crate::services::votes(c, id)?);
@@ -487,6 +498,10 @@ pub fn get(c: &Connection, id: i64) -> Res<Value> {
 fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     let mut w: Vec<String> = vec![if r.q("cestino") == "1" { "l.deleted_at IS NOT NULL" } else { "l.deleted_at IS NULL" }.into()];
     let mut p: Vec<Sql> = vec![];
+    // what somebody wrote for themselves is not told to who only looks, not even by finding the item
+    let mine = r.q("pubblici") != "1";
+    let own = |test: &str| if mine { format!(" OR EXISTS (SELECT 1 FROM campi_valori v WHERE v.libro_id = l.id AND {}) OR EXISTS (SELECT 1 FROM libri_tag j JOIN tag v ON v.id = j.tag_id WHERE j.libro_id = l.id AND {})", test.replace('X', "v.valore"), test.replace('X', "v.nome")) } else { String::new() };
+    if mine { crate::fields::filter(r, &mut w, &mut p); }
     for t in search::terms(r.q("q")) {
         // An ISBN typed with dashes finds the compact form, and either form finds the other.
         let v = if t.exact { (None, None) } else { isbn::typed(&t.term).map(|i| isbn::variants(&i)).unwrap_or_default() };
@@ -498,10 +513,12 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
             w.push("(l.isbn10 = ? OR l.isbn13 = ? OR l.ean = ?)".into());
             p.extend([v.0, v.1.clone(), v.1].map(|x| x.map(Sql::Text).unwrap_or(Sql::Null)));
         } else if t.exact {
-            w.push("parola(l.cerca, ?)".into());
+            let at = format!("?{}", p.len() + 1);
+            w.push(format!("(parola(l.cerca, {at}){})", own(&format!("parola(minuscole(X), {at})"))));
             p.push(Sql::Text(t.term.to_lowercase()));
         } else {
-            w.push("instr(l.cerca_fold, ?) > 0".into());
+            let at = format!("?{}", p.len() + 1);
+            w.push(format!("(instr(l.cerca_fold, {at}) > 0{})", own(&format!("instr(piega(X), {at}) > 0"))));
             p.push(Sql::Text(text::fold(&t.term)));
         }
     }
@@ -515,11 +532,11 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
         // a series brings the ones inside it, a shelf also the second copies that stand there
         ("collana", "l.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM collane g JOIN t ON g.parent_id = t.id) SELECT x.id FROM libri x JOIN t ON t.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN t ON t.id = j.collana_id)"),
         ("posizione", "l.id IN (WITH x(p) AS (SELECT ?) SELECT id FROM libri, x WHERE posizione_id = p UNION SELECT libro_id FROM copie, x WHERE posizione_id = p)"),
-        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"), ("voto", "l.rating >= ?"),
+        ("raccolta", "l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ?)"), ("tag", "l.id IN (SELECT libro_id FROM libri_tag WHERE tag_id = ?)"), ("voto", "l.rating >= ?"),
         ("anno_da", "l.anno_pubblicazione >= ?"), ("anno_a", "l.anno_pubblicazione <= ?"),
         ("genere", "l.genere_id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)"),
     ] {
-        if let Some(v) = int(k)? {
+        if let Some(v) = int(k)?.filter(|_| mine || k != "tag") {
             w.push(sql.into());
             p.push(Sql::Integer(v));
         }
@@ -572,6 +589,7 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
         "collana" => format!("col.nome IS NULL, in_ordine(col.nome) {desc}, CASE WHEN {number} GLOB '[0-9]*' THEN 0 WHEN coalesce({number}, '') <> '' THEN 1 ELSE 2 END, CAST({number} AS REAL) {desc}, {number} {desc}, l.id"),
         "posizione" => format!("l.posizione_id IS NULL, in_ordine(posizione) {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),
         "primi" => "l.id".into(),
+        k if r.q("pubblici") != "1" && crate::fields::sort(k, desc).is_some() => crate::fields::sort(k, desc).unwrap_or_default(),
         _ => "l.id DESC".into(),
     };
     let per: i64 = r.q("per").parse().unwrap_or(48).clamp(1, 200);
@@ -994,6 +1012,7 @@ pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
         "autore" => ("a.id AS id, a.nome AS nome, a.pseudonimo AS pseudonimo, count(DISTINCT l.id) AS n", "JOIN libri_autori j ON j.libro_id = l.id JOIN autori a ON a.id = j.autore_id"),
         "editore" => ("e.id AS id, e.nome AS nome, count(*) AS n", "JOIN libri_editori j ON j.libro_id = l.id JOIN editori e ON e.id = j.editore_id"),
         "collana" => ("s.id AS id, s.nome AS nome, count(*) AS n", "JOIN (WITH RECURSIVE t(root, id) AS (SELECT id, id FROM collane UNION SELECT t.root, g.id FROM collane g JOIN t ON g.parent_id = t.id) SELECT DISTINCT t.root, m.libro_id FROM t JOIN (SELECT id AS libro_id, collana_id FROM libri WHERE collana_id IS NOT NULL UNION SELECT libro_id, collana_id FROM libri_collane) m ON m.collana_id = t.id) w ON w.libro_id = l.id JOIN collane s ON s.id = w.root"),
+        "tag" => ("s.id AS id, s.nome AS nome, s.colore AS colore, count(*) AS n", "JOIN libri_tag w ON w.libro_id = l.id JOIN tag s ON s.id = w.tag_id"),
         "raccolta" => ("s.id AS id, s.nome AS nome, count(*) AS n", "JOIN raccolte_libri w ON w.libro_id = l.id JOIN raccolte s ON s.id = w.raccolta_id"),
         // a genre counts what is under it too, and says where it stands in the tree
         "genere" => ("t.root AS id, t.nome AS nome, t.sopra AS sopra, count(*) AS n", "JOIN (WITH RECURSIVE p(id, nome, sopra) AS (SELECT id, nome, '' FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, g.nome, p.sopra || p.nome || ' › ' FROM generi g JOIN p ON g.parent_id = p.id), t(root, id) AS (SELECT id, id FROM generi UNION SELECT t.root, g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT t.root, t.id, p.nome, p.sopra FROM t JOIN p ON p.id = t.root) t ON t.id = l.genere_id"),
@@ -1025,13 +1044,14 @@ pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
         rows(c, &format!("SELECT {what}, count(*) AS n FROM libri l {join} {w} GROUP BY 1 ORDER BY {order}"), &p)
     };
     let (w, p) = but(&[], "0")?;
-    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM raccolte_libri x WHERE x.libro_id = l.id)),0) AS in_raccolta, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
+    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM raccolte_libri x WHERE x.libro_id = l.id)),0) AS in_raccolta, coalesce(sum(EXISTS (SELECT 1 FROM libri_tag x WHERE x.libro_id = l.id)),0) AS con_tag, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
     // wishes follow the kind of item only: they have no shelf and nobody has read them
     let wishes: i64 = match r.q("media") {
         "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1", [], |x| x.get(0))?,
         m => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND tipo_media = ?", [m], |x| x.get(0))?,
     };
     all["desiderata"] = json!(wishes);
+    if r.q("pubblici") == "1" { all["con_tag"] = json!(0); }
     let (w, p) = but(&["lingua"], "0")?;
     let mut tongues: std::collections::BTreeMap<String, i64> = Default::default();
     for l in rows(c, &format!("SELECT l.lingua AS nome, count(*) AS n FROM libri l {w} AND l.lingua <> '' GROUP BY 1"), &p)? {

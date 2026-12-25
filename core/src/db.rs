@@ -89,6 +89,7 @@ fn update(c: &Connection, from: i64) -> Res<()> {
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id AND k.numero = (SELECT count(*) FROM prestiti p WHERE p.libro_id = prestiti.libro_id AND p.data_restituzione IS NULL AND p.id <= prestiti.id)) WHERE data_restituzione IS NULL;
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
+    crate::types::seed(&tx)?;
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;
@@ -106,6 +107,8 @@ fn init(c: Connection) -> Res<Connection> {
     use rusqlite::functions::FunctionFlags as F;
     c.create_scalar_function("in_ordine", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get::<Option<String>>(0)?.map(|s| crate::text::sort_key(&s, false))))?;
     c.create_scalar_function("parola", 2, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::search::begins_word(x.get_raw(0).as_str().unwrap_or(""), x.get_raw(1).as_str().unwrap_or(""))))?;
+    c.create_scalar_function("piega", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(crate::text::fold(x.get_raw(0).as_str().unwrap_or(""))))?;
+    c.create_scalar_function("minuscole", 1, F::SQLITE_UTF8 | F::SQLITE_DETERMINISTIC, |x| Ok(x.get_raw(0).as_str().unwrap_or("").to_lowercase()))?;
     let v = version(&c)?;
     if v > VERSION {
         return Err(Error::new(409, "Questa biblioteca è stata creata con una versione più recente di Pinakes Desktop. Aggiorna il programma."));
@@ -117,6 +120,7 @@ fn init(c: Connection) -> Res<Connection> {
         }
         let tx = c.unchecked_transaction()?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        crate::types::seed(&tx)?;
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
     } else if v < VERSION {

@@ -286,7 +286,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "contatto", "extra", "detail", "acquisition_source"] { o.remove(k); }
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "contatto", "extra", "detail", "acquisition_source", "tag", "campi", "documenti"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
         }
@@ -297,7 +297,7 @@ fn hush(v: &mut Value) {
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
     json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
-        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
+        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
 }
 
 /// Whether a picture or a diary is of something who only looks may see: not of what is in the bin, of papers kept back, of a loan.
@@ -333,11 +333,12 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
-        ["books"] | ["loans"] | ["parts"] | ["options"] | ["collections"] | ["series", "tree"] => true,
+        ["books"] | ["loans"] | ["parts"] | ["options"] | ["types"] | ["collections"] | ["series", "tree"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] => true,
-        ["overview"] | ["overview", _] => true,
+        ["overview"] => true,
+        ["overview", what] => *what != "tag",
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
         ["archives", "files", id] => {
             let seen = || -> Res<()> { let c = app.db(); let f = archives::file(&c, id.parse().map_err(|_| gone())?)?; archives::get(&c, archives::kind("units")?, f["unita_id"].as_i64().unwrap_or(0), true).map(|_| ()) };
@@ -350,7 +351,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     if !shown(app, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
     // the names of who has a book are not shown, so they cannot be searched for either
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
-    if p[0] == "archives" { r.query.insert("pubblici".into(), "1".into()); }
+    if ["archives", "books", "overview"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
     match app.handle(r) {
         Reply::Json(s, mut v) => {
             hush(&mut v);

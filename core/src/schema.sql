@@ -28,6 +28,13 @@ CREATE TABLE posizioni (
   mensola TEXT NOT NULL DEFAULT '',
   genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, ordine INTEGER NOT NULL DEFAULT 0, UNIQUE (stanza, scaffale, mensola)
 );
+-- The kinds of items. The first ones come with the program (types.rs writes them), the others are made at home:
+-- `mostra` are the fields that an item of the kind shows when they are empty too.
+CREATE TABLE tipi (
+  codice TEXT PRIMARY KEY CHECK (codice <> ''), nome TEXT NOT NULL CHECK (trim(nome) <> ''), icona TEXT NOT NULL DEFAULT 'scatola',
+  forma TEXT NOT NULL DEFAULT 'alta' CHECK (forma IN ('alta','quadra','larga')), mostra TEXT NOT NULL DEFAULT '[]',
+  ordine INTEGER NOT NULL DEFAULT 0, di_serie INTEGER NOT NULL DEFAULT 0 CHECK (di_serie IN (0,1))
+) WITHOUT ROWID;
 CREATE TABLE libri (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), sottotitolo TEXT,
@@ -36,7 +43,7 @@ CREATE TABLE libri (
   numero_pagine INTEGER CHECK (numero_pagine IS NULL OR numero_pagine >= 0),
   genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL,
   classificazione_dewey TEXT, formato TEXT,
-  tipo_media TEXT NOT NULL DEFAULT 'libro' CHECK (tipo_media IN ('libro','disco','audiolibro','dvd','altro')),
+  tipo_media TEXT NOT NULL DEFAULT 'libro' REFERENCES tipi(codice),
   collana_id INTEGER REFERENCES collane(id) ON DELETE SET NULL, numero_serie TEXT,
   descrizione TEXT, parole_chiave TEXT, copertina TEXT,
   posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, posizione_progressiva INTEGER,
@@ -52,6 +59,8 @@ CREATE TABLE libri (
   durata_minuti INTEGER, interpreti TEXT, sottotitoli TEXT, classificazione_eta TEXT, codice_regione TEXT,
   -- records and films: one track a line, "A1. So What (9:22)"
   tracce TEXT, numero_catalogo TEXT, paese TEXT,
+  -- games: on what they run and how many play; comics: who is in it and the story it is a part of
+  piattaforma TEXT, giocatori TEXT, personaggi TEXT, arco TEXT,
   -- LibraryThing columns the interface does not edit, kept so an import and an export lose nothing
   extra TEXT NOT NULL DEFAULT '{}',
   -- the day the catalogues last had nothing for it, and whether what they gave was only a guess
@@ -68,11 +77,12 @@ CREATE UNIQUE INDEX libri_ean ON libri(ean) WHERE deleted_at IS NULL;
 CREATE INDEX libri_posizione ON libri(posizione_id, posizione_progressiva);
 CREATE INDEX libri_genere ON libri(genere_id);
 CREATE INDEX libri_collana ON libri(collana_id);
+CREATE INDEX libri_tipo ON libri(tipo_media);
 CREATE INDEX libri_titolo ON libri(titolo COLLATE NOCASE);
 CREATE TABLE libri_autori (
   libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   autore_id INTEGER NOT NULL REFERENCES autori(id) ON DELETE CASCADE,
-  ruolo TEXT NOT NULL CHECK (ruolo IN ('principale','co-autore','traduttore','illustratore','curatore','colorista')),
+  ruolo TEXT NOT NULL CHECK (ruolo IN ('principale','co-autore','traduttore','illustratore','curatore','colorista','sceneggiatore','disegnatore','inchiostratore','letterista')),
   ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (libro_id, autore_id, ruolo)
 ) WITHOUT ROWID;
 CREATE INDEX libri_autori_autore ON libri_autori(autore_id);
@@ -111,6 +121,35 @@ CREATE TABLE raccolte_libri (
   ordine INTEGER NOT NULL DEFAULT 0, nota TEXT, PRIMARY KEY (raccolta_id, libro_id)
 ) WITHOUT ROWID;
 CREATE INDEX raccolte_libri_libro ON raccolte_libri(libro_id);
+-- Tags are for who lives here: the keywords are what the catalogues say, and these are not among them.
+CREATE TABLE tag (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
+  colore TEXT NOT NULL DEFAULT 'grigio' CHECK (colore IN ('grigio','rosso','arancio','giallo','verde','azzurro','blu','viola','rosa'))
+);
+CREATE TABLE libri_tag (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE, PRIMARY KEY (libro_id, tag_id)
+) WITHOUT ROWID;
+CREATE INDEX libri_tag_tag ON libri_tag(tag_id);
+-- Fields made at home, for every item or for those of one kind.
+CREATE TABLE campi (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
+  tipo TEXT NOT NULL CHECK (tipo IN ('testo','numero','data','si_no','scelta')), scelte TEXT NOT NULL DEFAULT '[]',
+  tipo_media TEXT REFERENCES tipi(codice), ordine INTEGER NOT NULL DEFAULT 0
+);
+-- `valore` has no type of its own: numbers stay numbers and sort as such.
+CREATE TABLE campi_valori (
+  campo_id INTEGER NOT NULL REFERENCES campi(id) ON DELETE CASCADE,
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  valore NOT NULL, PRIMARY KEY (campo_id, libro_id)
+) WITHOUT ROWID;
+CREATE INDEX campi_valori_libro ON campi_valori(libro_id);
+-- Receipts, booklets, scans: files of any kind, never opened but when somebody asks for it.
+CREATE TABLE allegati (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  file TEXT NOT NULL UNIQUE, nome TEXT NOT NULL, dimensione INTEGER NOT NULL, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX allegati_libro ON allegati(libro_id);
 CREATE TABLE prestiti (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   copia_id INTEGER REFERENCES copie(id) ON DELETE SET NULL,

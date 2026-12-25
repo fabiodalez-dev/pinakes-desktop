@@ -712,6 +712,7 @@ pub struct Keys {
     pub google: Option<String>,
     pub tmdb: Option<String>,
     pub omdb: Option<String>,
+    pub comicvine: Option<String>,
     pub custom_url: Option<String>,
     pub custom_key: Option<String>,
     /// Seconds the server is waited for.

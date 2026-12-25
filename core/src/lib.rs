@@ -28,6 +28,11 @@ pub mod services;
 mod discogs;
 pub mod tmdb;
 pub mod tidy;
+pub mod types;
+pub mod fields;
+pub mod tags;
+pub mod attachments;
+mod comicvine;
 pub mod diary;
 
 use serde_json::{json, Value};

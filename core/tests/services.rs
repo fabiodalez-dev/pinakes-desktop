@@ -351,3 +351,85 @@ fn a_restore_does_not_switch_a_service_on_again() {
     assert_eq!(l.send("/api/restore", &zip).0, 200);
     assert_eq!(l.get("/api/settings")["servizi_spenti"], "tmdb,omdb");
 }
+
+// ---- games and comics --------------------------------------------------------
+fn quantity(n: &str, unit: &str) -> Value { json!([{ "rank": "normal", "mainsnak": { "datavalue": { "value": { "amount": n, "unit": unit } } } }]) }
+fn things(v: &[&str]) -> Value { v.iter().map(|i| json!({ "rank": "normal", "mainsnak": { "datavalue": { "value": { "id": i } } } })).collect() }
+fn named(v: &[(&str, &str)]) -> Value { json!({ "entities": v.iter().map(|(i, n)| (i.to_string(), json!({ "labels": { "it": { "value": n } } }))).collect::<serde_json::Map<_, _>>() }) }
+fn when(y: &str) -> Value { json!([{ "rank": "normal", "mainsnak": { "datavalue": { "value": { "time": format!("+{y}-00-00T00:00:00Z") } } } }]) }
+
+#[test]
+fn a_board_game_and_a_video_game_from_wikidata() {
+    let minutes = "http://www.wikidata.org/entity/Q7727";
+    let board = json!({ "entities": { "Q1": { "labels": { "it": { "value": "I coloni" } }, "sitelinks": {}, "claims": {
+        "P31": things(&["Q131436"]), "P178": things(&["Q9"]), "P287": things(&["Q2"]), "P123": things(&["Q3"]), "P1872": quantity("+3", "1"), "P1873": quantity("+4", "1"),
+        "P2047": quantity("+75", minutes), "P2899": quantity("+10", "http://www.wikidata.org/entity/Q24564698"), "P577": when("1995"), "P2339": [{ "rank": "normal", "mainsnak": { "datavalue": { "value": "13" } } }] } } } });
+    let video = json!({ "entities": { "Q5": { "labels": { "it": { "value": "La leggenda" } }, "sitelinks": {}, "claims": {
+        "P31": things(&["Q7889"]), "P178": things(&["Q6"]), "P123": things(&["Q6"]), "P400": things(&["Q7", "Q8"]), "P1873": quantity("+1", "1"), "P2047": quantity("+2", "http://www.wikidata.org/entity/Q25235"), "P577": when("1998") } } } });
+    let (l, asked) = with(vec![
+        ("list=search", 200, json!({ "query": { "search": [{ "title": "Q1" }] } })),
+        ("ids=Q1&", 200, board), ("ids=Q5&", 200, video),
+        ("ids=Q2%7CQ3&", 200, named(&[("Q2", "Ada Neri"), ("Q3", "Casa Giochi")])), ("ids=Q2&", 200, named(&[("Q2", "Ada Neri")])),
+        ("ids=Q6%7CQ6%7CQ7%7CQ8&", 200, named(&[("Q6", "Studio Uno"), ("Q7", "Nintendo 64"), ("Q8", "GameCube")])),
+    ], json!({ "lingua": "it" }));
+    let v = l.get("/api/lookup/search?tipo=gioco&q=coloni");
+    assert_eq!((&v["items"][0]["rif"], &v["items"][0]["autore"], &v["items"][0]["anno"]), (&json!("wikidata:Q1"), &json!("Ada Neri"), &json!(1995)), "{v}");
+    assert!(asked.lock().unwrap().iter().any(|(u, _)| u.contains("Q131436") && !u.contains("Q11424")), "films are not asked for");
+    let b = l.get("/api/lookup?rif=wikidata:Q1")["libro"].clone();
+    assert_eq!((&b["tipo_media"], &b["giocatori"], &b["durata_minuti"], &b["classificazione_eta"]), (&json!("gioco"), &json!("3-4"), &json!(75), &json!("10+")), "{b}");
+    assert_eq!((&b["autori"][0]["nome"], &b["editori"], &b["identificatori"]), (&json!("Ada Neri"), &json!(["Casa Giochi"]), &json!({ "wikidata": "Q1", "bgg": "13" })));
+    let g = l.get("/api/lookup?rif=wikidata:Q5")["libro"].clone();
+    assert_eq!((&g["tipo_media"], &g["piattaforma"], &g["giocatori"], &g["durata_minuti"]), (&json!("videogioco"), &json!("Nintendo 64, GameCube"), &json!("1"), &json!(120)), "{g}");
+}
+
+/// Made up on the documentation of Comic Vine.
+fn issue() -> Value {
+    json!({ "status_code": 1, "results": { "id": 42, "name": "Capitolo uno", "issue_number": "12", "cover_date": "2013-08-01", "description": "<p>Una <b>fuga</b>.</p>", "image": { "super_url": "https://comicvine.gamespot.com/a/x.jpg" }, "volume": { "id": 7, "name": "Saga" },
+        "person_credits": [{ "name": "Ada Neri", "role": "writer" }, { "name": "Bruno Blu", "role": "penciler, inker, cover" }, { "name": "Carla Verdi", "role": "letterer" }, { "name": "Dino Rosa", "role": "colorist" }],
+        "character_credits": [{ "name": "Alana" }, { "name": "Marko" }], "story_arc_credits": [{ "name": "La fuga" }] } })
+}
+#[test]
+fn a_comic_from_comic_vine() {
+    let (l, asked) = with(vec![
+        ("/search/", 200, json!({ "status_code": 1, "results": [issue()["results"], { "id": 43, "volume": {} }] })), ("/issue/4000-42/", 200, issue()),
+        ("/volume/4050-7/", 200, json!({ "status_code": 1, "results": { "id": 7, "count_of_issues": 60, "publisher": { "name": "Image" } } })),
+        ("/publishers/", 200, json!({ "status_code": 1, "results": [] })),
+    ], json!({ "comicvine_key": "segreta" }));
+    assert_eq!(l.get("/api/settings/comicvine")["stato"], "ok");
+    let v = l.get("/api/lookup/search?tipo=fumetto&q=saga+12");
+    assert_eq!((v["items"].as_array().unwrap().len(), &v["items"][0]["titolo"], &v["items"][0]["anno"]), (1, &json!("Saga #12: Capitolo uno"), &json!(2013)), "{v}");
+    let b = l.get("/api/lookup?rif=comicvine:4000-42")["libro"].clone();
+    let who = |r: &str| b["autori"].as_array().unwrap().iter().filter(|a| a["ruolo"] == r).map(|a| a["nome"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!((who("sceneggiatore"), who("disegnatore"), who("inchiostratore"), who("letterista"), who("colorista")), (vec!["Ada Neri"], vec!["Bruno Blu"], vec!["Bruno Blu"], vec!["Carla Verdi"], vec!["Dino Rosa"]));
+    assert_eq!((&b["collana"], &b["numero_serie"], &b["collana_volumi"], &b["arco"], &b["personaggi"], &b["editori"]), (&json!("Saga"), &json!("12"), &json!(60), &json!("La fuga"), &json!("Alana, Marko"), &json!(["Image"])));
+    assert_eq!((&b["descrizione"], &b["identificatori"]), (&json!("Una fuga. (Comic Vine)"), &json!({ "comicvine": "4000-42" })));
+    // saved, its series knows how many there are
+    let id = l.book(b);
+    assert_eq!(l.get("/api/series")["items"][0]["volumi"], 60);
+    let x = l.get(&format!("/api/books/{id}"));
+    assert!(x["collegamenti"].as_array().unwrap().iter().any(|c| c["url"] == "https://comicvine.gamespot.com/issue/4000-42/"), "{x}");
+    let a = asked.lock().unwrap();
+    assert!(a.iter().all(|(u, k)| !u.contains("segreta") && (k == "?api_key=segreta") == u.contains("comicvine.gamespot.com/api/")), "the key is in no address, and goes nowhere else: {a:?}");
+}
+#[test]
+fn comic_vine_without_a_key_or_with_a_wrong_one() {
+    let (l, asked) = with(vec![], json!({}));
+    assert_eq!(l.get("/api/settings/comicvine")["stato"], "assente");
+    assert!(!asked.lock().unwrap().iter().any(|(u, _)| u.contains("comicvine")));
+    let (l, _) = with(vec![("comicvine", 200, json!({ "status_code": 100, "error": "Invalid API Key" }))], json!({ "comicvine_key": "x" }));
+    assert_eq!(l.get("/api/settings/comicvine")["stato"], "rifiutato");
+    assert_eq!(l.no("GET", "/api/lookup/search?tipo=fumetto&q=saga", Value::Null).0, 502);
+    let (l, _) = with(vec![("comicvine", 200, json!({ "status_code": 107 }))], json!({ "comicvine_key": "x" }));
+    assert_eq!((l.get("/api/settings/comicvine")["stato"].clone(), l.no("GET", "/api/lookup/search?tipo=fumetto&q=saga", Value::Null).0), (json!("muto"), 429));
+    let (l, _) = with(vec![("comicvine", 0, json!({}))], json!({ "comicvine_key": "x" }));
+    assert_eq!(l.no("GET", "/api/lookup/search?tipo=fumetto&q=saga", Value::Null).0, 502);
+}
+#[test]
+fn a_stamp_is_not_taken_for_the_book_of_the_same_name() {
+    let (l, asked) = with(vec![], json!({}));
+    let k = l.post("/api/types", json!({ "nome": "Francobollo" }))["codice"].clone();
+    let id = l.book(json!({ "titolo": "Il nome della rosa", "tipo_media": k }));
+    l.call("POST", &format!("/api/books/{id}/enrich?titolo=1"), json!({}));
+    let b = l.get(&format!("/api/books/{id}"));
+    assert!(b["autori"].as_array().unwrap().is_empty() && b["isbn13"].is_null() && asked.lock().unwrap().is_empty(), "{b}");
+}
