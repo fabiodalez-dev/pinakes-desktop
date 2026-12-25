@@ -9,7 +9,8 @@ export async function site(el) {
         ${checkbox('copertine', t('Copertine'), o.copertine)}${checkbox('descrizioni', t('Descrizioni'), o.descrizioni)}${checkbox('posizioni', t('Stanza e scaffale'), o.posizioni)}${checkbox('desideri', t('Anche i desideri'), o.desideri)}
         <p>${t('Copertine e descrizioni possono essere protette dal diritto d’autore: chi pubblica la pagina ne risponde.')}</p></fieldset>
       <fieldset><legend>${t('Che cosa resta fuori')}</legend><p>${t('Un titolo alla volta: nella scheda, in Modifica, «Fuori dalla pagina pubblica». Titoli esclusi così: {n}.', { n: count(s.esclusi) })}</p>
-        ${tags.length ? h`<p>${t('Oppure tutti quelli con questi tag:')}</p><div class="spunte">${tags.map(x => checkbox('tag_' + x.id, x.nome, o.tag.includes(x.id)))}</div>` : ''}</fieldset>
+        ${tags.length ? h`<p>${t('Oppure tutti quelli con questi tag:')}</p><div class="spunte">${tags.map(x => checkbox('tag_' + x.id, x.nome, o.tag.includes(x.id)))}</div>` : ''}
+        <p>${t('Restano fuori anche i titoli nascosti a qualcuno di casa: {n}.', { n: count(s.nascosti) })}</p>${s.nascosti || o.nascosti ? checkbox('nascosti', t('Pubblica anche i titoli nascosti a qualcuno di casa'), o.nascosti) : ''}</fieldset>
       <fieldset><legend>${t('Come si presenta')}</legend>${field('testo', t('Testo in cima (facoltativo)'), o.testo, { area: 1, attrs: 'maxlength="2000"', help: t('Per esempio chi sei e come chiedere un libro in prestito. Lo legge chiunque apra la pagina.') })}
         ${checkbox('nascosta', t('Chiedi ai motori di ricerca di non mostrarla'), o.nascosta)}</fieldset>
       <fieldset><legend>${t('Dove')}</legend>${field('cartella', t('Cartella'), s.cartella, { help: t('Vuota, oppure quella dell’ultima volta: vengono riscritti solo i file cambiati.') })}${native ? h`<button type="button" class="b" id="scegli">${t('Scegli la cartella')}</button>` : ''}</fieldset>

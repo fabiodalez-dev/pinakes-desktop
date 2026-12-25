@@ -39,6 +39,8 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
     })
 }
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
+    // what it kept out of the public page stays out by itself
+    c.execute("UPDATE main.libri SET non_pubblicare = 1 WHERE id IN (SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.id = ? AND t.fuori_pagina)", [id])?;
     if c.execute("DELETE FROM main.tag WHERE id = ?", [id])? == 0 { Err(missing()) } else { Ok(()) }
 }
 /// Makes one tag of several: the items of the others take the one kept.
@@ -49,7 +51,8 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64]) -> Res<()> {
         c.execute("INSERT OR IGNORE INTO main.libri_tag SELECT libro_id, ? FROM libri_tag WHERE tag_id = ?", [keep, *o])?;
         // from whom it kept things it still does
         c.execute("INSERT OR IGNORE INTO nascosti_tag SELECT lettore_id, ? FROM nascosti_tag WHERE tag_id = ?", [keep, *o])?;
-        delete(c, *o)?;
+        c.execute("UPDATE main.tag SET fuori_pagina = max(fuori_pagina, (SELECT fuori_pagina FROM main.tag WHERE id = ?2)) WHERE id = ?1", [keep, *o])?;
+        if c.execute("DELETE FROM main.tag WHERE id = ?", [*o])? == 0 { return Err(missing()); }
     }
     Ok(())
 }

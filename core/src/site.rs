@@ -1,6 +1,6 @@
 //! The library as a folder of pages, for whoever wants to show it: written on this computer and nothing more. Publishing it is
 //! up to the person, on any place that holds files. Prices, loans, notes, votes and people are never in it.
-use crate::{catalog, db, exchange, markdown, pictures, print, text, words::Words, App, Error, Req, Res};
+use crate::{catalog, db, exchange, home, markdown, pictures, print, routes::tx, text, words::Words, App, Error, Req, Res};
 use html_escape::encode_quoted_attribute as attr;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, path::Path};
@@ -12,22 +12,30 @@ const MOST: usize = 20_000;
 pub const LIST: &str = "catalogo.json";
 pub const MARK: &str = "pinakes-pagina";
 /// The choices that are a yes or a no, and what each is until somebody decides.
-const YES: [(&str, bool); 5] = [("copertine", true), ("descrizioni", true), ("posizioni", false), ("desideri", false), ("nascosta", true)];
+const YES: [(&str, bool); 6] = [("nascosti", false), ("copertine", true), ("descrizioni", true), ("posizioni", false), ("desideri", false), ("nascosta", true)];
 
 fn how(c: &rusqlite::Connection) -> Res<Value> {
     let kept: Value = db::setting(c, HOW)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    Ok(clean(&kept))
+    let mut o = clean(&kept);
+    o["tag"] = json!(c.prepare("SELECT id FROM main.tag WHERE fuori_pagina ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?);
+    Ok(o)
 }
+/// Which tags stay out is written on the tags, so that it follows them when they are joined.
+fn keep(c: &rusqlite::Connection, b: &Value) -> Res<Value> {
+    db::set_setting(c, HOW, &clean(b).to_string())?;
+    if b["tag"].is_array() { c.execute("UPDATE main.tag SET fuori_pagina = id IN (SELECT value FROM json_each(?))", [b["tag"].to_string()])?; }
+    how(c)
+}
+/// Whoever keeps something from a person of the house does not mean to show it to everybody.
+const HIDDEN: &str = "SELECT libro_id FROM main.nascosti UNION SELECT j.libro_id FROM main.libri_tag j JOIN main.nascosti_tag n ON n.tag_id = j.tag_id";
 fn clean(b: &Value) -> Value {
     let mut o: serde_json::Map<String, Value> = YES.iter().map(|(k, d)| (k.to_string(), json!(b[k].as_bool().or_else(|| b[k].as_i64().map(|n| n == 1)).unwrap_or(*d)))).collect();
     o.insert("testo".into(), json!(text::trim(b["testo"].as_str().unwrap_or("")).chars().take(2000).collect::<String>()));
-    o.insert("tag".into(), json!(b["tag"].as_array().into_iter().flatten().filter_map(Value::as_i64).take(200).collect::<Vec<_>>()));
     Value::Object(o)
 }
 /// What would go in the pages: the items, without the ones kept out one by one, by tag, or because they are only wanted.
 fn chosen(c: &rusqlite::Connection, o: &Value) -> Res<Vec<Value>> {
-    let tags: Vec<String> = o["tag"].as_array().into_iter().flatten().filter_map(Value::as_i64).map(|i| i.to_string()).collect();
-    let out: HashSet<i64> = c.prepare(&format!("SELECT libro_id FROM libri_tag WHERE tag_id IN ({})", tags.join(",")))?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let out: HashSet<i64> = c.prepare(&format!("SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.fuori_pagina{}", if o["nascosti"] == true { String::new() } else { format!(" UNION {HIDDEN}") }))?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut all = catalog::list(c, &Req::new("GET", "/api/books?sort=autore", vec![]), true)?["items"].as_array_mut().map(std::mem::take).unwrap_or_default();
     all.retain(|b| b["non_pubblicare"] != 1 && (o["desideri"] == true || b["is_desiderata"] != 1) && b["id"].as_i64().is_some_and(|i| !out.contains(&i)));
     Ok(all)
@@ -39,12 +47,13 @@ pub fn state(app: &App) -> Res<Value> {
     let n = chosen(&c, &o)?.len();
     let total: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     let alone: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND non_pubblicare = 1", [], |r| r.get(0))?;
-    Ok(json!({ "opzioni": o, "cartella": db::setting(&c, FOLDER)?.unwrap_or_default(), "titoli": n, "totale": total, "esclusi": alone }))
+    let hidden: i64 = c.query_row(&format!("SELECT count(*) FROM main.libri WHERE deleted_at IS NULL AND id IN ({HIDDEN})"), [], |r| r.get(0))?;
+    Ok(json!({ "nascosti": hidden, "opzioni": o, "cartella": db::setting(&c, FOLDER)?.unwrap_or_default(), "titoli": n, "totale": total, "esclusi": alone }))
 }
 
 /// Keeps the choices, so that the page can say how many titles they leave.
 pub fn choose(app: &App, b: &Value) -> Res<Value> {
-    db::set_setting(&app.db(), HOW, &clean(b).to_string())?;
+    tx(app, |c| keep(c, b))?;
     state(app)
 }
 
@@ -123,10 +132,10 @@ pub fn write(app: &App, b: &Value) -> Res<Value> {
     let full = || Error::new(422, "La cartella contiene altri file: scegline una vuota.").with(of());
     if !markdown::good_folder(app, dir) { return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(of())); }
     let dir = std::fs::canonicalize(dir)?;
-    let mine = std::fs::read(dir.join(LIST)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["formato"] == MARK);
+    let mine = Some(dir.join(LIST)).filter(|f| plain(f)).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["formato"] == MARK);
     // what a system leaves in a folder by itself is not something of the person
     if !mine && std::fs::read_dir(&dir)?.flatten().any(|f| !f.file_name().to_string_lossy().starts_with('.')) { return Err(full()); }
-    let o = clean(b);
+    let o = tx(app, |c| keep(c, b))?;
     let (all, page) = {
         let c = app.db();
         let all = chosen(&c, &o)?;
@@ -135,12 +144,11 @@ pub fn write(app: &App, b: &Value) -> Res<Value> {
         let w = Words::of(&c)?;
         let kinds = catalog::rows(&c, "SELECT codice, nome, di_serie FROM tipi", &[])?.iter().map(|k| (s(k, "codice").to_string(), if k["di_serie"] == 1 { w.say(s(k, "nome")) } else { s(k, "nome").into() })).collect();
         let name = db::setting(&c, "nome")?.filter(|s| !s.is_empty()).unwrap_or_else(|| w.say("La mia biblioteca"));
-        db::set_setting(&c, HOW, &o.to_string())?;
         db::set_setting(&c, FOLDER, &dir.display().to_string())?;
         (all, Page { w, name, o: &o, kinds, day: catalog::today() })
     };
     // the mark goes first: a writing left half way can be taken up again
-    if !mine { std::fs::write(dir.join(LIST), json!({ "formato": MARK }).to_string())?; }
+    if !mine { place(&dir.join(LIST), json!({ "formato": MARK }).to_string().as_bytes())?; }
     let mut done = Done::default();
     for d in ["schede", "copertine"] {
         let d = dir.join(d);
@@ -165,13 +173,25 @@ pub fn write(app: &App, b: &Value) -> Res<Value> {
     Ok(json!({ "titoli": all.len(), "nuovi": done.new, "aggiornati": done.changed, "uguali": done.same, "tolti": gone, "cartella": dir.display().to_string() }))
 }
 
+/// A file of the folder itself, not a link to one elsewhere.
+fn plain(f: &Path) -> bool { std::fs::symlink_metadata(f).is_ok_and(|m| m.is_file()) }
+/// Written beside and then put in its place whole: a link that has that name is replaced, never followed.
+fn place(to: &Path, b: &[u8]) -> Res<()> {
+    use std::io::Write;
+    let tmp = to.with_file_name(format!(".pinakes-{}.tmp", home::hex(&home::random::<8>()?)));
+    let done = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(b)).and_then(|()| std::fs::rename(&tmp, to));
+    if done.is_err() { let _ = std::fs::remove_file(&tmp); }
+    Ok(done?)
+}
+
 #[derive(Default)]
 struct Done { names: HashSet<String>, new: usize, changed: usize, same: usize }
 impl Done {
     /// A file that would be the same is not touched, so that only what changed has to be sent again.
     fn put(&mut self, dir: &Path, name: &str, b: &[u8]) -> Res<()> {
         let to = dir.join(name);
-        match std::fs::read(&to) { Ok(old) if old == b => self.same += 1, old => { if old.is_ok() { self.changed += 1 } else { self.new += 1 } std::fs::write(&to, b)?; } }
+        let old = plain(&to).then(|| std::fs::read(&to).ok()).flatten();
+        if old.as_deref() == Some(b) { self.same += 1; } else { place(&to, b)?; if old.is_some() { self.changed += 1 } else { self.new += 1 } }
         self.names.insert(name.into());
         Ok(())
     }

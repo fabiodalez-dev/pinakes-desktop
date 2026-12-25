@@ -141,7 +141,9 @@ CREATE INDEX raccolte_libri_libro ON raccolte_libri(libro_id);
 -- Tags are for who lives here: the keywords are what the catalogues say, and these are not among them.
 CREATE TABLE tag (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
-  colore TEXT NOT NULL DEFAULT 'grigio' CHECK (colore IN ('grigio','rosso','arancio','giallo','verde','azzurro','blu','viola','rosa'))
+  colore TEXT NOT NULL DEFAULT 'grigio' CHECK (colore IN ('grigio','rosso','arancio','giallo','verde','azzurro','blu','viola','rosa')),
+  -- what has it is kept out of the pages made for others (site.rs)
+  fuori_pagina INTEGER NOT NULL DEFAULT 0 CHECK (fuori_pagina IN (0,1))
 );
 CREATE TABLE libri_tag (
   libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
@@ -207,6 +209,11 @@ CREATE TABLE richieste (
 CREATE INDEX richieste_persona ON richieste(persona_id);
 CREATE INDEX richieste_libro ON richieste(libro_id);
 CREATE INDEX richieste_prestito ON richieste(prestito_id);
+-- The libraries of others that are searched from here (friends.rs). The code of a link is not here: it stays on this computer.
+CREATE TABLE amici (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL CHECK (trim(nome) <> ''), indirizzo TEXT NOT NULL UNIQUE,
+  tipo TEXT NOT NULL CHECK (tipo IN ('collegamento','pagina')), created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 -- The other people of the house. Who keeps the library is not one of them: what is theirs is in the item itself, and
 -- has no `lettore_id` in the tables below. `codice` is what a device at home is known by.
 CREATE TABLE lettori (

@@ -42,6 +42,7 @@ fn rich() -> Lib {
     let k = l.get(&format!("/api/books/{a}"))["esemplari"].clone();
     l.put(&format!("/api/exemplars/{}", k[1]["id"]), json!({ "etichetta": "ETI-1", "nota": "Rovinata" }));
     l.post("/api/loans", json!({ "libro_id": a, "persona": "Marta", "copia_id": k[1]["id"], "data_prestito": "2025-01-01" }));
+    l.0.db().execute("INSERT INTO amici (nome, indirizzo, tipo) VALUES ('Lia', 'https://example.org/libri/', 'pagina')", []).unwrap();
     l.0.db().execute("INSERT INTO richieste (persona_id, tipo, libro_id, testo) SELECT id, 'prestito', ?, 'Quando torna?' FROM persone LIMIT 1", [b]).unwrap();
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
     l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Stat rosa pristina nomine", "citazione": 1, "pagina": "503" }));

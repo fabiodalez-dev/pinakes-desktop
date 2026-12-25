@@ -93,3 +93,63 @@ fn what_stays_out_travels_with_the_item() {
     let v: Value = l.get(&format!("/api/books/{b}"));
     assert_eq!(v["non_pubblicare"], 1, "joining two never puts in the open what was kept out");
 }
+
+fn shown(l: &Lib, d: &Path) -> String { l.post("/api/site", json!({ "cartella": d })); read(&d.join("index.html")) }
+
+#[test]
+fn a_tag_kept_out_is_still_out_when_it_is_joined_or_gone() {
+    let l = lib();
+    let (d, _t) = folder();
+    let ids: Vec<i64> = ["Unito", "Eliminato", "Visibile"].iter().map(|t| l.book(json!({ "titolo": t }))).collect();
+    for (i, t) in ids.iter().zip(["privato", "segreto", "altro"]) { l.put(&format!("/api/books/{i}/tags"), json!({ "tag": [t] })); }
+    let tag = |n: &str| l.get("/api/tags")["items"].as_array().unwrap().iter().find(|t| t["nome"] == n).unwrap()["id"].clone();
+    let (private, secret) = (tag("privato"), tag("segreto"));
+    let s = l.put("/api/site", json!({ "tag": [private, secret] }));
+    assert_eq!((s["titoli"].as_i64(), s["opzioni"]["tag"].as_array().map(Vec::len)), (Some(1), Some(2)));
+    let kept = l.post("/api/tags", json!({ "nome": "nuovo" }))["id"].clone();
+    l.post("/api/tags/merge", json!({ "tieni": kept, "altri": [private] }));
+    l.del(&format!("/api/tags/{secret}"));
+    let p = shown(&l, &d);
+    assert!(p.contains("Visibile") && !p.contains("Unito") && !p.contains("Eliminato"), "{p}");
+    assert_eq!(l.get("/api/site")["opzioni"]["tag"], json!([kept]));
+}
+
+#[test]
+fn what_is_kept_from_somebody_at_home_is_not_shown_to_everybody() {
+    let l = lib();
+    let (d, _t) = folder();
+    let (one, two) = (l.book(json!({ "titolo": "Nascosto" })), l.book(json!({ "titolo": "Per etichetta" })));
+    l.book(json!({ "titolo": "Visibile" }));
+    l.put(&format!("/api/books/{two}/tags"), json!({ "tag": ["adulti"] }));
+    let tag = l.get("/api/tags")["items"][0]["id"].clone();
+    let lia = l.post("/api/readers", json!({ "nome": "Lia", "livello": "guarda", "tag": [tag] }))["id"].clone();
+    l.put(&format!("/api/books/{one}/hidden"), json!({ "lettori": [lia] }));
+    let p = shown(&l, &d);
+    assert!(p.contains("Visibile") && !p.contains("Nascosto") && !p.contains("Per etichetta"), "{p}");
+    let s = l.get("/api/site");
+    assert_eq!((s["titoli"].as_i64(), s["nascosti"].as_i64(), &s["opzioni"]["nascosti"]), (Some(1), Some(2), &json!(false)));
+    // only when it is asked for
+    l.put("/api/site", json!({ "nascosti": true }));
+    assert_eq!(l.get("/api/site")["titoli"], 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_page_is_replaced_and_what_it_led_to_is_untouched() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Uno" }));
+    let (d, _t) = folder();
+    let out = tempfile::tempdir().unwrap();
+    l.post("/api/site", json!({ "cartella": d }));
+    l.put(&format!("/api/books/{a}"), json!({ "titolo": "Due" }));
+    for (n, f) in ["index.html".to_string(), "catalogo.json".into(), format!("schede/{a}.html")].iter().enumerate() {
+        let to = out.path().join(n.to_string());
+        std::fs::write(&to, if f == "catalogo.json" { r#"{"formato":"pinakes-pagina"}"# } else { "di un altro" }).unwrap();
+        std::fs::remove_file(d.join(f)).unwrap();
+        std::os::unix::fs::symlink(&to, d.join(f)).unwrap();
+    }
+    let (s, _) = l.call("POST", "/api/site", json!({ "cartella": d }));
+    for n in 0..3 { assert!(!read(&out.path().join(n.to_string())).contains("Due"), "{n}"); }
+    if s < 300 { for f in ["index.html", "catalogo.json"] { assert!(!std::fs::symlink_metadata(d.join(f)).unwrap().is_symlink() && read(&d.join(f)).contains("Due"), "{f}"); } }
+    assert!(!std::fs::read_dir(&d).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".tmp")));
+}
