@@ -65,7 +65,7 @@ pub fn of(c: &Connection, book: i64) -> Res<Value> {
     Ok(json!({
         "letture": catalog::rows(c, "SELECT * FROM letture WHERE libro_id = ? ORDER BY (fine IS NULL AND abbandonata = 0) DESC, coalesce(fine, inizio) DESC, id DESC", &id)?,
         "appunti": catalog::rows(c, "SELECT * FROM appunti WHERE libro_id = ? ORDER BY quando DESC, id DESC", &id)?,
-        "foto": catalog::rows(c, "SELECT f.*, p.persona FROM foto f LEFT JOIN prestiti p ON p.id = f.prestito_id WHERE f.libro_id = ? ORDER BY f.id", &id)?,
+        "foto": catalog::rows(c, "SELECT f.*, coalesce(pe.nome, p.persona) AS persona FROM foto f LEFT JOIN prestiti p ON p.id = f.prestito_id LEFT JOIN persone pe ON pe.id = p.persona_id WHERE f.libro_id = ? ORDER BY f.id", &id)?,
     }))
 }
 

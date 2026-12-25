@@ -162,8 +162,16 @@ fn status(app: &App) -> Value {
         "indirizzi": addresses().iter().map(|i| format!("http://{i}:{port}/")).collect::<Vec<_>>(), "dispositivi": seen })
 }
 /// A code to be read with a phone, as the outline of its black squares.
+pub(crate) fn squares(text: &str) -> Res<qrcodegen::QrCode> {
+    qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|e| Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": e.to_string() })))
+}
+/// What goes before a code for a device at home to open it: nothing when the network is off, and the code is only a code.
+pub(crate) fn link(app: &App) -> String {
+    if !on(app) { return String::new(); }
+    addresses().first().map(|i| format!("http://{i}:{}/#/c/", port(app))).unwrap_or_default()
+}
 fn qr(text: &str) -> Res<Value> {
-    let q = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|e| Error::new(500, "Errore imprevisto. I dettagli sono nel registro, nella cartella dei dati.").with(json!({ "detail": e.to_string() })))?;
+    let q = squares(text)?;
     let n = q.size();
     let d: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).filter(|(x, y)| q.get_module(*x, *y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
     Ok(json!({ "url": text, "lato": n, "disegno": d }))
@@ -286,7 +294,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "contatto", "extra", "detail", "acquisition_source"] { o.remove(k); }
+            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(hush);
         }
@@ -307,6 +315,8 @@ fn shown(app: &App, p: &[&str], v: &str) -> bool {
     let book = |id: i64| crate::catalog::get(&c, id).is_ok();
     match p {
         ["covers", id] if id.starts_with('a') => one("SELECT unita_id FROM archivio_file WHERE file = ?", v).is_some_and(|u| archives::kind("units").and_then(|k| archives::get(&c, k, u, true)).is_ok()),
+        // the face of a person is for who manages the library
+        ["covers", id] if id.starts_with('p') => false,
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
         ["covers", id] | ["books", id, "diary"] => id.parse().is_ok_and(book),
         _ => true,
@@ -336,7 +346,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["books"] | ["loans"] | ["parts"] | ["options"] | ["collections"] | ["series", "tree"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
-        ["books", _, "diary"] | ["series", _, "inside"] => true,
+        ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
         ["overview"] | ["overview", _] => true,
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
         ["archives", "files", id] => {
@@ -352,6 +362,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
     if p[0] == "archives" { r.query.insert("pubblici".into(), "1".into()); }
     match app.handle(r) {
+        // nor is it said that a card is of somebody
+        Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
         Reply::Json(s, mut v) => {
             hush(&mut v);
             match &p[..] {

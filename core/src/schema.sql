@@ -23,11 +23,17 @@ CREATE TABLE collane (
   volumi INTEGER CHECK (volumi IS NULL OR volumi BETWEEN 1 AND 9999)
 );
 CREATE INDEX collane_parent ON collane(parent_id);
+-- Places inside places: a house, its rooms, a bookcase, a shelf, a box on it. Two with the same name never stand side by side.
 CREATE TABLE posizioni (
-  id INTEGER PRIMARY KEY, stanza TEXT NOT NULL DEFAULT '', scaffale TEXT NOT NULL CHECK (trim(scaffale) <> ''),
-  mensola TEXT NOT NULL DEFAULT '',
-  genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, ordine INTEGER NOT NULL DEFAULT 0, UNIQUE (stanza, scaffale, mensola)
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id),
+  tipo TEXT NOT NULL CHECK (tipo IN ('casa','stanza','scaffale','mensola','scatola')), nome TEXT NOT NULL CHECK (trim(nome) <> ''),
+  genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, ordine INTEGER NOT NULL DEFAULT 0,
+  -- written by places::down whenever the tree changes: the way to here, and the same as room, bookcase and shelf
+  percorso TEXT NOT NULL DEFAULT '', stanza TEXT NOT NULL DEFAULT '', scaffale TEXT NOT NULL DEFAULT '', mensola TEXT NOT NULL DEFAULT ''
 );
+CREATE UNIQUE INDEX posizioni_nome ON posizioni(coalesce(parent_id, 0), tipo, nome);
+CREATE INDEX posizioni_parent ON posizioni(parent_id);
+CREATE INDEX posizioni_colonne ON posizioni(stanza, scaffale, mensola);
 CREATE TABLE libri (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), sottotitolo TEXT,
@@ -111,9 +117,22 @@ CREATE TABLE raccolte_libri (
   ordine INTEGER NOT NULL DEFAULT 0, nota TEXT, PRIMARY KEY (raccolta_id, libro_id)
 ) WITHOUT ROWID;
 CREATE INDEX raccolte_libri_libro ON raccolte_libri(libro_id);
+-- Who borrows. The key is the name without capitals and accents: the same name is the same person.
+CREATE TABLE persone (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL CHECK (trim(nome) <> ''), chiave TEXT NOT NULL UNIQUE,
+  contatti TEXT, nota TEXT, foto TEXT UNIQUE, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE gruppi (id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''));
+CREATE TABLE persone_gruppi (
+  persona_id INTEGER NOT NULL REFERENCES persone(id) ON DELETE CASCADE,
+  gruppo_id INTEGER NOT NULL REFERENCES gruppi(id) ON DELETE CASCADE, PRIMARY KEY (persona_id, gruppo_id)
+) WITHOUT ROWID;
+CREATE INDEX persone_gruppi_gruppo ON persone_gruppi(gruppo_id);
 CREATE TABLE prestiti (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   copia_id INTEGER REFERENCES copie(id) ON DELETE SET NULL,
+  -- the person, and the name and the contact as they were written that day
+  persona_id INTEGER REFERENCES persone(id) ON DELETE SET NULL,
   persona TEXT NOT NULL CHECK (trim(persona) <> ''), contatto TEXT,
   data_prestito TEXT NOT NULL, data_scadenza TEXT CHECK (data_scadenza IS NULL OR data_scadenza >= data_prestito),
   data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT,
@@ -121,6 +140,7 @@ CREATE TABLE prestiti (
   stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT
 );
 CREATE INDEX prestiti_libro ON prestiti(libro_id);
+CREATE INDEX prestiti_persona ON prestiti(persona_id);
 -- a copy is with one person at a time
 CREATE UNIQUE INDEX prestiti_copia ON prestiti(copia_id) WHERE data_restituzione IS NULL;
 -- Every time an item was read. The last one is also in the dates of the item itself.

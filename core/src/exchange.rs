@@ -65,7 +65,7 @@ pub fn header(h: &str) -> String {
     HEADERS.iter().chain(&HEADERS_MORE).chain(&HOME).find(|(_, v)| v.contains(&l.as_str())).map(|(k, _)| k.to_string()).unwrap_or_else(|| h.to_string())
 }
 
-pub fn escape_formula(s: &str) -> String {
+pub(crate) fn escape_formula(s: &str) -> String {
     if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.into() }
 }
 pub fn unescape_formula(s: &str) -> &str {
@@ -209,7 +209,8 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
     for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
     if let Some(p) = catalog::price(get("value").unwrap_or("")).ok().flatten() { r.book.insert("value".into(), json!(p)); }
-    if let Some(s) = get("scaffale") { r.shelf = Some([get("stanza").unwrap_or(""), s, get("mensola").unwrap_or("")].map(text::collapse)); }
+    let place = ["stanza", "scaffale", "mensola"].map(|k| text::collapse(get(k).unwrap_or("")));
+    if place.iter().any(|s| !s.is_empty()) { r.shelf = Some(place); }
     for k in ["primary_author", "secondary_author", "autori"] { r.authors.extend(people(get(k).unwrap_or(""))); }
     for (role, col, _) in ROLES { r.roles.insert(role, people(get(col).unwrap_or(""))); }
     r.publishers = get("editore").unwrap_or("").split(';').map(text::collapse).filter(|s| !s.is_empty()).collect();
@@ -432,17 +433,6 @@ fn genre(c: &Connection, name: &str) -> Res<i64> {
     catalog::entity_save(c, "genres", None, &json!({ "nome": name }))
 }
 
-/// The shelf with these names, new if there is none.
-fn shelf(c: &Connection, s: &[String; 3]) -> Res<i64> {
-    let same = |a: &Value, b: &str| a.as_str().unwrap_or("").to_lowercase() == b.to_lowercase();
-    if let Some(id) = c.prepare_cached("SELECT id FROM posizioni WHERE stanza = ? AND scaffale = ? AND mensola = ?")?.query_row([&s[0], &s[1], &s[2]], |r| r.get(0)).optional()? { return Ok(id); }
-    let all = catalog::rows(c, "SELECT id, stanza, scaffale, mensola FROM posizioni", &[])?;
-    match all.iter().find(|p| same(&p["stanza"], &s[0]) && same(&p["scaffale"], &s[1]) && same(&p["mensola"], &s[2])) {
-        Some(p) => Ok(p["id"].as_i64().unwrap()),
-        None => catalog::entity_save(c, "shelves", None, &json!({ "stanza": s[0], "scaffale": s[1], "mensola": s[2] })),
-    }
-}
-
 /// Writes one row. An empty cell never erases what the library already knows.
 fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<i64> {
     let mut b = r.book.clone();
@@ -462,7 +452,7 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     let extra = b.remove("extra");
     let may = |k: &str| old.is_none() || fam.allows(k);
     if let Some(g) = r.genre.as_ref().filter(|_| may("genere_id")) { b.insert("genere_id".into(), json!(genre(c, g)?)); }
-    if let Some(s) = r.shelf.as_ref().filter(|_| may("posizione_id")) { b.insert("posizione_id".into(), json!(shelf(c, s)?)); }
+    if let Some(s) = r.shelf.as_ref().filter(|_| may("posizione_id")) { b.insert("posizione_id".into(), json!(crate::places::find(c, s)?)); }
     if !r.publishers.is_empty() && may("editori") {
         // one name corrects the main publisher and leaves the others in place
         let mut p: Vec<Value> = r.publishers.iter().map(|p| json!(p)).collect();
@@ -492,7 +482,7 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
         c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
     if let Some(Loan { who, from, due, back }) = &r.loan {
-        let same: i64 = c.query_row("SELECT count(*) FROM prestiti WHERE libro_id = ? AND lower(persona) = lower(?) AND (? IS NULL OR data_prestito = ?)", params![id, who, from, from], |r| r.get(0))?;
+        let same: i64 = c.query_row("SELECT count(*) FROM prestiti x LEFT JOIN persone pe ON pe.id = x.persona_id WHERE x.libro_id = ?1 AND (lower(x.persona) = lower(?2) OR pe.chiave = ?5) AND (?3 IS NULL OR x.data_prestito = ?4)", params![id, who, from, from, crate::people::key(who)], |r| r.get(0))?;
         if same == 0 && r.book.get("is_desiderata").is_none() {
             let start = from.clone().or(back.clone()).unwrap_or_else(catalog::today);
             let l = catalog::lend(c, &json!({ "libro_id": id, "persona": who, "data_prestito": start, "data_scadenza": due.as_ref().filter(|d| **d >= start) }))?;
@@ -624,7 +614,7 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
 
 // ---- out -------------------------------------------------------------------
 
-fn write(delim: u8, head: &[&str], rows: Vec<Vec<String>>) -> Res<Vec<u8>> {
+pub(crate) fn write(delim: u8, head: &[&str], rows: Vec<Vec<String>>) -> Res<Vec<u8>> {
     let mut w = csv::WriterBuilder::new().delimiter(delim).terminator(csv::Terminator::Any(b'\n')).from_writer(b"\xef\xbb\xbf".to_vec());
     let io = |e: csv::Error| Error::new(500, "Errore di lettura o scrittura su disco.").with(json!(e.to_string()));
     w.write_record(head).map_err(io)?;
@@ -736,7 +726,7 @@ fn lt_out(c: &Connection, b: &Value) -> Res<Vec<String>> {
     let first = main.next().unwrap_or("");
     let mut second: Vec<(&str, &str)> = main.map(|n| (n, "")).collect();
     for (role, _, label) in ROLES { second.extend(by_role(b, role).into_iter().map(|n| (n, label))); }
-    let loan = catalog::rows(c, "SELECT persona, data_prestito FROM prestiti WHERE libro_id = ? AND data_restituzione IS NULL ORDER BY id LIMIT 1", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?;
+    let loan = catalog::rows(c, "SELECT coalesce(pe.nome, x.persona) AS persona, x.data_prestito FROM prestiti x LEFT JOIN persone pe ON pe.id = x.persona_id WHERE x.libro_id = ? AND x.data_restituzione IS NULL ORDER BY x.id LIMIT 1", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?;
     let loan = loan.first();
     let lang_out = |k: &str| b[k].as_str().unwrap_or("").split(", ").map(lang::english).collect::<Vec<_>>().join(", ");
     Ok(LT_HEAD.iter().map(|h| match *h {
@@ -853,12 +843,16 @@ pub fn restore_within(app: &App, from: impl Read + Seek, limit: u64) -> Res<Valu
         for f in catalog::rows(&src, "SELECT id, file FROM foto", &[])? {
             if !f["file"].as_str().is_some_and(safe_name) { src.execute("DELETE FROM foto WHERE id = ?", [f["id"].as_i64()])?; }
         }
+        for f in catalog::rows(&src, "SELECT id, foto FROM persone WHERE foto IS NOT NULL", &[])? {
+            if !f["foto"].as_str().is_some_and(safe_name) { src.execute("UPDATE persone SET foto = NULL WHERE id = ?", [f["id"].as_i64()])?; }
+        }
         for f in catalog::rows(&src, "SELECT id, file FROM archivio_file", &[])? {
             if !f["file"].as_str().is_some_and(archives::is_file) { src.execute("DELETE FROM archivio_file WHERE id = ?", [f["id"].as_i64()])?; }
         }
         // nor hold genres that stand under one another in a ring
         let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
         src.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
+        crate::places::mend(&src)?;
         // only the covers a book names: whatever else the file carries stays in it
         let named = copies::covers_of(&src)?;
         let names: Vec<String> = z.file_names().filter_map(|n| n.ok()?.strip_prefix("copertine/").map(String::from)).filter(|n| named.contains(n)).collect();
