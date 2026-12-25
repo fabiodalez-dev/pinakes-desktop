@@ -21,7 +21,7 @@ for (const f of readdirSync(root + 'ui/js')) {
 for (const f of readdirSync(root + 'core/src').filter(f => f.endsWith('.rs'))) {
   const s = read('core/src/' + f);
   // the words written in what is printed or exported
-  all(/\.say\("([^"]+)"/g, s).forEach(k => keys.add(k));
+  all(/\.(?:say|file)\("([^"]+)"/g, s).forEach(k => keys.add(k));
   // messages are the capitalised sentences given to the two error makers, also through an if
   for (const m of s.matchAll(/(?:Error::new\(\d+,|\(\d{3},|\bbad\(|"avviso":)([^;]{0,400})/g)) all(/"([A-Z][^"\\]*[ ][^"\\]*)"/g, m[1]).filter(k => !/^(SELECT|INSERT|UPDATE|DELETE) /.test(k)).forEach(k => keys.add(k));
 }

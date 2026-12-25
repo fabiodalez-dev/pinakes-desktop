@@ -25,6 +25,8 @@ impl Words {
     }
     /// The Italian word in the language of the interface. `e2e/i18n.test.mjs` looks for `say(…)`.
     pub fn say(&self, it: &str) -> String { self.all.get(it).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| it.into()) }
+    /// The same in the name of a file: a translation is never a path.
+    pub fn file(&self, it: &str) -> String { Some(crate::markdown::safe(&self.say(it))).filter(|s| !s.is_empty()).unwrap_or_else(|| it.into()) }
     /// The language of a page made here, and the side it is read from.
     pub fn html(&self) -> String {
         let right = ["ar", "he", "fa", "ur", "yi", "ps", "sd", "ug", "dv", "ckb"].contains(&self.lang.split('-').next().unwrap_or(""));

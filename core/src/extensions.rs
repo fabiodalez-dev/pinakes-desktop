@@ -140,6 +140,9 @@ fn way_out(v: &Value, at: &str) -> Res<()> {
     only(v, at, &["tipo", "nome", "estensione", "protezione", "inizio", "righe", "tra", "fine", "unione"])?;
     if !WRITTEN.contains(&word(v, "estensione")) { return Err(wrong(format!("{at}.estensione"))); }
     if !v["protezione"].is_null() && !["nessuna", "xml", "json", "csv", "bibtex"].contains(&word(v, "protezione")) { return Err(wrong(format!("{at}.protezione"))); }
+    let kind = word(v, "estensione");
+    // in a table the safety follows from the kind of file, and is not for the extension to choose
+    if ["csv", "tsv"].contains(&kind) && !v["protezione"].is_null() && v["protezione"] != "csv" { return Err(wrong(format!("{at}.protezione"))); }
     let piece = |v: &Value, at: String, max: usize| if v.as_str().is_some_and(|s| s.len() <= max && !s.chars().any(|c| odd(c) && !matches!(c, '\n' | '\t' | '\r'))) { Ok(()) } else { Err(wrong(at)) };
     for k in ["inizio", "tra", "fine", "unione"] { if !v[k].is_null() { piece(&v[k], format!("{at}.{k}"), 4000)?; } }
     let l = v["righe"].as_array().filter(|l| !l.is_empty() && l.len() <= 100).ok_or_else(|| wrong(format!("{at}.righe")))?;
@@ -147,7 +150,57 @@ fn way_out(v: &Value, at: &str) -> Res<()> {
         piece(r, format!("{at}.righe[{i}]"), 1000)?;
         if let Some(k) = blanks(r.as_str().unwrap_or("")).iter().find(|k| !TOLD.contains(k)) { return Err(wrong(format!("{at}.righe[{i}]: %{k}%"))); }
     }
+    if ["csv", "tsv"].contains(&kind) && !table(v, kind == "tsv") { return Err(wrong(format!("{at}.righe"))); }
     Ok(())
+}
+
+/// Where one is in a table: at the beginning of a cell, in one without quotes, at the beginning of one in quotes, in it, after it.
+#[derive(Clone, Copy, PartialEq)]
+enum Cell { New, Bare, Open, Quoted, Shut }
+/// What a spreadsheet takes for a calculation when a cell begins with it.
+const SUM: [char; 4] = ['=', '+', '-', '@'];
+
+/// Whether every value of a table stays in its cell and no cell begins as a calculation, whichever lines are left out. In a csv the
+/// values stand in quotes; a tsv has none, since the tabs in the values become spaces.
+fn table(v: &Value, tabs: bool) -> bool {
+    use Cell::*;
+    let through = |mut at: Cell, s: &str| -> Option<Cell> {
+        for c in re!(r"%([a-z0-9_]*)%").replace_all(s, |m: &regex::Captures| if m[1].is_empty() { "%" } else { "\0" }).chars() {
+            at = match (at, c) {
+                (Open | Quoted, '"') => Shut,
+                (Shut, '"') => Quoted,
+                (Open, c) if SUM.contains(&c) => return None,
+                (Open, ' ' | '\t' | '\n' | '\r') => Open,
+                (Open | Quoted, _) => Quoted,
+                (_, '\t' | '\n' | '\r') => New,
+                (_, ',' | ';') if !tabs => New,
+                (New, '"') if !tabs => Open,
+                (Shut, _) | (_, '"') => return None,
+                (New, c) if SUM.contains(&c) => return None,
+                (New, ' ') => New,
+                (_, '\0') if !tabs => return None,
+                _ => Bare,
+            };
+        }
+        Some(at)
+    };
+    let all = |from: &[Cell], s: &str| -> Option<Vec<Cell>> { let mut l = vec![]; for a in from { let b = through(*a, s)?; if !l.contains(&b) { l.push(b); } } Some(l) };
+    let run = || -> Option<bool> {
+        let mut now = all(&[New], word(v, "inizio"))?;
+        // an item after another, until nothing new can happen
+        let mut ends = now.clone();
+        for turn in 0..6 {
+            if turn > 0 { now = all(&now, word(v, "tra"))?; }
+            for r in v["righe"].as_array()?.iter().filter_map(Value::as_str) {
+                let mut then = all(&now, r)?;
+                if !blanks(r).is_empty() { for c in &now { if !then.contains(c) { then.push(*c); } } }
+                now = then;
+            }
+            for c in &now { if !ends.contains(c) { ends.push(*c); } }
+        }
+        Some(all(&ends, word(v, "fine"))?.iter().all(|c| !matches!(c, Open | Quoted)))
+    };
+    run() == Some(true)
 }
 
 fn tongue(v: &Value, at: &str) -> Res<()> {
@@ -159,6 +212,8 @@ fn tongue(v: &Value, at: &str) -> Res<()> {
     for (k, s) in pairs(&v["frasi"], &format!("{at}.frasi"), 6000)? {
         line(s, &format!("{at}.frasi.{k}"), 2000, false)?;
         let s = s.as_str().unwrap_or("");
+        // a sentence also goes in the name of a file and in a page: it brings no path and no tag that the Italian has not
+        if ['/', '\\', '<', '>'].iter().any(|c| s.contains(*c) && !k.contains(*c)) { return Err(wrong(format!("{at}.frasi.{k}"))); }
         if !s.is_empty() && known.contains_key(k) && holes(k) != holes(s) { return Err(wrong(format!("{at}.frasi.{k}"))); }
     }
     Ok(())
@@ -362,8 +417,10 @@ impl Source {
         }
         let mut b = scrape::custom_book(&Value::Object(o), word(p, "indirizzo"));
         if let Some(b) = &mut b {
-            let ok = self.covers && b.get("copertina_url").and_then(|u| url::Url::parse(u.as_str()?).ok()).is_some_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| pictures(p).iter().any(|x| x == h)));
-            if !ok { b.remove("copertina_url"); }
+            let from = pictures(p);
+            let good = b.remove("copertina_url").filter(|_| self.covers).and_then(|u| url::Url::parse(u.as_str()?).ok()).filter(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| from.iter().any(|x| x == h)));
+            // it is downloaded later, by who knows nothing of extensions: the machines it may come from go with it
+            if let Some(mut u) = good { u.set_fragment(Some(&format!("{}{}", scrape::ALONE, from.join(",")))); b.insert("copertina_url".into(), json!(u.as_str())); }
         }
         Ok(b.filter(|b| b.contains_key("titolo")))
     }
@@ -437,12 +494,17 @@ fn told(b: &Value, k: &str, n: usize, join: &str) -> String {
         k => txt(k),
     }
 }
+/// A text that a spreadsheet does not take for a calculation, even when it passes over what comes before.
+fn plain(s: &str, over: &[char]) -> String {
+    if s.starts_with(['\t', '\r', '\n']) || s.trim_start_matches(|c: char| c.is_whitespace() || over.contains(&c)).starts_with(SUM) { format!("'{s}") } else { s.into() }
+}
 /// A value never ends the piece it stands in.
 fn safe(s: &str, how: &str) -> String {
     match how {
         "xml" => html_escape::encode_quoted_attribute(&s.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>()).into_owned(),
         "json" => { let q = Value::from(s).to_string(); q[1..q.len() - 1].into() }
-        "csv" => exchange::escape_formula(s).replace('"', "\"\""),
+        "csv" => plain(s, &[]).replace('"', "\"\""),
+        "tsv" => plain(&s.replace(['\t', '\n', '\r'], " "), &['"']),
         "bibtex" => { let mut o = String::new(); for c in s.chars() { match c { '\\' => o += "\\textbackslash{}", '{' | '}' | '&' | '%' | '$' | '#' | '_' => { o.push('\\'); o.push(c); } '~' => o += "\\textasciitilde{}", '^' => o += "\\textasciicircum{}", '\n' | '\r' => o.push(' '), c => o.push(c) } } o }
         _ => s.into(),
     }
@@ -451,7 +513,8 @@ fn safe(s: &str, how: &str) -> String {
 pub fn write(c: &Connection, r: &crate::Req) -> Res<crate::Reply> {
     let p = chosen(c, "esporta", r.q("estensione"))?;
     let wanted = r.q("desiderata") == "1" || r.q("con_desiderata") == "1";
-    let (how, join) = (word(&p, "protezione"), p["unione"].as_str().unwrap_or("; "));
+    let kind = word(&p, "estensione");
+    let (how, join) = (if ["csv", "tsv"].contains(&kind) { kind } else { word(&p, "protezione") }, p["unione"].as_str().unwrap_or("; "));
     let list = crate::catalog::list(c, r, true)?;
     let mut out = String::from(word(&p, "inizio"));
     for (n, b) in list["items"].as_array().into_iter().flatten().filter(|b| wanted || b["is_desiderata"] != 1).enumerate() {

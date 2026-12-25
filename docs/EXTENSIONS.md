@@ -31,7 +31,7 @@ It is asked for the data of a book by its ISBN, after the catalogues of the prog
 - `chiave` (optional): `intestazione` is the header that carries the key, `Authorization` or one that starts with `X-`; `prefisso` is a word before it, such as `"Bearer "`. The key itself is never in the file: whoever installs it writes it in the page.
 - `radice` (optional): where the record is in the answer, as a JSON pointer such as `/result/0`.
 - `campi`: which field is at which pointer. `*` stands for every element of a list: `/authors/*/name`. The fields are `titolo` (required), `sottotitolo`, `autori`, `curatori`, `traduttore`, `illustratore`, `editore`, `anno`, `numero_pagine`, `lingua`, `edizione`, `luogo`, `descrizione`, `formato`, `dimensioni`, `argomenti`, `copertina_url`.
-- `copertine` (optional): up to three other machines the pictures come from. Downloading covers is a permission of its own.
+- `copertine` (optional): up to three other machines the pictures come from. Downloading covers is a permission of its own. A picture that sends on to a machine not named here is not downloaded.
 
 ## A way in: `"tipo": "importazione"`
 
@@ -48,7 +48,8 @@ It writes a text file with the items chosen, and appears among the formats of Ex
 - `estensione`: `bib`, `ris`, `txt`, `csv`, `tsv`, `json`, `xml`, `md`, `tex` or `yaml`.
 - `righe`: the pieces written for each item, one after the other. `%titolo%` is replaced by the title, and a piece with a blank that has nothing to put in it is left out. `%%` is a percent sign. Line ends are written as `\n`.
 - `inizio`, `tra`, `fine` (optional): what goes before the first item, between two, and after the last.
-- `protezione` (optional): how the values are made safe in that kind of file: `xml`, `json`, `csv`, `bibtex` or `nessuna`.
+- `protezione` (optional): how the values are made safe in that kind of file: `xml`, `json`, `csv`, `bibtex` or `nessuna`. In `csv` and `tsv` it is always on, and cannot be turned off: a value that a spreadsheet would take for a calculation gets an apostrophe in front.
+- In a `csv` every value stands in quotes that begin its cell (`"%titolo%"`), and in a `tsv` there are no quotes. No cell begins with `=`, `+`, `-` or `@`. A piece for each cell and one for each separator keep the columns in their place when a value is missing.
 - `unione` (optional): what goes between two names; `"; "` when it is not said.
 
 The blanks are `numero`, `titolo`, `sottotitolo`, `autori`, `primo_autore`, `traduttori`, `illustratori`, `curatori`, `editore`, `anno`, `isbn`, `isbn13`, `isbn10`, `ean`, `issn`, `lingua`, `genere`, `collana`, `numero_serie`, `luogo`, `edizione`, `pagine`, `formato`, `descrizione`, `parole_chiave`, `dewey`, `tipo`, `prezzo`, `valore`, `posizione`, `stato_lettura`, `voto`, `recensione`. Private notes and loans cannot be written.
@@ -59,4 +60,4 @@ The blanks are `numero`, `titolo`, `sottotitolo`, `autori`, `primo_autore`, `tra
 
 ## A language: `"tipo": "lingua"`
 
-`codice` is the code of the language, two or three letters, not one the program already has; `nome` is the name of the language in that language; `frasi` holds the sentences, with the Italian ones as keys, as in `ui/i18n/en.json`. The words in braces must stay as they are. Sentences that are missing are shown in English, and the page turns by itself for the languages written from right to left. To have a language included in the program, see [TRANSLATING.md](TRANSLATING.md).
+`codice` is the code of the language, two or three letters, not one the program already has; `nome` is the name of the language in that language; `frasi` holds the sentences, with the Italian ones as keys, as in `ui/i18n/en.json`. The words in braces must stay as they are, and `/`, `\`, `<` and `>` are accepted only where the Italian sentence has them. Sentences that are missing are shown in English, and the page turns by itself for the languages written from right to left. To have a language included in the program, see [TRANSLATING.md](TRANSLATING.md).

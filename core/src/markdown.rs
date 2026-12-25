@@ -70,6 +70,13 @@ fn there(dir: &Path, deep: usize, files: &mut HashMap<String, PathBuf>, names: &
     Ok(())
 }
 
+/// The words of the interface as they go in a note: a language can come from a file, and one line of it closes no comment and opens no tag.
+struct Said<'a>(&'a Words);
+impl Said<'_> {
+    fn say(&self, it: &str) -> String { text::collapse(&self.0.say(it)).replace(['<', '>'], "").replace("--", "–") }
+    fn day(&self, d: &str) -> String { self.0.day(d) }
+}
+
 struct Note { mark: String, name: String, head: Vec<String>, body: String, cover: Option<String>, id: i64 }
 
 fn note(c: &Connection, id: i64, w: &Words) -> Res<Note> {
@@ -97,6 +104,7 @@ fn note(c: &Connection, id: i64, w: &Words) -> Res<Note> {
     let head = KEYS.iter().filter_map(|k| { let v = &values[*k]; (!v.is_null() && v != "" && v.as_array().is_none_or(|a| !a.is_empty())).then(|| format!("{k}: {v}")) }).collect();
     // no text can close the part of the program, nor bring a tag with it
     let clean = |t: &str| t.replace("\r\n", "\n").replace('<', "&lt;").trim().to_string();
+    let w = Said(w);
     let quote = |t: &str| clean(t).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
     let mut out: Vec<String> = vec![];
     if let Some(f) = &file { out.push(format!("![]({f})")); }
@@ -124,7 +132,7 @@ fn note(c: &Connection, id: i64, w: &Words) -> Res<Note> {
     }
     let who = of(&["principale"]);
     let name = safe(&[b["titolo"].as_str().unwrap_or(""), who.first().map_or("", String::as_str)].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" - "));
-    Ok(Note { mark, name: if name.is_empty() { format!("{} {id}", w.say("Libro")) } else { name }, head, body: out.join("\n\n"), cover, id })
+    Ok(Note { mark, name: if name.is_empty() { format!("{} {id}", w.0.file("Libro")) } else { name }, head, body: out.join("\n\n"), cover, id })
 }
 
 /// Written beside and put in its place whole; a file that says the same is left alone, so that nothing is synchronised again.
@@ -149,7 +157,7 @@ pub fn export(app: &App, b: &Value) -> Res<Value> {
         let mut notes = vec![];
         for i in catalog::list(&c, &q, true)?["items"].as_array().into_iter().flatten().filter(|i| i["is_desiderata"] != 1 || b["con_desiderata"] == true) { notes.push(note(&c, i["id"].as_i64().unwrap_or(0), &w)?); }
         db::set_setting(&c, FOLDER, &dir.display().to_string())?;
-        (notes, w.say("Questa parte la riscrive Pinakes: quello che aggiungi fuori dai due segni resta."))
+        (notes, Said(&w).say("Questa parte la riscrive Pinakes: quello che aggiungi fuori dai due segni resta."))
     };
     let (mut files, mut names) = Default::default();
     there(&dir, 8, &mut files, &mut names)?;
@@ -177,6 +185,8 @@ pub fn export(app: &App, b: &Value) -> Res<Value> {
                 (dir.join(name), format!("---\n{}\n---\n{BEGIN} · {say} -->\n\n{}\n\n{END}\n", n.head.join("\n"), n.body))
             }
         };
+        // whatever the name is made of, a note is written in the folder chosen and nowhere else
+        if !(if old.is_some() { to.starts_with(&dir) } else { to.parent() == Some(dir.as_path()) }) { return Err(Error::new(422, "Nome del file non valido.")); }
         match (write(&to, all.as_bytes())?, old.is_some()) { (true, false) => new += 1, (true, true) => changed += 1, _ => same += 1 }
         // the cover has the number of the item in its name: nobody else calls a picture like this
         let cover = n.cover.as_ref().and_then(|c| Some((std::fs::read(app.dir.join("copertine").join(c)).ok()?, c.rsplit_once('.')?.1.to_string())));

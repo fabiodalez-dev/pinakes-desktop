@@ -44,5 +44,5 @@ pub fn page(app: &App) -> Res<Reply> {
         search = e(&w.say("Titolo, autore o ISBN")), found = e(&w.say("Da portare a casa")), bring = e(&w.say("Apri la biblioteca con questo elenco")), copy = e(&w.say("Copia l’elenco")), clear = e(&w.say("Svuota")),
         how = e(&w.say("Il collegamento funziona dalla rete di casa, con il programma aperto. L’elenco copiato si incolla nella pagina «In tasca» della biblioteca.")),
         words = say.to_string().replace('<', "\\u003c"));
-    Ok(Reply::File { name: format!("pinakes-{}.html", w.say("in tasca").replace(' ', "-")), mime: "text/html; charset=utf-8".into(), bytes: out.into_bytes() })
+    Ok(Reply::File { name: format!("pinakes-{}.html", w.file("in tasca").replace(' ', "-")), mime: "text/html; charset=utf-8".into(), bytes: out.into_bytes() })
 }

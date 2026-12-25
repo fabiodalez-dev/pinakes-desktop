@@ -80,46 +80,32 @@ impl Web {
     }
 
     fn fetch(&self, target: &str, key: Key, secs: Option<u64>) -> Result<Page, String> {
-        let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
-        let origin = u.host_str().map(String::from);
-        for turn in 0..5 {
-            allowed(&u)?;
+        walk(target, key, &mut |u, turn| {
             self.wait_turn(u.host_str().unwrap_or(""));
             let mut to = u.clone();
-            if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) {
-                if u.host_str().map(String::from) == origin && u.scheme() == "https" { to.query_pairs_mut().append_pair(n, k); }
-            }
+            if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) { to.query_pairs_mut().append_pair(n, k); }
             let mut rq = self.0.get(to.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
             if let Some(n) = secs {
                 rq = rq.config().timeout_global(Some(Duration::from_secs(n))).build();
             }
-            // The key goes in a header, and never follows a redirect to another host.
-            if let Some((n, k)) = key {
-                if u.host_str().map(String::from) != origin || u.scheme() != "https" {
-                    return Err("redirect not allowed".into());
-                }
-                if !n.starts_with('?') { rq = rq.header(n, k); }
-            }
+            if let Some((n, k)) = key.filter(|k| !k.0.starts_with('?')) { rq = rq.header(n, k); }
             let mut r = rq.call().map_err(|e| match key { Some((_, k)) => e.to_string().replace(k, "…"), None => e.to_string() })?;
             let status = r.status().as_u16();
             // MusicBrainz says "busy" now and then, and is not a moment later
             if status == 503 && turn < 2 && u.host_str() == Some("musicbrainz.org") {
                 std::thread::sleep(Duration::from_secs(1));
-                continue;
+                return Ok(Step::On(u.to_string()));
             }
             if (300..400).contains(&status) {
-                let l = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?;
-                u = u.join(l).map_err(|e| e.to_string())?;
-                continue;
+                return Ok(Step::On(r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("redirect")?.into()));
             }
             let mut bytes = vec![];
             r.body_mut().as_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             if bytes.len() as u64 > MAX {
                 return Err("too large".into());
             }
-            return Ok(Page { status, bytes });
-        }
-        Err("too many redirects".into())
+            Ok(Step::Page(Page { status, bytes }))
+        })
     }
 
     /// The services that ask for a pause between two requests get it, however many books are waiting.
@@ -1057,6 +1043,31 @@ pub fn pick<'a>(items: &'a [Value], title: &str, who: Option<&str>, publisher: O
     let score = |x: &Value| usize::from(publisher.is_some_and(|p| near(&x["editore"], p))) + usize::from(year.is_some() && x["anno"].as_i64() == year);
     let best = same.iter().copied().rev().max_by_key(|x| score(x))?;
     Some((best, score(best) > 0 || same.len() == 1))
+}
+
+/// What a machine answers: a page, or another address to go to.
+pub enum Step { Page(Page), On(String) }
+
+/// The mark of an address that may be asked only of some machines: `#solo=a.org,b.org` at its end. It is never sent, and goes with
+/// the address wherever it is kept until the moment it is asked.
+pub const ALONE: &str = "solo=";
+/// Goes from the address to its page, and looks at each address on the way before anything is asked of it.
+pub fn walk(target: &str, key: Key, step: &mut dyn FnMut(&url::Url, usize) -> Result<Step, String>) -> Result<Page, String> {
+    let mut u = url::Url::parse(target).map_err(|e| e.to_string())?;
+    let origin = u.host_str().map(String::from);
+    let only: Option<Vec<String>> = u.fragment().and_then(|f| f.strip_prefix(ALONE)).map(|l| l.split(',').map(String::from).collect());
+    for turn in 0..5 {
+        u.set_fragment(None);
+        allowed(&u)?;
+        if only.as_ref().is_some_and(|l| u.scheme() != "https" || !l.iter().any(|h| u.host_str() == Some(h))) { return Err("redirect not allowed".into()); }
+        // a key never follows a redirect to another host
+        if key.is_some() && (u.host_str().map(String::from) != origin || u.scheme() != "https") { return Err("redirect not allowed".into()); }
+        match step(&u, turn)? {
+            Step::Page(p) => return Ok(p),
+            Step::On(l) => u = u.join(&l).map_err(|e| e.to_string())?,
+        }
+    }
+    Err("too many redirects".into())
 }
 
 /// The extension when the bytes really are a picture this app can show.
