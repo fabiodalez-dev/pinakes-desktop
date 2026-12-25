@@ -2,6 +2,8 @@
 use crate::App;
 use std::path::PathBuf;
 
+/// The endings a cover may have.
+pub const KINDS: [&str; 4] = ["jpg", "png", "gif", "webp"];
 /// Twice the widest cover in a list, for dense screens.
 const WIDE: u32 = 480;
 /// A picture as light as this is shown as it is.
@@ -31,6 +33,17 @@ pub fn small(app: &App, name: &str) -> Option<Vec<u8>> {
     let kept = std::fs::create_dir_all(to.parent()?).and_then(|_| std::fs::write(&tmp, &out)).and_then(|_| std::fs::rename(&tmp, &to));
     if kept.is_err() { let _ = std::fs::remove_file(&tmp); }
     Some(out)
+}
+
+/// A cover as large as it is on paper, with its measures.
+pub fn tiny(app: &App, name: &str) -> Option<(Vec<u8>, u32, u32)> {
+    if !crate::exchange::safe_name(name) { return None; }
+    let b = small(app, name).or_else(|| std::fs::read(app.dir.join("copertine").join(name)).ok())?;
+    let _one = turn(std::io::Cursor::new(&b));
+    let i = decode(std::io::Cursor::new(&b))?;
+    let i = if i.width() > 160 { i.resize(160, 480, image::imageops::FilterType::Triangle) } else { i };
+    let (w, h) = (i.width(), i.height());
+    Some((jpeg(i, 80)?, w, h))
 }
 
 /// Unfolded, a large picture takes hundreds of megabytes: they wait for one another, whoever asks for them.

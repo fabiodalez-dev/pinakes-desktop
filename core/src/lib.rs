@@ -31,6 +31,10 @@ pub mod services;
 mod discogs;
 pub mod tmdb;
 pub mod tidy;
+pub mod whole;
+mod words;
+mod print;
+pub mod markdown;
 pub mod diary;
 
 use serde_json::{json, Value};

@@ -1,11 +1,11 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, authors, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, replace, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, authors, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, replace, scan, scrape, services, tidy, tmdb, print, whole, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 18] = ["europeana_key", "tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 19] = [crate::markdown::FOLDER, "europeana_key", "tmdb_key", "omdb_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
@@ -588,6 +588,13 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["overview", kind]) => ok(catalog::facet(&app.db(), kind, r)?),
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
+        // ---- to be read or printed
+        ("GET", ["export", "page"]) => print::page(app, r),
+        ("GET", ["export", "pdf"]) => print::pdf(app, r),
+        ("POST", ["export", "markdown"]) => ok(crate::markdown::export(app, &r.json()?)?),
+        // ---- the whole library as JSON
+        ("GET", ["export", "json"]) => whole::export(app, r.q("immagini") == "1"),
+        ("POST", ["import", "json"]) => ok(whole::import(app, &r.body, r.q("esegui") == "1")?),
         ("GET", ["export"]) => exchange::export(app, &app.db(), r),
         ("POST", ["import"]) => {
             let (c, really) = (app.db(), r.q("esegui") == "1");
@@ -627,7 +634,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                         return Err(Error::new(422, "L'attesa va da 5 a 60 secondi.").with(json!({ "field": k })));
                     }
                     // written to by itself, so it must be a folder that is there, and not the one of the library
-                    if k == "cartella_copie" && !v.is_empty() && (!std::path::Path::new(v).is_absolute() || !std::path::Path::new(v).is_dir() || std::path::Path::new(v).starts_with(&app.dir)) {
+                    if (k == "cartella_copie" || k == crate::markdown::FOLDER) && !v.is_empty() && !crate::markdown::good_folder(app, v) {
                         return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(json!({ "field": k })));
                     }
                     db::set_setting(c, k, &if k == services::OFF { services::clean(v) } else { v.to_string() })?;

@@ -1,4 +1,4 @@
-import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, checkbox, chooseFolder, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, native, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { compareDialog, replaceDialog } from './changes.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
@@ -102,11 +102,36 @@ async function bulkEdit(genres, shelves) {
     },
   });
 }
-export async function exportDialog(ids) {
+/** What each kind of export asks beside the format. */
+const ASKS = { csv: ['desideri', 'web'], web: ['desideri', 'web'], completo: ['desideri'], librarything: ['desideri'], pdf: ['ordine', 'copertine', 'desideri'], inventario: ['ordine', 'inventario'], pagina: ['ordine', 'copertine', 'desideri'], markdown: ['markdown', 'desideri'], json: ['json'] };
+export async function exportDialog(ids, first = 'csv') {
+  const { cartella_note } = await get('/settings');
   await ask({
     title: ids ? t('Esporta i libri selezionati') : t('Esporta la biblioteca'), ok: t('Esporta'),
-    body: h`${field('formato', t('Formato'), 'csv', { options: [['csv', t('CSV per Pinakes web')], ['web', t('CSV e dati personali per Pinakes web')], ['completo', t('Foglio completo, con scaffali e note')], ['librarything', 'LibraryThing (TSV)']] })}${checkbox('con_desiderata', t('Includi i desideri'), false)}<p>${t('Pinakes web riconosce i desideri solo con il suo plugin attivo: senza, li importerebbe come libri posseduti.')}</p>`,
-    submit: async v => { if (await save('/export?' + new URLSearchParams({ formato: v.formato, ...(v.con_desiderata ? { con_desiderata: 1 } : {}), ...(ids ? { ids: ids.join(',') } : {}) }))) toast(t('File esportato.')); },
+    body: h`${field('formato', t('Formato'), first, { options: [['csv', t('CSV per Pinakes web')], ['web', t('CSV e dati personali per Pinakes web')], ['completo', t('Foglio completo, con scaffali e note')], ['librarything', 'LibraryThing (TSV)'],
+      ['pdf', t('Catalogo da stampare (PDF)')], ['inventario', t('Inventario con i valori (PDF)')], ['pagina', t('Pagina da leggere o stampare (HTML)')], ['markdown', t('Note per Obsidian e simili (Markdown)')], ...(ids ? [] : [['json', t('Tutta la biblioteca (JSON)')]])] })}
+      <div data-per="ordine">${field('ordine', t('In ordine di'), 'autore', { options: [['autore', t('Autore')], ['posizione', t('Posizione')], ['genere', t('Genere')]] })}</div>
+      <div data-per="copertine">${checkbox('copertine', t('Con le copertine'), false)}</div>
+      <div data-per="inventario"><p>${t('Una riga per ogni copia, con stato, prezzo e valore, e i totali in fondo. Serve per un’assicurazione.')}</p></div>
+      <div data-per="markdown">${field('cartella', t('Cartella'), cartella_note)}${native ? h`<button type="button" class="b" id="scegli">${t('Scegli la cartella')}</button>` : ''}<p>${t('Un file per ogni libro, con la copertina accanto. Se la cartella è già stata scritta aggiorno i file: quello che hai aggiunto tu fuori dai due segni resta.')}</p></div>
+      <div data-per="json">${checkbox('immagini', t('Metti nel file anche copertine e foto'), true)}<p>${t('Un file aperto, che anche altri programmi possono leggere: libri, copie, prestiti, letture, note, raccolte e archivio. Le chiavi dei servizi restano fuori.')}</p></div>
+      <div data-per="desideri">${checkbox('con_desiderata', t('Includi i desideri'), false)}</div><p data-per="web">${t('Pinakes web riconosce i desideri solo con il suo plugin attivo: senza, li importerebbe come libri posseduti.')}</p>`,
+    ready: d => {
+      const kind = $('[name=formato]', d), show = () => $$('[data-per]', d).forEach(x => { x.hidden = !ASKS[kind.value].includes(x.dataset.per); });
+      kind.onchange = show; show();
+      $('#scegli', d)?.addEventListener('click', async () => { try { const f = await chooseFolder(); if (f) $('[name=cartella]', d).value = f; } catch (x) { fail(x); } });
+    },
+    submit: async v => {
+      const f = v.formato, q = { ...(v.con_desiderata && ASKS[f].includes('desideri') ? { con_desiderata: 1 } : {}), ...(ids ? { ids: ids.join(',') } : {}) };
+      if (f === 'markdown') {
+        const r = await api('POST', '/export/markdown', { cartella: v.cartella, con_desiderata: !!v.con_desiderata, ...(ids ? { ids } : {}) });
+        return toast(`${t('File nuovi: {n}, aggiornati: {m}, già a posto: {k}.', { n: count(r.nuovi), m: count(r.aggiornati), k: count(r.uguali) })}${r.senza_segni ? ' ' + t('Senza i due segni, quindi con il testo lasciato com’è: {n}.', { n: count(r.senza_segni) }) : ''}`);
+      }
+      const path = f === 'json' ? '/export/json?' + new URLSearchParams(v.immagini ? { immagini: 1 } : {})
+        : ['pdf', 'inventario', 'pagina'].includes(f) ? `/export/${f === 'pagina' ? 'page' : 'pdf'}?` + new URLSearchParams({ ...q, ordine: v.ordine, ...(f === 'inventario' ? { cosa: f } : v.copertine ? { copertine: 1 } : {}) })
+          : '/export?' + new URLSearchParams({ formato: f, ...q });
+      if (await save(path)) toast(t('File esportato.'));
+    },
   });
 }
 /** Asks the catalogues for what is missing, two items at a time; it can be stopped. */

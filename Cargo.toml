@@ -10,7 +10,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 # the tests on thousands of items spend their time in the core and in what it calls
 [profile.dev.package."*"]

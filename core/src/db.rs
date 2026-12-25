@@ -24,6 +24,9 @@ pub fn open(path: &Path) -> Res<Connection> {
     init(c)
 }
 
+/// An empty library that is nowhere on the disk.
+pub fn blank() -> Res<Connection> { init(Connection::open_in_memory()?) }
+
 fn version(c: &Connection) -> Res<i64> {
     Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
@@ -45,7 +48,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
         if schema(&c)? != schema(&then)? { return Err(bad()); }
     }
     let c = init(c)?;
-    if schema(&c)? != schema(&init(Connection::open_in_memory()?)?)? {
+    if schema(&c)? != schema(&blank()?)? {
         return Err(bad());
     }
     Ok(c)

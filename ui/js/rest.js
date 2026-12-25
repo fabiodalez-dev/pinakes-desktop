@@ -191,15 +191,16 @@ export async function stats(el, _m, q) {
 // ---- files -----------------------------------------------------------------
 const FAM = { titolo: 'Titolo', sottotitolo: 'Sottotitolo', autori: 'Autori', contributori: 'Altri collaboratori', editore: 'Editore', anno: 'Anno', edizione: 'Edizione', lingua: 'Lingua', pagine: 'Pagine', genere: 'Genere', dewey: 'Dewey', parole_chiave: 'Parole chiave', descrizione: 'Descrizione', formato: 'Formato', collana: 'Collana', prezzo: 'Prezzo', isbn: 'ISBN', ean: 'EAN', posizione: 'Posizione', supporto: 'Tracce, interpreti e durata', personali: 'Letture, voti e note' };
 /** Why the program made a copy by itself. */
+const ROWS = { libri: 'Libri', copie: 'Copie', autori: 'Autori', editori: 'Editori', collane: 'Collane', generi: 'Generi', posizioni: 'Scaffali', raccolte: 'Raccolte', letture: 'Letture', appunti: 'Note e citazioni', prestiti: 'Prestiti', foto: 'Foto', archivio_unita: 'Carte d’archivio' };
 const WHY = { giornaliera: 'Prima modifica del giorno', importazione: 'Importazione', modifica: 'Modifica di più libri', unione: 'Unione', eliminazione: 'Eliminazione', cestino: 'Cestino svuotato', ripristino: 'Ripristino', aggiornamento: 'Aggiornamento del programma' };
 export async function files(el) {
   const [s, todo, { items: copies }] = await Promise.all([get('/settings'), get('/books/incomplete'), get('/copies')]);
   put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
-    <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing, Goodreads o StoryGraph.')}</p><br>
-      <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
+    <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing, Goodreads o StoryGraph.')} ${t('Oppure una biblioteca intera, da un file JSON di questo programma.')}</p><br>
+      <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.json"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
     ${discogsBox(s)}
     <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. Le cerco nei cataloghi per codice o per titolo, senza toccare quello che hai scritto tu.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
-    <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')}</p><button class="b p" id="esp">${t('Esporta')}</button></div>
+    <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')} ${t('Oppure stampa il catalogo, o tieni i libri tra le tue note.')}</p><div class="azioni"><button class="b p" id="esp">${t('Esporta')}</button><button class="b" id="stampa">${t('Stampa il catalogo')}</button></div></div>
       <div class="riquadro"><h2>${t('Copia di sicurezza')}</h2><p>${t('Un solo file con libri, copertine e prestiti. Tienilo su un altro disco.')} ${s.ultimo_backup ? t('Ultima copia: {d}', { d: day(s.ultimo_backup) }) : t('Non ne hai ancora fatta una.')}</p><div class="azioni"><button class="b p" id="bk">${t('Salva una copia')}</button>${native ? h`<button class="b" id="rip">${t('Ripristina una copia')}</button>` : h`<label class="b" id="rip"><input type="file" class="sr" accept=".zip">${t('Ripristina una copia')}</label>`}</div></div></section>
     <section class="sez"><h2>${t('Copie automatiche')}</h2><p>${t('Ne faccio una prima della prima modifica di ogni giorno, e prima di importare, unire, eliminare o modificare più libri insieme.')}</p><br>
       ${copies.length ? h`<div class="tabw"><table class="tab" id="copie"><thead><tr><th>${t('Quando')}</th><th>${t('Prima di che cosa')}</th><th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${copies.map((c, i) => h`<tr ${i > 4 ? h`hidden` : ''}><td>${moment(c.quando)}</td><td>${t(WHY[c.motivo] ?? c.motivo)}</td><td class="num">${c.libri == null ? t('non si legge') : count(c.libri)}</td><td><div class="azioni" style="justify-content:flex-end"><button class="b" data-copia="${c.nome}" aria-label="${t('Ripristina la copia del {d}', { d: moment(c.quando) })}">${t('Ripristina')}</button></div></td></tr>`)}</tbody></table></div>${copies.length > 5 ? h`<p id="resto"><button class="link" id="altre">${t('Mostra tutte: {n}', { n: copies.length })}</button></p>` : ''}` : h`<p>${t('Non ce n’è ancora nessuna: la prima arriva quando c’è qualcosa da salvare.')}</p>`}<br>
@@ -215,9 +216,31 @@ export async function files(el) {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('sopra'); if (e.dataTransfer.files[0]) preview(e.dataTransfer.files[0]); };
   const errors = r => r.errori.length ? h`<details class="avviso male"><summary>${t('Righe con problemi: {n}', { n: r.errori.length })}</summary><ul>${r.errori.slice(0, 100).map(x => h`<li>${t('Riga {n}', { n: x.riga })}${x.titolo ? `, ${x.titolo}` : ''}: ${t(x.errore)}</li>`)}</ul></details>` : '';
   const codes = r => h`${r.senza_titolo ? h`<p class="avviso">${t('Righe con il solo codice: {n}. Il titolo arriva dai cataloghi.', { n: r.senza_titolo })}</p>` : ''}${r.isbn_errati.length ? h`<details class="avviso"><summary>${t('ISBN non validi, che non importo: {n}', { n: r.isbn_errati.length })}</summary><ul>${r.isbn_errati.slice(0, 100).map(x => h`<li>${t('Riga {n}', { n: x.riga })}, ${x.titolo}: ${x.valore}</li>`)}</ul></details>` : ''}`;
+  // a whole library: in an empty one it comes back as it was, in another only what is missing is added
+  const what = n => {
+    const k = Object.keys(n).filter(x => n[x] && x !== 'impostazioni'), rest = k.filter(x => !ROWS[x]).reduce((s, x) => s + n[x], 0);
+    return k.length ? h`<ul>${Object.entries(ROWS).filter(([x]) => n[x]).map(([x, l]) => h`<li>${t(l)}: ${count(n[x])}</li>`)}${rest ? h`<li>${t('Altri dati')}: ${count(rest)}</li>` : ''}</ul>` : h`<p>${t('Non c’è niente di nuovo.')}</p>`;
+  };
+  const wrong = r => r.errori.length ? h`<details class="avviso male"><summary>${t('Schede che non entrano: {n}', { n: r.errori.length })}</summary><ul>${r.errori.slice(0, 100).map(x => h`<li>${x.titolo}: ${t(x.errore)}</li>`)}</ul></details>` : '';
+  async function whole(file) {
+    const r = await upload('/import/json', file), some = Object.entries(r.aggiunti).some(([k, n]) => n && k !== 'impostazioni');
+    put(box, h`<br><h2>${file.name}</h2><p>${r.vuota ? t('La tua biblioteca è vuota: torna tutto com’era nel file.') : t('La tua biblioteca non è vuota: aggiungo quello che manca e non cambio niente di quello che c’è.')}${r.gia ? ' ' + t('Libri già presenti, che lascio come sono: {n}.', { n: count(r.gia) }) : ''}</p><br><h3>${t('Che cosa entra')}</h3>${what(r.aggiunti)}
+      ${r.senza_immagine ? h`<p class="avviso">${t('Immagini che il file nomina ma non contiene: {n}. Quelle schede restano senza.', { n: count(r.senza_immagine) })}</p>` : ''}${r.ignorati.length ? h`<p class="avviso">${t('Dati che non conosco, e che lascio fuori: {n}', { n: r.ignorati.join(', ') })}</p>` : ''}${wrong(r)}<br><button class="b p" ${some ? '' : h`disabled`}>${t('Importa')}</button>`);
+    $('button', box).onclick = async e => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try {
+        const d = await upload('/import/json?esegui=1', file);
+        // the language and the look may be others now, and the page is made again
+        if (d.vuota) await restart();
+        put($('#ant') ?? box, h`<div class="avviso"><p>${t('Importazione finita.')} <a href="#/libri">${t('Vedi i libri')}</a></p></div>${what(d.aggiunti)}${wrong(d)}`);
+      } catch (x) { fail(x); b.disabled = false; }
+    };
+  }
   async function preview(file) {
     put(box, h`<p class="attesa">${t('Leggo il file…')}</p>`);
     try {
+      if (/\.json$/i.test(file.name)) return void await whole(file);
       const r = await upload('/import', file);
       put(box, h`<br><h2>${file.name}</h2><p>${r.formato === 'librarything' ? t('Esportazione di LibraryThing') : /\.(xls\w?|ods)$/i.test(file.name) ? t('Foglio di calcolo') : t('Elenco CSV')}. ${t('Nuovi: {n}', { n: r.nuovi })}, ${t('già presenti: {n}', { n: r.aggiornati })}.</p>${errors(r)}${codes(r)}
         ${r.anteprima.length ? h`<div class="tabw"><table class="tab"><thead><tr><th>${t('Titolo')}</th><th>${t('Autore')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th><span class="sr">${t('Esito')}</span></th></tr></thead><tbody>${r.anteprima.slice(0, 8).map(x => h`<tr><td>${x.titolo}</td><td>${x.autore}</td><td>${x.editore}</td><td>${x.anno}</td><td>${x.nuovo ? t('Nuovo') : t('Già presente')}</td></tr>`)}</tbody></table></div>` : ''}
@@ -237,7 +260,8 @@ export async function files(el) {
       };
     } catch (e) { put(box, h`<p class="avviso male">${e.message}</p>`); }
   }
-  $('#esp', el).onclick = () => exportDialog();
+  $('#esp', el).onclick = () => exportDialog().catch(fail);
+  $('#stampa', el).onclick = () => exportDialog(null, 'pdf').catch(fail);
   $('#bk', el).onclick = async () => { try { if (await backup()) { await api('PUT', '/settings', { ultimo_backup: today() }); toast(t('Copia salvata.')); render(); } } catch (e) { fail(e); } };
   const back = async run => { try { const r = await run(); if (!r) return; toast(t('Biblioteca ripristinata. Libri: {n}', { n: count(r.libri) })); await restart(); } catch (x) { fail(x); } };
   const agree = () => sure(t('Ripristinare questa copia?'), t('Sostituisce tutta la biblioteca attuale. Prima ne faccio una copia, che trovi tra quelle automatiche.'), t('Ripristina'));

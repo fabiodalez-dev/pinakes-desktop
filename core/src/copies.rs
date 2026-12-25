@@ -96,11 +96,12 @@ fn rotate(app: &App, c: &Connection) {
     if let Err(e) = sweep(app, c) { app.log(&format!("covers not swept: {} {}", e.msg, e.data)); }
 }
 
+/// The columns that hold the name of a file in the folder of the covers.
+pub const PICTURES: [(&str, &str); 4] = [("libri", "copertina"), ("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto")];
+
 fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
-    let mut st = c.prepare("SELECT copertina FROM libri WHERE copertina IS NOT NULL")?;
-    for n in st.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
-    // the copies of the first versions have neither photographs nor archives nor portraits
-    for (t, col) in [("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto")] {
+    for (t, col) in PICTURES {
+        // the copies of the first versions have neither photographs nor archives nor portraits
         if c.query_row("SELECT count(*) FROM pragma_table_info(?) WHERE name = ?", [t, col], |r| r.get::<_, i64>(0))? == 0 { continue; }
         for n in c.prepare(&format!("SELECT {col} FROM {t} WHERE {col} IS NOT NULL"))?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
     }

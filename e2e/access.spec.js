@@ -73,6 +73,16 @@ test('dialogs where one chooses what to take', async ({ app }) => {
   await app.getByRole('button', { name: 'Mostra le modifiche' }).click();
   await see(/^Modifiche/);
 });
+test('what is exported, and a library that comes in', async ({ app }) => {
+  await app.open('/scambio');
+  await app.getByRole('button', { name: 'Stampa il catalogo' }).click();
+  for (const f of ['pdf', 'inventario', 'pagina', 'markdown', 'json', 'csv']) { await app.getByRole('dialog').getByLabel('Formato').selectOption(f); expect(await wrong(app)).toEqual([]); }
+  await app.keyboard.press('Escape');
+  const file = { formato: 'pinakes-desktop', tabelle: { libri: [{ titolo: 'Da fuori', copertina: '9-1.jpg' }], strana: [] } };
+  await app.locator('#imp input').setInputFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await expect(app.locator('#ant').getByRole('button', { name: 'Importa' })).toBeVisible();
+  expect(await wrong(app)).toEqual([]);
+});
 test('a field can be told from the page', async ({ app }) => {
   await app.open('/nuovo');
   const [r, g, b] = await app.locator('input[name=titolo]').evaluate(i => { i.blur(); return getComputedStyle(i).borderColor.match(/\d+/g).map(Number); });

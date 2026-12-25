@@ -12,7 +12,7 @@ const DEEP: usize = 200;
 enum Is { Text(usize), Number(i64, i64), Real(f64), One(&'static [&'static str]), Yes, Same, Other(&'static str), Link }
 use Is::*;
 
-pub struct Kind { table: &'static str, name: &'static str, short: &'static str, fields: &'static [(&'static str, Is)], index: &'static str }
+pub struct Kind { pub(crate) table: &'static str, name: &'static str, short: &'static str, fields: &'static [(&'static str, Is)], index: &'static str }
 
 const ACCRUALS: &[&str] = &["none", "completed", "ongoing", "irregular"];
 const MATERIAL: &[&str] = &["text", "photograph", "poster", "postcard", "drawing", "audio", "video", "other", "map", "picture", "object", "film", "microform", "electronic", "mixed"];
