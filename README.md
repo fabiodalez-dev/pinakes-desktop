@@ -12,14 +12,14 @@ There is no server, no account and no database to install. The application goes 
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
 - **An area to browse, an area to manage.** The first is the front page of the library: covers that turn, a large search that takes ISBNs too, filters by author, publisher, genre, series, place, language, decade, reading and rating, and a page for each item with nothing to fill in. The second has the menu and every tool. A switch in the top right corner goes from one to the other.
 - **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
-- **Shelves.** Room, bookcase, shelf; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
-- **Labels.** PDF labels with barcode for books and shelves, on label printers or on A4 sheets.
+- **Shelves.** House, room, bookcase, shelf, box, one inside the other to any depth you need; move a box and everything in it moves; read the label of a shelf and then the books, and they are there in that order; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
+- **Labels.** PDF labels with barcode or QR code for books and shelves, and cards for the people who borrow, on label printers or on A4 sheets.
 - **Each copy on its own.** Two copies of a book each have their place, state, code and note; a loan says which one left.
 - **Collections.** Lists of your own, in the order you give them, and series with the volumes you still miss.
 - **Archives.** Letters, photographs and family papers, described from the fonds down to the single item, with people, places, activities and files. They come and go as MARCXML, EAD3, EAC-CPF, METS, RiC-O and Dublin Core, like those of Pinakes on the web.
 - **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
-- **Loans and wishes.** Who has a book and since when, how it left and came back, what you want to buy.
+- **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy.
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
 - **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.
