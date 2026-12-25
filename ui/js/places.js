@@ -61,8 +61,12 @@ export async function whichCopy(copies) {
 }
 /** A field where codes arrive one after the other, from the keys, a reader or the camera. They are done in the order they came. */
 export function reader(form, take) {
-  let last = Promise.resolve();
-  const next = c => (last = last.then(() => take(c)).catch(e => { fail(e); return e.message; }));
+  let last = Promise.resolve(), was = '', when = 0;
+  const next = c => {
+    // a reader that beeps twice on the same code would lend a thing and take it back at once
+    const again = c === was && Date.now() - when < 1500; was = c; when = Date.now();
+    return again ? last : (last = last.then(() => take(c)).catch(e => { fail(e); return e.message; }));
+  };
   form.onsubmit = e => { e.preventDefault(); const c = form.codice.value.trim(); form.codice.value = ''; form.codice.focus(); if (c) next(c); };
   $('[data-leggi]', form).onclick = () => scan({ many: true, got: next });
 }

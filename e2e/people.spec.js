@@ -43,9 +43,11 @@ test('a card begins, the items follow, and what is out comes back', async ({ app
   await expect(app.locator('#chi')).toContainText('Mario Rossi');
   const f = app.locator('#lettura input'), read = async c => { await f.fill(c); await app.keyboard.press('Enter'); }, done = app.locator('#fatti li');
   await expect(f).toBeFocused();
-  await read('9788807900389');
+  // the reader beeps twice: it is still one loan
+  await read('9788807900389'); await read('9788807900389');
   await expect(done.first()).toContainText('Prestato a Mario Rossi fino al');
   await expect(app.locator('#chi')).toContainText('Ha adesso: 2');
+  await expect(done).toHaveCount(1);
   await read('LIB-' + id.blue);
   await expect(done.first()).toContainText('Restituito da Mario Rossi');
   await done.first().getByRole('button', { name: 'Com’è tornato?' }).click();
