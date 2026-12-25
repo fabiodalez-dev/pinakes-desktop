@@ -27,6 +27,14 @@ const FIELDS: [(&str, Kind); 63] = [
 pub const DETAILS: [&str; 14] = ["data_pubblicazione", "physical_description", "lc_classification", "other_call_number", "lccn", "oclc", "barcode", "bcid", "work_id", "source", "file_url", "audio_url", "comment", "note_varie"];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
 
+/// The fields of an item, for whoever writes a program.
+pub fn described() -> serde_json::Map<String, Value> {
+    FIELDS.iter().map(|(k, t)| {
+        let mut v = match t { Int => json!({ "type": "integer" }), Real | Vote => json!({ "type": "number" }), Bool => json!({ "type": "integer", "enum": [0, 1] }), Date => json!({ "type": "string", "format": "date" }), Text => json!({ "type": "string" }) };
+        if READ_ONLY.contains(k) { v["readOnly"] = json!(true); }
+        (k.to_string(), v)
+    }).collect()
+}
 pub fn is_date(s: &str) -> bool {
     re!(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z").is_match(s) && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
 }

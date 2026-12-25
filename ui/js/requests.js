@@ -1,5 +1,5 @@
 // Who borrows and their page: the link given to one person, and what is asked through it, to answer on the page of the loans.
-import { $, $$, api, ask, checkbox, count, cover, day, fail, field, get, h, icon, inside, moment, put, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, checkbox, copy, count, cover, day, fail, field, get, h, icon, inside, moment, put, sure, t, toast } from './lib.js';
 import { qr } from './home.js';
 import { render } from './app.js';
 
@@ -39,11 +39,7 @@ export async function linkDialog(p) {
       $('[data-copia]', d).focus();
     } catch (x) { say.textContent = x.message; }
   };
-  $('[data-copia]', d).onclick = async () => {
-    const url = $('.indirizzo', d);
-    try { await navigator.clipboard.writeText(url.textContent); } catch { getSelection().selectAllChildren(url); document.execCommand('copy'); }
-    toast(t('Collegamento copiato.'));
-  };
+  $('[data-copia]', d).onclick = () => copy($('.indirizzo', d), t('Collegamento copiato.'));
   d.showModal();
 }
 

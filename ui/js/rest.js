@@ -3,6 +3,7 @@ import { tagForm, tagName } from './mine.js';
 import { join } from './names.js';
 import { genreTabs } from './genres.js';
 import { homeBox } from './home.js';
+import { programsBox } from './programs.js';
 import { readersBox } from './readers.js';
 import { requestsBox } from './requests.js';
 import { go, render, restart } from './app.js';
@@ -307,12 +308,13 @@ export async function settings(el) {
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco" id="casa"></section>
     <section class="blocco" id="rete"></section>
+    <section class="blocco" id="programmi"></section>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
     <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
     ${credits()}
     <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   lookBox($('#aspetto', el), s);
-  homeBox($('#rete', el)).catch(fail); readersBox($('#casa', el)).catch(fail);
+  homeBox($('#rete', el)).catch(fail); readersBox($('#casa', el)).catch(fail); programsBox($('#programmi', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
   // only when asked: the program calls nobody by itself
   $('#agg', el).onclick = async e => {

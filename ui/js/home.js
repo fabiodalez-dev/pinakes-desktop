@@ -1,7 +1,11 @@
 // The library on the phones at home: the box in the settings that opens it, and the page of who comes in.
-import { $, $$, api, ask, checkbox, fail, field, get, h, icon, moment, put, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, checkbox, copy, fail, field, get, h, icon, moment, put, sure, t, toast } from './lib.js';
 
 // ---- in the settings, on the computer of the library ---------------------------
+/** Another door, when a program already has this one. */
+export async function askPort(n) { let r = null; await ask({ title: t('Porta'), body: field('porta', t('Porta'), n, { type: 'number', attrs: 'min="1024" max="65535"', help: t('Cambiala solo se un altro programma usa già questa.') }), submit: async v => { r = await api('PUT', '/net', v); } }); return r; }
+/** What to do when it does not turn on: with the door taken, another is chosen and it is tried again. */
+export const orPort = again => async e => { fail(e); if (e.data?.field === 'porta' && await askPort((await get('/net')).porta)) again(); };
 export async function homeBox(el) {
   const draw = async s => {
     const send = (method, path, body) => api(method, '/net' + path, body).then(draw, fail);
@@ -13,7 +17,8 @@ export async function homeBox(el) {
         <p>${t('Se il telefono non riesce ad aprirla, controlla che il computer accetti le connessioni in entrata per Pinakes Desktop: la prima volta il sistema lo chiede.')}</p><p>${t('Funziona finché il programma è aperto. Sulla rete i dati passano in chiaro: tienila accesa a casa, non su una rete pubblica.')}</p>`
     : h`<div class="azioni"><button type="button" class="b p" id="accendi">${icon('telefono')}${t('Accendi')}</button></div>`}`);
     const on = (id, f) => $(id, el)?.addEventListener('click', f);
-    on('#accendi', () => send('PUT', '', { accesa: true }));
+    const turn = () => api('PUT', '/net', { accesa: true }).then(draw, orPort(turn));
+    on('#accendi', turn);
     on('#spegni', () => send('PUT', '', { accesa: false }));
     on('#invita', async () => { await invite(); draw(await get('/net')); });
     on('#parola', async () => {
@@ -21,7 +26,7 @@ export async function homeBox(el) {
       await ask({ title: t('Password per entrare'), body: field('password', t('Password'), '', { type: 'password', help: t('Almeno 8 caratteri. Lasciala vuota per entrare solo con il codice QR. Chi è già entrato resta.'), attrs: 'autocomplete="new-password"' }), submit: async v => { r = await api('PUT', '/net', v); } });
       if (r) { toast(t('Salvato.')); draw(r); }
     });
-    on('#porta', async () => { let r = null; await ask({ title: t('Porta'), body: field('porta', t('Porta'), s.porta, { type: 'number', attrs: 'min="1024" max="65535"', help: t('Cambiala solo se un altro programma usa già questa.') }), submit: async v => { r = await api('PUT', '/net', v); } }); if (r) draw(r); });
+    on('#porta', async () => { const r = await askPort(s.porta); if (r) draw(r); });
     $$('#dispositivi tbody tr', el).forEach((tr, i) => {
       const d = s.dispositivi[i], at = '/devices/' + d.id;
       if (!d.persona) $('input', tr).onchange = e => send('PUT', at, { gestisce: e.target.checked });
@@ -62,7 +67,7 @@ async function invite(p) {
   };
   pick.onchange = show;
   $('[data-nuovo]', d).onclick = make;
-  if (p) $('[data-copia]', d).onclick = async () => { const url = $('.indirizzo', d); try { await navigator.clipboard.writeText(url.textContent); } catch { getSelection().selectAllChildren(url); document.execCommand('copy'); } toast(t('Collegamento copiato.')); };
+  if (p) $('[data-copia]', d).onclick = () => copy($('.indirizzo', d), t('Collegamento copiato.'));
   else $('[name=gestisce]', d).onchange = make;
   $('[data-no]', d).onclick = () => d.close();
   const closed = new Promise(ok => d.addEventListener('close', () => { open = false; d.remove(); ok(); }));

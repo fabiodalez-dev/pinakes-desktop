@@ -1,6 +1,6 @@
 //! The library on the phones and tablets at home. Shut until the person opens it, and then only for the local network:
 //! who comes in looks at things, and changes them only from a device that was allowed to.
-use crate::{archives, borrow, db, readers::{self, Who}, App, Error, Reply, Req, Res};
+use crate::{api, archives, borrow, db, readers::{self, Who}, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
 use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
@@ -33,7 +33,8 @@ pub struct Home {
     busy: Mutex<()>,
     reading: Mutex<()>,
 }
-struct Door { port: u16, shut: Arc<AtomicBool> }
+/// `wide`: for the whole house. Otherwise only the programs of this computer reach it, and only with a key (api.rs).
+struct Door { port: u16, wide: bool, shut: Arc<AtomicBool> }
 struct Invite { code: String, manages: bool, reader: Option<String>, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
@@ -74,24 +75,34 @@ pub fn local(ip: IpAddr) -> bool {
 pub fn attach(app: &Arc<App>, files: Files) {
     let _ = app.home.app.set(Arc::downgrade(app));
     let _ = app.home.files.set(files);
-    if on(app) {
-        if let Err(e) = open(app) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
+    if on(app) || api::on(app) {
+        if let Err(e) = open(app, on(app)) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
     }
 }
-pub(crate) fn is_open(app: &App) -> bool { lock(&app.home.open).is_some() }
+pub(crate) fn is_open(app: &App) -> bool { lock(&app.home.open).as_ref().is_some_and(|d| d.wide) }
+/// Opens, narrows or shuts the door, as the settings now say.
+pub(crate) fn settle(app: &App) -> Res<()> {
+    if on(app) || api::on(app) { return open(app, on(app)); }
+    close(app);
+    Ok(())
+}
+/// The address of this library for a program: at home the one the other devices use too.
+pub(crate) fn place(app: &App) -> String { format!("http://{}:{}/", addresses().first().filter(|_| is_open(app)).map_or("127.0.0.1".into(), |i| i.to_string()), port(app)) }
 fn on(app: &App) -> bool { get(app, "rete_accesa") == "1" }
 fn get(app: &App, k: &str) -> String { db::setting(&app.db(), k).ok().flatten().unwrap_or_default() }
 fn port(app: &App) -> u16 { get(app, "rete_porta").parse().unwrap_or(PORT) }
 
-fn open(app: &App) -> Res<()> {
+fn open(app: &App, wide: bool) -> Res<()> {
     let port = port(app);
     let mut door = lock(&app.home.open);
-    if door.as_ref().is_some_and(|d| d.port == port) { return Ok(()); }
+    if door.as_ref().is_some_and(|d| d.port == port && d.wide == wide) { return Ok(()); }
     let me = app.home.app.get().cloned().ok_or_else(|| Error::new(500, "Qui la rete di casa non si può accendere."))?;
+    // the same place cannot be held twice: the one there is goes first
+    if door.as_ref().is_some_and(|d| d.port == port) { if let Some(d) = door.take() { shut(d); } }
     // the one just shut may still be letting go of its place
     let mut tried = 0;
     let bound = loop {
-        match TcpListener::bind(("0.0.0.0", port)) {
+        match TcpListener::bind((if wide { "0.0.0.0" } else { "127.0.0.1" }, port)) {
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tried < 10 => { tried += 1; std::thread::sleep(Duration::from_millis(50)); }
             r => break r,
         }
@@ -111,13 +122,13 @@ fn open(app: &App) -> Res<()> {
             if !local(from) || !enter(&app, from) { continue; }
             let (shut, them) = (flag.clone(), app.clone());
             let started = std::thread::Builder::new().spawn(move || {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&s, from, port, &them, &shut)));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&s, from, (port, wide), &them, &shut)));
                 leave(&them, from);
             });
             if started.is_err() { leave(&app, from); }
         }
     })?;
-    *door = Some(Door { port, shut: mine });
+    *door = Some(Door { port, wide, shut: mine });
     Ok(())
 }
 fn shut(d: Door) {
@@ -174,7 +185,7 @@ fn status(app: &App) -> Value {
         d.as_object_mut().map(|o| { o.remove("chiave"); o.remove("lettore") });
         d
     }).collect();
-    json!({ "accesa": on(app), "aperta": lock(&app.home.open).is_some(), "porta": port, "password": !get(app, "rete_password").is_empty(),
+    json!({ "accesa": on(app), "aperta": is_open(app), "porta": port, "password": !get(app, "rete_password").is_empty(),
         "indirizzi": addresses().iter().map(|i| format!("http://{i}:{port}/")).collect::<Vec<_>>(), "dispositivi": seen })
 }
 /// A code to be read with a phone, as the outline of its black squares.
@@ -206,9 +217,9 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 if !(1024..=65535).contains(&p) { return Err(Error::new(422, "La porta va da 1024 a 65535.").with(json!({ "field": "porta" }))); }
                 let old = port(app);
                 db::set_setting(&app.db(), "rete_porta", &p.to_string())?;
-                if on(app) && old as i64 != p {
+                if (on(app) || api::on(app)) && old as i64 != p {
                     // the door stays where it was if the other place is taken
-                    if let Err(e) = open(app) { db::set_setting(&app.db(), "rete_porta", &old.to_string())?; return Err(e); }
+                    if let Err(e) = open(app, on(app)) { db::set_setting(&app.db(), "rete_porta", &old.to_string())?; return Err(e); }
                 }
             } else if !b["porta"].is_null() { return Err(Error::new(422, "La porta va da 1024 a 65535.").with(json!({ "field": "porta" }))); }
             if let Some(p) = b["password"].as_str() {
@@ -217,13 +228,13 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 db::set_setting(&app.db(), "rete_password", &kept)?;
             }
             if let Some(yes) = b["accesa"].as_bool() {
-                if yes { open(app)?; } else { close(app); }
+                if yes { open(app, true)?; } else { lock(&app.home.invites).clear(); if api::on(app) { open(app, false)?; } else { close(app); } }
                 db::set_setting(&app.db(), "rete_accesa", if yes { "1" } else { "" })?;
             }
         }
         // a code good for one device: for a quarter of an hour, or a day when it goes to somebody by message
         ("POST", ["invite"]) => {
-            if lock(&app.home.open).is_none() { return Err(Error::new(409, "La rete di casa è spenta.")); }
+            if !is_open(app) { return Err(Error::new(409, "La rete di casa è spenta.")); }
             let code = hex(&random::<16>()?);
             let b = r.json()?;
             let person = b["lettore"].as_i64().map(|i| readers::get(&app.db(), i)).transpose()?;
@@ -412,7 +423,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
-        (_, ["net" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
+        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
@@ -534,7 +545,7 @@ impl Write for &Until<'_> {
     fn flush(&mut self) -> std::io::Result<()> { (&mut &*self.s).flush() }
 }
 
-fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -> std::io::Result<()> {
+fn serve(s: &TcpStream, from: IpAddr, (port, wide): (u16, bool), app: &App, shut: &AtomicBool) -> std::io::Result<()> {
     let slow = Until { s, end: std::cell::Cell::new(Instant::now() + Duration::from_secs(15)) };
     let mut r = BufReader::new(&slow);
     let mut line = || -> std::io::Result<String> { let mut l = String::new(); r.by_ref().take(LINE).read_line(&mut l)?; Ok(l) };
@@ -552,7 +563,29 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
     let h = |k: &str| head.get(k).map(String::as_str).unwrap_or("");
     let out = if twice || !h("transfer-encoding").is_empty() { say(400, json!({ "error": "Dati non validi." })) }
         else if shut.load(Ordering::SeqCst) { return Ok(()) }
-        else if !meant(h("host"), port) || !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
+        else if !meant(h("host"), port) { error(Error::new(403, "Indirizzo non valido.")) }
+        else if url.starts_with("/api/v1/") {
+            // a key is in no cookie: a page of another site has none to send. A program does not say where it comes from
+            let origin = h("origin");
+            let key = if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
+                else if !api::on(app) { Err(gone()) }
+                else { waits(app, from).and_then(|()| api::known(app, h("authorization")).ok_or_else(|| { if !h("authorization").is_empty() { missed(app, from); } Error::new(401, "La chiave manca o non è valida.") })) };
+            let len: u64 = h("content-length").parse().unwrap_or(0);
+            match key {
+                Err(e) => { if len <= 16 << 20 { std::io::copy(&mut r.by_ref().take(len), &mut std::io::sink())?; } let mut o = error(e); if o.status == 401 { o.more += "WWW-Authenticate: Bearer\r\n"; } o }
+                Ok(_) if len > 16 << 20 => error(Error::new(413, "Il file è troppo grande.")),
+                Ok(k) => {
+                    slow.more(300);
+                    let mut body = vec![];
+                    r.by_ref().take(len).read_to_end(&mut body)?;
+                    if (body.len() as u64) < len { return Ok(()); }
+                    match api::door(app, &k, Req::new(method, url, body)) { Reply::Json(s, v) => say(s, v), Reply::File { mime, bytes, .. } => Out { status: 200, mime, bytes, more: "Cache-Control: no-store\r\n".into() } }
+                }
+            }
+        }
+        // with the house shut, the door is only for who has a key
+        else if !wide { error(gone()) }
+        else if !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
         else if url.starts_with("/api/") {
             let guest = known(app, h("cookie"), from);
             let len: u64 = h("content-length").parse().unwrap_or(0);

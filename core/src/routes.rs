@@ -510,6 +510,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the library on the phones at home
         (m, ["periodicals", rest @ ..]) => crate::emeroteca::route(app, m, rest, r),
+        ("GET", ["api", "openapi.json"]) => Ok(Reply::File { name: "pinakes-openapi.json".into(), mime: "application/json".into(), bytes: serde_json::to_vec_pretty(&crate::api::description(app))? }),
+        (m, ["api", rest @ ..]) => ok(crate::api::route(app, m, rest, r)?),
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
         // a list of codes pasted from anywhere: which are good, wrong, written twice, already here
         ("POST", ["codes"]) => ok(codes(app, r.json()?["testo"].as_str().unwrap_or(""))?),

@@ -169,7 +169,38 @@ fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
     }.unwrap()
 }
 
+/// A command written in a terminal is answered there, without a window.
+fn terminal(args: &[String]) -> i32 {
+    // on Windows a program with a window has no terminal of its own: it takes the one it was called from
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" { fn AttachConsole(process: u32) -> i32; }
+        unsafe { AttachConsole(u32::MAX); }
+    }
+    use pinakes_core::cli;
+    use std::io::Write;
+    let first = args.first().map(String::as_str).unwrap_or("");
+    if first == "--version" { println!("{}", env!("CARGO_PKG_VERSION")); return 0; }
+    if first != "search" && first != "add" && first != "export" { print!("{}", cli::HELP); return 0; }
+    let Some(dir) = cli::folder(ID).filter(|d| d.join("biblioteca.db").is_file()) else { eprintln!("There is no library yet: open Pinakes Desktop once, or set PINAKES_DATA_DIR."); return 1 };
+    let mut lang = String::new();
+    let done = App::open(&dir).and_then(|app| {
+        if let Reply::Json(_, s) = app.handle(Req::new("GET", "/api/settings", vec![])) { lang = s["lingua"].as_str().unwrap_or("").into(); }
+        cli::run(&app, args)
+    });
+    match done {
+        // who reads may have gone away: head, for example
+        Ok(b) => { let _ = std::io::stdout().write_all(&b); 0 }
+        Err(e) => { eprintln!("{}", say(&lang, &e.msg)); 1 }
+    }
+}
+/// As in tauri.conf.json: the folder of the data has this name.
+const ID: &str = "it.fabiodalez.pinakes.desktop";
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if pinakes_core::cli::meant(&args) { std::process::exit(terminal(&args)); }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {

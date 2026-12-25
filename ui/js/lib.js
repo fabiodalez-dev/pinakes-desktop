@@ -174,6 +174,8 @@ export function toast(msg, bad, action) {
   $('#toasts').append(el);
 }
 // a field filled in wrong is no fault of the program
+/** Text to be pasted elsewhere: from the element that shows it, where the window gives no clipboard. */
+export async function copy(el, said) { try { await navigator.clipboard.writeText(el.textContent); } catch { getSelection().selectAllChildren(el); document.execCommand('copy'); } toast(said); }
 export const fail = e => { if (!e.data?.field) console.error(e); toast(e.message || String(e), true); };
 
 /** Opens a dialog with a form. `submit` receives the values; an error it throws stays in the dialog. */

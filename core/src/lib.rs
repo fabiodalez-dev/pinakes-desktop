@@ -19,6 +19,8 @@ pub mod europeana;
 pub mod exchange;
 pub mod history;
 pub mod exemplars;
+mod api;
+pub mod cli;
 pub mod home;
 pub mod isbn;
 pub mod items;
