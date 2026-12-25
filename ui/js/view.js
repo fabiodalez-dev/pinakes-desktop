@@ -1,5 +1,5 @@
 // One item to look at: nothing here changes anything. What changes it is in the other area, behind the switch.
-import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
+import { $, $$, arrow, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
 import { go, render } from './app.js';
 import { lendDialog } from './rest.js';
 import { length, shelfGrid, special, track } from './books.js';
@@ -80,7 +80,7 @@ export async function view(el, m) {
 }
 /** The arrows of the keyboard turn the page, as the ones on the screen do. */
 document.addEventListener('keydown', e => {
-  const way = { ArrowLeft: 'su', ArrowRight: 'giu' }[e.key];
+  const way = { [-1]: 'su', 1: 'giu' }[arrow(e)];
   if (!way || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !location.hash.startsWith('#/scheda/') || e.target.closest?.('input') || $('dialog[open]')) return;
   const a = $(`[data-passo="${way}"]`);
   if (a) { e.preventDefault(); go(a.getAttribute('href').slice(1)); }

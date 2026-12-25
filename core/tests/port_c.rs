@@ -841,8 +841,11 @@ fn ninety_days_across_the_year() {
 // multilang-install-i18n: the genres of a new library are in the language chosen first
 #[test]
 fn a_new_library_has_genres_in_its_language() {
-    for (l, want) in [("it", ["Prosa", "Poesia", "Teatro", "Narrativa", "Divulgativa"]), ("en", ["Prose", "Poetry", "Theatre", "Narrative", "Non-fiction"]), ("de", ["Prosa", "Lyrik", "Theater", "Erzählung", "Sachbuch"]), ("fr", ["Prose", "Poésie", "Théâtre", "Récit", "Essai"]), ("da", ["Prosa", "Poesi", "Teater", "Skønlitteratur", "Faglitteratur"])] {
+    for (l, want) in [("it", ["Prosa", "Poesia", "Teatro", "Narrativa", "Divulgativa"]), ("en", ["Prose", "Poetry", "Theatre", "Narrative", "Non-fiction"]), ("de", ["Prosa", "Lyrik", "Theater", "Erzählung", "Sachbuch"]), ("fr", ["Prose", "Poésie", "Théâtre", "Récit", "Essai"]), ("da", ["Prosa", "Poesi", "Teater", "Skønlitteratur", "Faglitteratur"]), ("es", ["Prosa", "Poesía", "Teatro", "Narrativa", "Divulgativa"]), ("ca", ["Prosa", "Poesia", "Teatre", "Narrativa", "Divulgativa"])] {
         let x = web(l, vec![]);
         for (i, n) in want.iter().enumerate() { assert_eq!(x.get(&format!("/api/genres/{}", i + 1))["nome"], *n, "{l}"); }
+        // and so are the groups that can be added, and the page made to be printed
+        let comics = x.get("/api/genres/groups")["items"].as_array().unwrap().iter().find(|g| g["id"] == "fumetti").unwrap()["nome"].clone();
+        assert_eq!(comics, match l { "it" => "Fumetti", "en" => "Comics", "fr" => "Bandes dessinées", "de" => "Comics", "da" => "Tegneserier", "es" => "Cómics", _ => "Còmics" });
     }
 }

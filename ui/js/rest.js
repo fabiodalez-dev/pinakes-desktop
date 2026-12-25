@@ -1,4 +1,4 @@
-import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, get, h, icon, inside, kindName, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, get, h, icon, inside, kindName, LANGS, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, suggest, sure, t, toast, today, upload, values } from './lib.js';
 import { tagForm, tagName } from './mine.js';
 import { join } from './names.js';
 import { genreTabs } from './genres.js';
@@ -282,7 +282,7 @@ function lookBox(el, s) {
 export async function settings(el) {
   const s = await get('/settings');
   put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><section id="aspetto"></section><form class="blocco" novalidate>
-    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
+    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: LANGS })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
         ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token è il primo servizio interrogato.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}

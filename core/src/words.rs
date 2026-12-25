@@ -3,16 +3,30 @@ use crate::{db, Res};
 use rusqlite::Connection;
 use std::collections::HashMap;
 
+/// The languages of the program, by their own names. The interface has the same list in `lib.js`, and a file for each in `ui/i18n`.
+pub const LANGS: [&str; 7] = ["it", "en", "fr", "de", "es", "ca", "da"];
+/// The sentences in a language: what is not in the file stays in Italian, the language they are written in.
+pub fn sheet(lang: &str) -> &'static str {
+    match lang {
+        "en" => include_str!("../../ui/i18n/en.json"), "fr" => include_str!("../../ui/i18n/fr.json"), "de" => include_str!("../../ui/i18n/de.json"),
+        "es" => include_str!("../../ui/i18n/es.json"), "ca" => include_str!("../../ui/i18n/ca.json"), "da" => include_str!("../../ui/i18n/da.json"), _ => "{}",
+    }
+}
+
 pub struct Words { pub lang: String, all: HashMap<String, String> }
 
 impl Words {
     pub fn of(c: &Connection) -> Res<Self> {
         let lang = db::setting(c, "lingua")?.unwrap_or_else(|| "it".into());
-        let all = match lang.as_str() { "en" => include_str!("../../ui/i18n/en.json"), "fr" => include_str!("../../ui/i18n/fr.json"), "de" => include_str!("../../ui/i18n/de.json"), "da" => include_str!("../../ui/i18n/da.json"), _ => "{}" };
-        Ok(Words { all: serde_json::from_str(all)?, lang })
+        Ok(Words { all: serde_json::from_str(sheet(&lang))?, lang })
     }
     /// The Italian word in the language of the interface. `e2e/i18n.test.mjs` looks for `say(…)`.
-    pub fn say(&self, it: &str) -> String { self.all.get(it).cloned().unwrap_or_else(|| it.into()) }
+    pub fn say(&self, it: &str) -> String { self.all.get(it).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| it.into()) }
+    /// The language of a page made here, and the side it is read from.
+    pub fn html(&self) -> String {
+        let right = ["ar", "he", "fa", "ur", "yi", "ps", "sd", "ug", "dv", "ckb"].contains(&self.lang.split('-').next().unwrap_or(""));
+        format!("lang=\"{}\"{}", html_escape::encode_quoted_attribute(&self.lang), if right { " dir=\"rtl\"" } else { "" })
+    }
     pub fn money(&self, n: f64) -> String {
         let (thousand, cent) = match self.lang.as_str() { "en" => (",", "."), "fr" => ("\u{a0}", ","), _ => (".", ",") };
         let s = format!("{:.2}", n.abs());
@@ -24,6 +38,6 @@ impl Words {
     /// A day as it is written here; what is not a whole date stays as it is.
     pub fn day(&self, d: &str) -> String {
         let p: Vec<&str> = d.split('-').collect();
-        match (&p[..], self.lang.as_str()) { ([y, m, d], "it" | "fr") => format!("{d}/{m}/{y}"), ([y, m, d], "de" | "da") => format!("{d}.{m}.{y}"), _ => d.into() }
+        match (&p[..], self.lang.as_str()) { ([y, m, d], "it" | "fr" | "es" | "ca") => format!("{d}/{m}/{y}"), ([y, m, d], "de" | "da") => format!("{d}.{m}.{y}"), _ => d.into() }
     }
 }

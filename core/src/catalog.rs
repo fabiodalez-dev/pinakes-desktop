@@ -1045,7 +1045,7 @@ pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
 /// The genres Pinakes installs are the ones of literature. These are the others, group by group: names in the
 /// languages of the program, the first one being the name of the group.
 fn genre_more() -> Res<serde_json::Map<String, Value>> { Ok(serde_json::from_str(include_str!("../data/genres_more.json"))?) }
-fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da"].iter().position(|x| *x == l).unwrap_or(1) }
+fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da", "es", "ca"].iter().position(|x| *x == l).unwrap_or(1) }
 fn genre_named(c: &Connection, name: &str, parent: Option<i64>) -> Res<Option<i64>> {
     let l = rows(c, "SELECT id, nome FROM generi WHERE parent_id IS ?", &[parent.map(Sql::Integer).unwrap_or(Sql::Null)])?;
     Ok(l.iter().find(|x| x["nome"].as_str().unwrap_or("").to_lowercase() == name.to_lowercase()).and_then(|x| x["id"].as_i64()))

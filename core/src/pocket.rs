@@ -33,13 +33,13 @@ pub fn page(app: &App) -> Res<Reply> {
         "lost": w.say("Questo programma non conserva l’elenco: copialo prima di chiudere la pagina."), "clear": w.say("Svuotare l’elenco?"),
         "home": if home::is_open(app) { json!(home::place(app)) } else { Value::Null },
     });
-    let out = format!("<!doctype html>\n<html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\">\
+    let out = format!("<!doctype html>\n<html {lang}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">\
 <title>{name}</title>\n<style>{css}</style></head><body>\n<header><h1>{name}</h1><p>{when}</p>\
 <div id=\"cerca\" hidden><input type=\"search\" aria-label=\"{search}\" placeholder=\"{search}\" autocomplete=\"off\"><p role=\"status\" id=\"n\"></p><button type=\"button\" id=\"piu\" hidden></button></div></header><main>\n\
 <section id=\"trovati\" hidden><h2>{found}</h2><p id=\"persi\" hidden></p><ul></ul><p><a id=\"casa\" hidden>{bring}</a> <button type=\"button\" id=\"copia\">{copy}</button> <button type=\"button\" id=\"svuota\">{clear}</button></p><p>{how}</p></section>\n\
 <ul id=\"tutti\">\n{list}</ul></main>\n<script type=\"application/json\" id=\"parole\">{words}</script>\n<script>{js}</script></body></html>\n",
-        lang = e(&w.lang), name = e(&name), css = include_str!("pocket.css"), js = include_str!("pocket.js"),
+        lang = w.html(), name = e(&name), css = include_str!("pocket.css"), js = include_str!("pocket.js"),
         when = e(&w.say("Copia del {d}. Titoli: {n}.").replace("{d}", &w.day(&catalog::today())).replace("{n}", &items.len().to_string())),
         search = e(&w.say("Titolo, autore o ISBN")), found = e(&w.say("Da portare a casa")), bring = e(&w.say("Apri la biblioteca con questo elenco")), copy = e(&w.say("Copia l’elenco")), clear = e(&w.say("Svuota")),
         how = e(&w.say("Il collegamento funziona dalla rete di casa, con il programma aperto. L’elenco copiato si incolla nella pagina «In tasca» della biblioteca.")),

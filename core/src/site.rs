@@ -70,10 +70,10 @@ fn s<'a>(b: &'a Value, k: &str) -> &'a str { b[k].as_str().unwrap_or("") }
 
 impl Page<'_> {
     fn whole(&self, title: &str, up: &str, body: &str, js: &str) -> String {
-        format!("<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\">\
+        format!("<!doctype html>\n<html {}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src {}; img-src 'self' file:; base-uri 'none'; form-action 'none'\">{}<meta name=\"referrer\" content=\"no-referrer\">\
 <title>{}</title>\n<style>{}</style></head><body>\n{up}{body}\n<footer><p>{}</p></footer>{}</body></html>\n",
-            e(&self.w.lang), if js.is_empty() { "'none'" } else { "'unsafe-inline'" }, if self.o["nascosta"] == true { "<meta name=\"robots\" content=\"noindex\">" } else { "" },
+            self.w.html(), if js.is_empty() { "'none'" } else { "'unsafe-inline'" }, if self.o["nascosta"] == true { "<meta name=\"robots\" content=\"noindex\">" } else { "" },
             e(title), include_str!("site.css"), e(&self.w.say("Fatta con Pinakes Desktop. Aggiornata il {d}.").replace("{d}", &self.w.day(&self.day))),
             if js.is_empty() { String::new() } else { format!("<script>{js}</script>") })
     }

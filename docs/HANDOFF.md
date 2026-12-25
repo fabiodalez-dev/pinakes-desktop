@@ -79,7 +79,7 @@ node tools/screenshots.js /tmp
 ### How changes are made here
 
 - For a defect: first a test that fails because of it, then the correction.
-- A new text of the interface is written in Italian in the code and translated in `ui/i18n/{en,fr,de,da}.json`. `e2e/i18n.test.mjs` fails when one is missing.
+- A new text of the interface is written in Italian in the code and translated in every file of `ui/i18n`. `e2e/i18n.test.mjs` fails when one is missing, `tools/translations.mjs` says which: see `docs/TRANSLATING.md`.
 - The look is that of Pinakes. New pages use the classes already in `ui/app.css`.
 - A new catalogue answer goes in `core/tests/fixtures`, so the tests never need the network.
 - Commits, release notes and documents are in English, in the first person singular, and signed by the owner only.

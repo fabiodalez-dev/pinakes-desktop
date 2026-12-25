@@ -60,11 +60,11 @@ fn head(b: &Book) -> String { format!("{} · {}", b.w.day(&catalog::today()), b.
 pub fn page(app: &App, r: &Req) -> Res<Reply> {
     let b = { let c = app.db(); gather(&c, r, false)? };
     let e = |s: &str| html_escape::encode_quoted_attribute(s).into_owned();
-    let mut out = format!("<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+    let mut out = format!("<!doctype html>\n<html {}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\"><title>{t}</title>\n<style>\
         body{{font:16px/1.45 Georgia,serif;color:#1a1a1a;background:#fff;max-width:46rem;margin:2rem auto;padding:0 1rem}}h1{{margin:0}}h2{{font-size:1.15rem;margin:2rem 0 .5rem;border-bottom:1px solid #999;break-after:avoid}}\
         ul{{list-style:none;margin:0;padding:0}}li{{display:flex;gap:.8rem;margin:.6rem 0;break-inside:avoid}}img{{width:3.2rem;height:auto;align-self:flex-start}}p{{margin:0}}small{{color:#555}}@media print{{body{{margin:0;max-width:none;font-size:11pt}}}}</style></head>\n<body><h1>{t}</h1><p>{h}</p>\n",
-        e(&b.w.lang), t = e(&b.title), h = e(&head(&b)));
+        b.w.html(), t = e(&b.title), h = e(&head(&b)));
     for g in &b.groups {
         out += &format!("<section><h2>{}</h2><ul>\n", e(&g.name));
         for i in &g.items {

@@ -400,7 +400,7 @@ fn dewey_codes() {
     for (c, n) in [("823.91409", 8), ("973.0496073", 10), ("616.8588200", 10), ("599.93", 5), ("800", 1), ("810", 2), ("813", 3), ("813.123456789012", 15)] { assert_eq!((dewey::is_valid(c), dewey::level(c)), (true, Some(n)), "{c}"); }
     for c in ["82", "823.", "823.a1", "1234", "823.1234567890123", "", "8a3", " 823"] { assert!(!dewey::is_valid(c), "{c:?}"); }
     assert_eq!((dewey::parent("973.0496073").as_deref(), dewey::parent("823.9").as_deref()), (Some("973.049607"), Some("823")));
-    for loc in ["it", "en", "fr", "de", "da"] {
+    for loc in pinakes_core::words::LANGS {
         let e = dewey::entries(loc);
         let all: std::collections::HashSet<&str> = e.iter().map(|e| e.code.as_ref()).collect();
         assert!(all.len() > 900 && all.len() == e.len(), "{loc}: {} codes, {} rows", all.len(), e.len());

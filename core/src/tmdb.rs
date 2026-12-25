@@ -20,7 +20,7 @@ fn ask(web: &dyn Fetch, path: &str, key: &str) -> Result<Option<Value>, String> 
 }
 /// Language and country of the answers, from the language of the interface.
 fn tongue(l: &str) -> (&'static str, &'static str) {
-    match l { "en" => ("en-US", "US"), "fr" => ("fr-FR", "FR"), "de" => ("de-DE", "DE"), "da" => ("da-DK", "DK"), _ => ("it-IT", "IT") }
+    match l { "en" => ("en-US", "US"), "fr" => ("fr-FR", "FR"), "de" => ("de-DE", "DE"), "da" => ("da-DK", "DK"), "es" => ("es-ES", "ES"), "ca" => ("ca-ES", "ES"), _ => ("it-IT", "IT") }
 }
 
 pub fn state(web: &dyn Fetch, key: &str) -> &'static str {

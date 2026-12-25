@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
@@ -300,7 +300,6 @@ export async function render() {
 }
 export const go = p => { if (location.hash === '#' + p) render(); else location.hash = p; };
 
-const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']];
 /** On a phone at home the first thing is the door: the code in the address opens it, or the password does. */
 async function letIn() {
   const code = location.hash.match(/^#\/entra\/(\w+)$/)?.[1];

@@ -54,7 +54,7 @@ pub mod tags;
 pub mod attachments;
 mod comicvine;
 pub mod whole;
-mod words;
+pub mod words;
 mod print;
 pub mod markdown;
 pub mod diary;

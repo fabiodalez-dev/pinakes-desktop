@@ -41,7 +41,7 @@ There is no server, no account and no database to install. The application goes 
 - **On paper.** A PDF catalogue by author, place or genre, and an inventory with the values for an insurer.
 - **Open formats.** The whole library as [JSON](docs/json.md), there and back; a page to read or print; [Markdown notes](docs/markdown.md) for Obsidian, where what you add stays.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match. A slip of the fingers is forgiven: the nearest titles and authors are offered, apart from the results.
-- **In five languages:** Italian, English, French, German and Danish.
+- **In seven languages:** Italian, English, French, German, Spanish, Catalan and Danish. [How to add one](docs/TRANSLATING.md), also from right to left.
 
 ## Moving to Pinakes on the web
 

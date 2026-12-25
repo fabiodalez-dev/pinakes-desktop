@@ -21,7 +21,6 @@ fn look_ok(k: &str, v: &str) -> bool {
         _ => true,
     }
 }
-const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
     Ok(Reply::Json(200, v))
@@ -785,7 +784,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| {
                 for (k, v) in b.as_object().into_iter().flatten().filter(|(k, _)| SETTINGS.contains(&k.as_str())) {
                     let v = v.as_str().map(crate::text::trim).unwrap_or("");
-                    if k == "lingua" && !LOCALES.contains(&v) || !look_ok(k, v) {
+                    if k == "lingua" && !crate::words::LANGS.contains(&v) || !look_ok(k, v) {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {

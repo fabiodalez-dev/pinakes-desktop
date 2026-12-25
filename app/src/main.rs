@@ -262,14 +262,7 @@ fn ready(app: &tauri::AppHandle, lib: App) {
 
 /// The words of the interface, for the messages shown before it.
 fn say(lang: &str, s: &str) -> String {
-    let all = match lang {
-        "en" => include_str!("../../ui/i18n/en.json"),
-        "fr" => include_str!("../../ui/i18n/fr.json"),
-        "de" => include_str!("../../ui/i18n/de.json"),
-        "da" => include_str!("../../ui/i18n/da.json"),
-        _ => "{}",
-    };
-    serde_json::from_str::<Value>(all).ok().and_then(|v| v[s].as_str().map(String::from)).unwrap_or(s.into())
+    serde_json::from_str::<Value>(pinakes_core::words::sheet(lang)).ok().and_then(|v| v[s].as_str().map(String::from)).unwrap_or(s.into())
 }
 
 /// Without its library the window has nothing to show. A damaged one can be put back from its last copy;
@@ -385,7 +378,7 @@ mod tests {
 
     #[test]
     fn the_first_words_are_in_every_language() {
-        for l in ["en", "fr", "de", "da"] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
+        for l in &pinakes_core::words::LANGS[1..] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
         assert_eq!(say("it", "Ripristina"), "Ripristina");
     }
 }

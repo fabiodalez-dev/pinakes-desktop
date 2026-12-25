@@ -260,6 +260,8 @@ fn words(c: &Connection) -> Res<[&'static str; 14]> {
         Some("en") => ["Due back", "Wanted", "To give back", "Loan receipt", "Lent to", "Out on", "Back by", "Returned on", "Copy", "Condition", "Notes", "Signature of the borrower", "Signature of the lender", "%-d %b %Y"],
         Some("fr") => ["Retour prévu", "Réservé", "À rendre", "Reçu de prêt", "Prêté à", "Sorti le", "Retour avant le", "Rendu le", "Exemplaire", "État", "Notes", "Signature de l’emprunteur", "Signature du prêteur", "%d/%m/%Y"],
         Some("de") => ["Rückgabe fällig", "Vorgemerkt", "Zurückzugeben", "Leihschein", "Verliehen an", "Verliehen am", "Rückgabe bis", "Zurückgegeben am", "Exemplar", "Zustand", "Notizen", "Unterschrift des Entleihers", "Unterschrift des Verleihers", "%d.%m.%Y"],
+        Some("es") => ["Vence", "Reservado", "Por devolver", "Recibo de préstamo", "Prestado a", "Salió el", "Devolución antes del", "Devuelto el", "Ejemplar", "Estado", "Notas", "Firma de quien recibe", "Firma de quien presta", "%d/%m/%Y"],
+        Some("ca") => ["Venç", "Reservat", "Per tornar", "Rebut de préstec", "Prestat a", "Sortit el", "Devolució abans del", "Tornat el", "Exemplar", "Estat", "Notes", "Signatura de qui rep", "Signatura de qui presta", "%d/%m/%Y"],
         Some("da") => ["Skal tilbage", "Reserveret", "Skal afleveres", "Lånekvittering", "Udlånt til", "Udlånt den", "Tilbage senest", "Afleveret den", "Eksemplar", "Stand", "Noter", "Låntagers underskrift", "Udlåners underskrift", "%d.%m.%Y"],
         _ => ["Scadenza", "Prenotato", "Da restituire", "Ricevuta di prestito", "Prestato a", "Uscito il", "Rientro entro il", "Restituito il", "Copia", "Condizioni", "Note", "Firma di chi prende", "Firma di chi presta", "%d/%m/%Y"],
     })

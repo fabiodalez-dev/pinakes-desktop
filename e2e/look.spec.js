@@ -155,3 +155,32 @@ test('on a narrow window the rows of a table are whole, with their buttons and t
   await app.open('/scaffali'); await app.locator(`tr[data-id="${s.id}"]`).getByRole('button').last().click();
   await expect(app.locator('dialog[open]')).toBeVisible();
 });
+
+// no language of the program goes that way yet: the page gets one that does, and the English sentences
+test('a language written from right to left turns the page, its arrows and its keys', async ({ app, lib }) => {
+  const ids = []; for (const titolo of ['Uno', 'Due', 'Tre']) ids.push((await lib.api('POST', '/books', { titolo, collana: 'Girata' })).id);
+  await app.route('**/api/settings', async r => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...await a.json(), lingua: 'ar' } }); });
+  await app.route('**/i18n/ar.json', async r => r.fulfill({ json: await (await fetch(`${lib.url}i18n/en.json`)).json() }));
+  await app.setViewportSize({ width: 1280, height: 800 });
+  await app.open('/libri');
+  await expect(app.locator('html')).toHaveAttribute('dir', 'rtl');
+  const box = async s => app.locator(s).first().boundingBox();
+  expect((await box('#side')).x, 'the menu is on the right').toBeGreaterThan((await box('main')).x);
+  await app.open('/catalogo'); await app.locator(`#main a[href="#/scheda/${ids[1]}"]`).last().click();
+  const [back, on] = [await box('[data-passo=su]'), await box('[data-passo=giu]')];
+  expect(back.x, 'what comes before is on the right').toBeGreaterThan(on.x);
+  const next = await app.locator('[data-passo=giu]').getAttribute('href');
+  await app.keyboard.press('ArrowLeft');
+  await expect(app).toHaveURL(new RegExp(next.split('?')[0].slice(1) + '(\\?|$)'));
+  await app.setViewportSize({ width: 420, height: 800 });
+  for (const p of ['/', '/catalogo', '/libri', '/scheda/' + ids[0], '/libro/' + ids[0], '/prestiti', '/archivio/generi', '/statistiche', '/impostazioni']) {
+    await app.open(p);
+    expect(await app.evaluate(() => [document.documentElement.scrollWidth, ...[...document.querySelectorAll('main h1,main button,main input,main select')].filter(e => e.offsetParent && !e.closest('.giostra,.tabw,.sr,details:not([open])') && !e.matches('.sr')).filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -1 || r.right > innerWidth + 1); }).map(e => e.outerHTML.slice(0, 90))]), p).toEqual([420]);
+  }
+  // a box of choices opens inside the window, whichever side it is on
+  await app.open('/catalogo');
+  for (const d of await app.locator('.tendina:visible').all()) {
+    await d.locator('summary').click();
+    await expect.poll(async () => { const r = await d.locator('summary + div').boundingBox(); return r.x >= 0 && r.x + r.width <= 420; }).toBe(true);
+  }
+});

@@ -20,12 +20,19 @@ export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 
 let words = {};
 export let locale = 'it';
+export const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['es', 'Español'], ['ca', 'Català'], ['da', 'Dansk']];
+/** The languages written from right to left: the page turns with them. */
+const RTL = ['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'sd', 'ug', 'dv', 'ckb'];
+export const rtl = () => document.documentElement.dir === 'rtl';
+/** -1 for the arrow that goes back, 1 for the one that goes on: they change place in a page that turns. */
+export const arrow = e => ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 0) * (rtl() ? -1 : 1);
 export async function setLocale(l) {
   locale = l;
   words = l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json();
   document.documentElement.lang = l;
+  document.documentElement.dir = RTL.includes(l.split('-')[0]) ? 'rtl' : 'ltr';
 }
-export const t = (s, p) => (words[s] ?? s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
+export const t = (s, p) => (words[s] || s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
 export const day = s => s ? new Date(s.slice(0, 10) + 'T12:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 export const moment = s => new Date(s).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 export const money = n => n == null ? '' : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -103,13 +110,15 @@ export function waitFocus(where) {
   const old = $(where), at = old?.selectionStart; let n = 0;
   const i = setInterval(() => { const x = $(where); if (x && x !== old) { clearInterval(i); x.focus({ preventScroll: true }); if (at != null) x.setSelectionRange(at, at); } else if (++n > 60) clearInterval(i); }, 20);
 }
-export const icon = n => new Html(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
+// the drawings that point to a side
+const SIDE = ['giu', 'su', 'esci'];
+export const icon = n => new Html(`<svg class="i${SIDE.includes(n) ? ' lato' : ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`);
 const STAR = new Html('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.500 2.900 6.200 6.700.8-5 4.600 1.300 6.700L12 17.500l-5.900 3.300 1.300-6.700-5-4.600 6.700-.8z"/></svg>');
 /** The stars to press: the left half of one gives half of it, and so does the last button, for who has no mouse. */
 export const stars = n => h`<div class="stelle" role="group" aria-label="${t('Valutazione')}">${[1, 2, 3, 4, 5].map(i => h`<button type="button" data-voto="${i}" class="${i <= n ? 'on' : i - 0.5 === n ? 'mezza' : ''}" aria-pressed="${String(i === n)}" aria-label="${t('{n} su 5', { n: i })}">${STAR}${i - 0.5 === n ? STAR : ''}</button>`)}<button type="button" data-mezza aria-pressed="${String(n % 1 > 0)}" aria-label="${t('Mezza stella in meno')}" title="${t('Mezza stella in meno')}">½</button></div>`;
 /** Hands `give` the vote pressed; the one already given is taken away. */
 export const wireStars = (el, now, give) => {
-  $$('[data-voto]', el).forEach(b => b.onclick = e => { const r = b.getBoundingClientRect(), n = +b.dataset.voto - (e.detail && e.clientX - r.left < r.width * 0.45 ? 0.5 : 0); give(n === now ? null : n); });
+  $$('[data-voto]', el).forEach(b => b.onclick = e => { const r = b.getBoundingClientRect(), n = +b.dataset.voto - (e.detail && (rtl() ? r.right - e.clientX : e.clientX - r.left) < r.width * 0.45 ? 0.5 : 0); give(n === now ? null : n); });
   $$('[data-mezza]', el).forEach(b => b.onclick = () => give(!now ? 0.5 : now % 1 ? now + 0.5 : now - 0.5));
 };
 export const HALVES = [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5];
