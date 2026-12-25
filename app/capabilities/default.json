@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window may only call the library itself",
+  "description": "The main window may only call the library itself, and print a page",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:webview:allow-print"]
 }
