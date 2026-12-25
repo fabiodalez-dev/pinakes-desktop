@@ -178,7 +178,7 @@ pub fn import(app: &App, bytes: &[u8], run: bool) -> Res<Value> {
         }
     }
     let count = |c: &Connection, sql: &str| -> Res<i64> { Ok(c.query_row(sql, [], |r| r.get(0))?) };
-    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)")? == 0;
+    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli) + (SELECT count(*) FROM presi)")? == 0;
     let done = if empty { fill(app, &src, &mut pics, run) } else { join(app, &src, &mut pics, run) };
     if done.is_err() { pics.wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
     let mut r = done?;

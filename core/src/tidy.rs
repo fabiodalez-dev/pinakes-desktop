@@ -108,6 +108,8 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     for o in &others {
         let id = o["id"].as_i64();
         for t in ["prestiti", "letture", "sedute", "appunti", "foto", "allegati"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        // who waited for both waits once
+        c.execute("UPDATE OR IGNORE prenotazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;
         // the votes are of the film: they follow it only when both are the same one
         if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
             c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;

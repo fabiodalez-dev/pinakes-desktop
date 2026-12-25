@@ -267,7 +267,7 @@ test('dates and page language follow the interface', async ({ app, lib }) => {
     await expect(app.locator('html')).toHaveAttribute('lang', l);
     // the day the loan went out, written as that language writes it
     const d = await app.evaluate(l => ['short', 'medium', 'long'].map(dateStyle => new Intl.DateTimeFormat(l, { dateStyle }).format(new Date(2026, 0, 1))).concat(new Intl.DateTimeFormat(l).format(new Date(2026, 0, 1)), new Intl.DateTimeFormat(l, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(2026, 0, 1))), l);
-    const cell = await app.locator('tbody tr td').nth(2).innerText();
+    const cell = await app.locator('tbody tr td').nth(3).innerText();
     expect(d, l).toContain(cell);
   }
 });

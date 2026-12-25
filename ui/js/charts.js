@@ -8,21 +8,21 @@ const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
 const ceiling = n => { const p = 10 ** Math.floor(Math.log10(Math.max(n, 2))); return [2, 4, 6, 10].map(k => k * p).find(k => k >= n); };
 /** The words for who does not see the drawing: what it is, how much in all, where the most is. */
 const spoken = (name, cells) => { const top = cells.reduce((a, b) => b[1] > a[1] ? b : a, ['', 0]); return `${name}. ${t('In tutto {n}; il massimo è {m}, {q}.', { n: count(cells.reduce((a, b) => a + b[1], 0)), m: count(top[1]), q: top[0] })}`; };
-const frame = (name, words, W, H, body, head, rows) => h`<figure class="grafico" data-nome="${name}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${words}">${body}</svg>
-  <figcaption><details><summary>${t('Numeri in tabella')}</summary><div class="tabw" tabindex="0" role="group" aria-label="${name}"><table class="tab"><caption class="sr">${name}</caption><thead><tr>${head.map(x => h`<th scope="col">${x}</th>`)}</tr></thead><tbody>${rows.map(([a, ...r]) => h`<tr><th scope="row">${a}</th>${r.map(x => h`<td class="num">${typeof x === 'number' ? count(x) : x}</td>`)}</tr>`)}</tbody></table></div></details>
+const frame = (name, words, W, H, body, head, rows, links) => h`<figure class="grafico" data-nome="${name}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${words}">${body}</svg>
+  <figcaption><details><summary>${t('Numeri in tabella')}</summary><div class="tabw" tabindex="0" role="group" aria-label="${name}"><table class="tab"><caption class="sr">${name}</caption><thead><tr>${head.map(x => h`<th scope="col">${x}</th>`)}</tr></thead><tbody>${rows.map(([a, ...r], i) => h`<tr><th scope="row">${links?.[i] ? h`<a href="${links[i]}">${a}</a>` : a}</th>${r.map(x => h`<td class="num">${typeof x === 'number' ? count(x) : x}</td>`)}</tr>`)}</tbody></table></div></details>
   <button type="button" class="link" data-disegno>${t('Salva l’immagine')}<span class="sr">: ${name}</span></button></figcaption></figure>`;
 
-/** Columns. `series` is a list of [name, numbers]: the second one is striped, not only of another colour. */
-export function bars(name, first, labels, series, tips = labels) {
+/** Columns. `series` is a list of [name, numbers]: the second one is striped, not only of another colour. `links`: where each column leads, from the drawing with the mouse and from the table with the keyboard. */
+export function bars(name, first, labels, series, tips = labels, links) {
   const W = wide(), H = 230, L = 40, T = series.length > 1 ? 30 : 14, B = 26, id = `g${++seq}`;
   const top = ceiling(Math.max(...series.flatMap(s => s[1]))), step = (W - L) / labels.length, w = Math.min(34, step * 0.78 / series.length), y = n => H - B - n / top * (H - B - T);
   const every = Math.ceil(labels.length * (Math.max(...labels.map(l => String(l).length)) * 7 + 8) / (W - L)), few = w > 14;
   const body = h`<defs><pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="fondo" width="6" height="6"/><rect class="riga" width="3" height="6"/></pattern></defs>
     ${[0, top / 2, top].map(n => h`<line x1="${L}" x2="${W}" y1="${y(n)}" y2="${y(n)}"/><text x="${L - 8}" y="${y(n) + 4}" text-anchor="end">${count(n)}</text>`)}
     ${series.length > 1 ? series.map(([s], k) => h`<rect class="s${k}" ${k ? h`fill="url(#${id})"` : ''} x="${L + k * 130}" y="2" width="14" height="14"/><text x="${L + 20 + k * 130}" y="14">${s}</text>`) : ''}
-    ${labels.map((l, i) => { const x = L + step * i + (step - w * series.length) / 2; return h`${series.map(([s, v], k) => v[i] ? h`<rect class="s${k}" ${k ? h`fill="url(#${id})"` : ''} x="${(x + w * k).toFixed(1)}" y="${y(v[i]).toFixed(1)}" width="${(w - 1).toFixed(1)}" height="${(H - B - y(v[i])).toFixed(1)}"><title>${tips[i]}, ${s}: ${count(v[i])}</title></rect>${few ? h`<text class="n" x="${(x + w * (k + 0.5)).toFixed(1)}" y="${(y(v[i]) - 4).toFixed(1)}" text-anchor="middle">${count(v[i])}</text>` : ''}` : '')}${i % every ? '' : h`<text x="${(L + step * (i + 0.5)).toFixed(1)}" y="${H - 8}" text-anchor="middle">${l}</text>`}`; })}`;
+    ${labels.map((l, i) => { const x = L + step * i + (step - w * series.length) / 2; return h`${series.map(([s, v], k) => v[i] ? h`<rect class="s${k}" ${k ? h`fill="url(#${id})"` : ''} ${links?.[i] ? h`data-vai="${links[i]}"` : ''} x="${(x + w * k).toFixed(1)}" y="${y(v[i]).toFixed(1)}" width="${(w - 1).toFixed(1)}" height="${(H - B - y(v[i])).toFixed(1)}"><title>${tips[i]}, ${s}: ${count(v[i])}</title></rect>${few ? h`<text class="n" x="${(x + w * (k + 0.5)).toFixed(1)}" y="${(y(v[i]) - 4).toFixed(1)}" text-anchor="middle">${count(v[i])}</text>` : ''}` : '')}${i % every ? '' : h`<text x="${(L + step * (i + 0.5)).toFixed(1)}" y="${H - 8}" text-anchor="middle">${l}</text>`}`; })}`;
   const cells = labels.flatMap((_, i) => series.map(([s, v]) => [series.length > 1 ? `${tips[i]}, ${s}` : tips[i], v[i]]));
-  return frame(name, spoken(name, cells), W, H, body, [first, ...series.map(s => s[0])], labels.map((_, i) => [tips[i], ...series.map(s => s[1][i])]));
+  return frame(name, spoken(name, cells), W, H, body, [first, ...series.map(s => s[0])], labels.map((_, i) => [tips[i], ...series.map(s => s[1][i])]), links);
 }
 
 /** A grid of dots, each as large as its number, which is written in it. `rows` is a list of [name, numbers]. */
@@ -48,7 +48,7 @@ async function picture(fig) {
   k.getContext('2d').drawImage(img, 0, 0);
   return new Promise(ok => k.toBlob(ok, 'image/png'));
 }
-export const wireCharts = el => $$('[data-disegno]', el).forEach(b => b.onclick = async () => {
+export const wireCharts = el => { $$('[data-vai]', el).forEach(r => { r.onclick = () => { location.hash = r.dataset.vai; }; }); $$('[data-disegno]', el).forEach(b => b.onclick = async () => {
   const fig = b.closest('figure');
   try { if (await savePicture(await picture(fig), fig.dataset.nome)) toast(t('Immagine salvata.')); } catch (e) { fail(e); }
-});
+}); };

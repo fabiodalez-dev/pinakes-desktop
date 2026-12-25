@@ -1,4 +1,4 @@
-import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, get, h, icon, inside, kindName, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, get, h, icon, kindName, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, suggest, sure, t, toast, today, upload, values } from './lib.js';
 import { tagForm, tagName } from './mine.js';
 import { join } from './names.js';
 import { genreTabs } from './genres.js';
@@ -8,13 +8,17 @@ import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './service
 import { complete, exportDialog, length, shelfGrid, UNDER } from './books.js';
 import { bars, dots, wireCharts } from './charts.js';
 import { copyChoice } from './exemplars.js';
+import { comeBack, remindDialog, renewDialog } from './loans.js';
+import { tabs } from './figures.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
 // ---- loans -----------------------------------------------------------------
-const status = l => l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`;
+export const status = l => l.data_restituzione ? h`<span class="stato letto">${t('Restituito il {d}', { d: day(l.data_restituzione) })}</span>` : l.scaduto ? h`<span class="stato scaduto">${t('Scaduto')}</span>` : h`<span class="stato fuori">${t('Fuori')}</span>`;
 /** What was written about a loan, under the person. */
 const about = l => [l.note, l.stato_uscita && t('Uscito: {s}', { s: l.stato_uscita }), l.stato_rientro && t('Rientrato: {s}', { s: l.stato_rientro }), l.nota_rientro].filter(Boolean);
-export const loanTable = (items, title) => h`<div class="tabw"><table class="tab"><thead><tr>${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a>${l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}</td>` : ''}<td>${l.persona_id ? h`<a href="#/persone/${l.persona_id}">${l.persona}</a>` : l.persona}${!title && l.copia ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}</td><td>${status(l)}</td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b" data-ric="${l.id}">${t('Promemoria')}</button>` : ''}`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+/** How late it is, and how many times it was put off. */
+const put_off = l => [l.ritardo && (l.ritardo === 1 ? t('1 giorno di ritardo') : t('{n} giorni di ritardo', { n: count(l.ritardo) })), l.rinnovi && t('Proroghe: {n}', { n: count(l.rinnovi) })].filter(Boolean);
+export const loanTable = (items, title, pick) => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}${title ? h`<th>${t('Libro')}</th>` : ''}<th>${t('A chi')}</th><th>${t('Dal')}</th><th>${t('Rientro')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(l => h`<tr>${pick ? h`<td><input type="checkbox" data-scegli="${l.id}" aria-label="${t('Seleziona')}: ${l.titolo}, ${l.persona}"></td>` : ''}${title ? h`<td><a href="#/libro/${l.libro_id}">${l.titolo}</a>${l.copia && l.copie_totali > 1 ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}</td>` : ''}<td>${l.persona_id ? h`<a href="#/persone/${l.persona_id}">${l.persona}</a>` : l.persona}${!title && l.copia && l.copie_totali > 1 ? h`<br><small>${t('Copia {n}', { n: l.copia })}</small>` : ''}${l.contatto ? h`<br>${l.contatto}` : ''}${about(l).map(x => h`<br><small>${x}</small>`)}${l.foto ? h`<br><button class="link" data-foto="${l.id}">${t('Foto: {n}', { n: l.foto })}</button>` : ''}</td><td>${day(l.data_prestito)}</td><td>${day(l.data_scadenza)}${put_off(l).map(x => h`<br><small>${x}</small>`)}</td><td><a href="#/prestiti/${l.id}" title="${t('Dettagli del prestito')}">${status(l)}</a></td><td><div class="azioni">${l.data_restituzione ? '' : h`<button class="b" data-rit="${l.id}">${t('Restituito')}</button>${l.scaduto ? h`<button class="b ico" data-ric="${l.id}" aria-label="${t('Promemoria')}: ${l.titolo}" title="${t('Promemoria')}">${icon('foglio')}</button>` : ''}<button class="b ico" data-altri="${l.id}" aria-label="${t('Proroga')}: ${l.titolo}" title="${t('Proroga')}">${icon('orologio')}</button>`}<button class="b ico" data-mod="${l.id}" aria-label="${t('Modifica')}">${icon('matita')}</button><button class="b ico" data-del="${l.id}" aria-label="${t('Elimina')}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
 export const LATER = days => new Date(Date.now() + days * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 export const loanDays = async () => +(await get('/settings')).giorni_prestito || 30;
 /** How it came back: after the fact, so that giving a book back stays one click. */
@@ -38,23 +42,20 @@ async function loanDialog(l) {
 }
 export function wireLoans(el) {
   const act = f => async e => { try { if (await f(e.currentTarget.dataset) !== false) render(); } catch (x) { fail(x); } };
-  const one = async id => (await get('/loans')).items.find(x => x.id == id);
-  $$('[data-rit]', el).forEach(b => b.onclick = act(async d => { await api('POST', `/loans/${d.rit}/return`, { data: '' }); const l = await one(d.rit); toast(t('Restituzione registrata.'), false, [t('Com’è tornato?'), () => backDialog(l)]); }));
+  const one = id => get(`/loans/${id}`);
+  $$('[data-rit]', el).forEach(b => b.onclick = act(async d => { const r = await api('POST', `/loans/${d.rit}/return`, { data: '' }); comeBack(r, await one(d.rit), backDialog); }));
+  $$('[data-altri]', el).forEach(b => b.onclick = async () => { try { if (await renewDialog([await one(b.dataset.altri)])) render(); } catch (x) { fail(x); } });
   $$('[data-del]', el).forEach(b => b.onclick = act(async d => await sure(t('Eliminare questo prestito?'), t('Sparisce anche dallo storico.'), t('Elimina')) ? api('DELETE', `/loans/${d.del}`) : false));
   $$('[data-mod]', el).forEach(b => b.onclick = act(async d => loanDialog(await one(d.mod))));
   $$('[data-foto]', el).forEach(b => b.onclick = async () => { try { await loanPhotos(await one(b.dataset.foto)); } catch (x) { fail(x); } });
-  $$('[data-ric]', el).forEach(b => b.onclick = async () => {
-    const l = await one(b.dataset.ric);
-    // the text is only shown and copied: nothing is sent from here
-    await ask({ title: t('Promemoria per {p}', { p: l.persona }), ok: t('Copia'), body: h`${field('testo', t('Messaggio'), t('Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!', { p: l.persona, t: l.titolo, d: day(l.data_prestito), s: day(l.data_scadenza) }), { area: 1, help: l.contatto ? t('Contatto: {c}', { c: l.contatto }) : t('Copialo e invialo come preferisci.') })}`,
-      submit: async v => { try { await navigator.clipboard.writeText(v.testo); } catch { $('dialog [name=testo]').select(); document.execCommand('copy'); } toast(t('Messaggio copiato.')); } });
-  });
+  $$('[data-ric]', el).forEach(b => b.onclick = async () => { try { await remindDialog([await one(b.dataset.ric)]); } catch (x) { fail(x); } });
 }
-export async function lendDialog(b, copia) {
+/** `who`: the person already chosen, when it is their turn. */
+export async function lendDialog(b, copia, who) {
   const due = LATER(await loanDays());
   return ask({
     title: b ? t('Presta «{t}»', { t: b.titolo }) : t('Nuovo prestito'), ok: t('Presta'),
-    body: h`${b ? copyChoice(b, copia) : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), '', { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('stato_uscita', t('Condizioni all’uscita'), b?.condition_lt, { sugg: 1 })}${field('note', t('Note'), '', { area: 1 })}${photoField(t('Foto all’uscita'))}`,
+    body: h`${b ? copyChoice(b, copia) : field('libro', t('Libro'), '', { sugg: 1 })}${field('persona', t('A chi'), who?.persona, { sugg: 1, attrs: 'required' })}${field('contatto', t('Contatto'), '', { ph: t('Telefono o email') })}<div class="griglia">${field('data_prestito', t('Dal'), today(), { type: 'date' })}${field('data_scadenza', t('Rientro previsto'), due, { type: 'date' })}</div>${field('stato_uscita', t('Condizioni all’uscita'), b?.condition_lt, { sugg: 1 })}${field('note', t('Note'), '', { area: 1 })}${photoField(t('Foto all’uscita'))}`,
     ready: d => {
       const f = $('form', d);
       if (!b) suggest(f.libro, async q => (await get('/books', { q, desiderata: 0, per: 12 })).items.map(x => ({ label: x.titolo + (x.sottotitolo ? `. ${x.sottotitolo}` : ''), note: by(x), id: x.id })), x => { f.libro.dataset.id = x.id; f.libro.dataset.v = f.libro.value; });
@@ -78,18 +79,6 @@ export async function historyDialog(of = {}) {
     body: h`${field('formato', t('Formato'), 'xlsx', { options: [['xlsx', t('Foglio di calcolo (XLSX)')], ['csv', 'CSV']] })}${who.length ? field('persona', t('Persona'), '', { options: [['', t('Tutte')], ...who.map(p => [p.id, p.nome])] }) : ''}<div class="griglia">${field('dal', t('Usciti dal'), '', { type: 'date' })}${field('al', t('Usciti fino al'), '', { type: 'date' })}</div><p>${t('Con i prestiti aperti e quelli chiusi. Senza date, tutti.')}</p>`,
     submit: async v => { if (await save('/export/loans?' + new URLSearchParams({ ...v, ...of }))) toast(t('File esportato.')); },
   });
-}
-export async function loans(el, _m, q) {
-  const s = q.get('stato') || 'aperti', find = q.get('q') || '', r = await get('/loans', { stato: s === 'tutti' ? '' : s, q: find });
-  const to = (stato, q) => '/prestiti?' + new URLSearchParams({ stato, ...(q ? { q } : {}) });
-  put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('Titoli prestati, scadenze e restituzioni.')}</p></div><div class="azioni"><a class="b" href="#/banco">${icon('camera')}${t('Leggi i codici')}</a><a class="b" href="#/persone">${icon('gente')}${t('Persone')}</a>${inside.is ? '' : h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}<button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div></div>
-    <div class="chips">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#${to(k, find)}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
-    <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra i prestiti')}</span><input type="search" name="q" value="${find}" placeholder="${t('Persona, titolo o nota')}"></label></form>
-    ${r.items.length ? loanTable(r.items, true) : h`<div class="vuoto"><h2>${find ? t('Nessun prestito corrisponde') : s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}`);
-  $('#n', el).onclick = async () => { if (await lendDialog()) render(); };
-  $('#storico', el)?.addEventListener('click', () => historyDialog());
-  $('form', el).onsubmit = e => { e.preventDefault(); go(to(s, e.target.q.value.trim())); waitFocus('#main [type=search]'); };
-  wireLoans(el);
 }
 
 // ---- series and tags (authors and publishers are in names.js, genres in genres.js) ---------------------
@@ -151,20 +140,20 @@ function longCharts(f) {
 }
 export async function stats(el, _m, q) {
   const y = +(q.get('anno') || today().slice(0, 4)), [s, f] = await Promise.all([get('/stats', { anno: y }), get('/stats/reading', { anno: y })]), T = s.totali;
-  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
+  const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?${link(x)}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   const read = s.letti_mese.reduce((a, m) => a + m.n, 0);
   const goal = s.obiettivo, now = today(), left = goal - read;
   // how many a month are still needed, while the year lasts
   const months = +now.slice(0, 4) === y ? 13 - +now.slice(5, 7) : 0;
   const pace = goal ? left <= 0 ? t('Obiettivo raggiunto.') : months ? t('Ne mancano {n}: circa {m} al mese.', { n: count(left), m: count(Math.ceil(left / months)) }) : t('Ne mancavano {n}.', { n: count(left) }) : '';
-  put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>
+  put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>${tabs('letture')}
     <ul class="cifre"><li><b>${count(T.libri)}</b>${t('titoli')}</li><li><b>${count(T.copie)}</b>${t('copie')}</li><li><b>${count(T.letti)}</b>${t('letti')}</li><li><b>${count(T.pagine_lette)}</b>${t('pagine lette')}</li>${T.voto ? h`<li><b>${money(T.voto)}</b>${t('voto medio')}</li>` : ''}${T.valore ? h`<li><b>${money(T.valore)}</b>${t('valore stimato')}</li>` : ''}</ul>
     <section><div class="testa"><h2>${t('Letti nel {n}: {m}', { n: y, m: count(read) })}</h2><div class="azioni"><a class="b ico" href="#/statistiche?anno=${y - 1}" aria-label="${y - 1}">${icon('su')}</a><a class="b ico" href="#/statistiche?anno=${y + 1}" aria-label="${y + 1}">${icon('giu')}</a></div></div>
       ${yearCharts(f, y)}</section>
     <section class="sez" id="anno"><div class="testa"><h2>${goal ? t('Obiettivo {y}: {n} su {m}', { y, n: count(read), m: count(goal) }) : t('Obiettivo dell’anno')}</h2><button type="button" class="b" id="meta">${goal ? t('Cambia l’obiettivo') : t('Scegli un obiettivo')}</button></div>
       ${goal ? h`<progress max="${goal}" value="${Math.min(read, goal)}" aria-label="${t('Avanzamento')}"></progress><p>${pace}</p>` : h`<p>${t('Quanti libri vuoi leggere? Il conteggio è automatico e comprende le riletture.')}</p>`}
       ${s.diario.length ? h`<ul class="righe">${s.diario.map(r => h`<li><a href="#/libro/${r.id}">${cover({ ...r, autori: [] }, true)}</a><div><a href="#/libro/${r.id}"><b>${r.titolo}</b></a> ${rating(r.voto)}<br><small>${[r.autore, day(r.fine)].filter(Boolean).join(' · ')}</small>${r.nota ? h`<p class="testo">${r.nota}</p>` : ''}</div></li>`)}</ul>` : ''}</section>
-    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: kindName(x.nome) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>${longCharts(f)}`);
+    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, x => `autore=${x.id}`)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, id: x.nome, nome: kindName(x.nome) })), x => `media=${encodeURIComponent(x.id)}`)}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>${longCharts(f)}`);
   wireCharts(el);
   $('#meta', el).onclick = async () => { if (await ask({ title: t('Obiettivo {y}', { y }), body: field('n', t('Quanti in un anno'), goal || 12, { type: 'number', attrs: 'min="0" max="9999"', help: t('Zero lo toglie.') }), submit: v => api('PUT', `/goal/${y}`, { n: +v.n || 0 }) })) { toast(t('Salvato.')); render(); } };
 }

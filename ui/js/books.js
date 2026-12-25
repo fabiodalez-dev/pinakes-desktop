@@ -6,7 +6,9 @@ import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere, world
 import { dropPhotos, waiting } from './camera.js';
 import { copySection, wireCopies } from './exemplars.js';
 import { nearby } from './emeroteca.js';
-import { groupSection, putDialog, wireGroups } from './groups.js';
+import { groupSection, putDialog, seriesPutDialog, wireGroups } from './groups.js';
+import { queue, wireQueue } from './loans.js';
+import { GAPS } from './figures.js';
 import { attachSection, ownBox, ownFilters, ownInputs, ownRows, ownValues, tagDialog, tagLine, wireAttachments } from './mine.js';
 import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
@@ -33,7 +35,7 @@ export async function nearly(box, p, to, list) {
 
 const picked = new Set();
 let view = null;
-const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'tag', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare'];
+const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'tag', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare', 'posto', 'entrati_da', 'entrati_a', ...Object.keys(GAPS), 'con_prezzo'];
 
 export async function list(el, _m, q, wish) {
   view ??= (await get('/settings')).vista || 'griglia';
@@ -45,7 +47,7 @@ export async function list(el, _m, q, wish) {
   const base = wish ? '/desideri' : '/libri', press = wish ? '' : await nearby(p, '');
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = [...FILTERS, ...mine.keys].filter(k => p[k]);
-  const label = { ...mine.said, tag: v => tags.find(x => x.id == v)?.nome, stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: kindName, lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: count(+v) }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, ore: v => t('Entro {n} ore', { n: v }), preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione') };
+  const label = { ...mine.said, tag: v => tags.find(x => x.id == v)?.nome, stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: kindName, lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: count(+v) }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, ore: v => t('Entro {n} ore', { n: v }), preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione'), posto: v => { const s = shelves.items.find(x => x.id == v); return s && t('Posizione: {n}', { n: shelf(s) }); }, entrati_da: v => t('Entrati dal {d}', { d: day(v) }), entrati_a: v => t('Entrati fino al {d}', { d: day(v) }), con_prezzo: () => t('Con un prezzo'), ...Object.fromEntries(Object.entries(GAPS).map(([k, l]) => [k, () => t(l)])) };
   const who = await heading(p, false, wish);
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Titoli da acquistare, esclusi dai conteggi della collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a></div></div>
@@ -94,7 +96,7 @@ export async function list(el, _m, q, wish) {
   const draw = () => {
     box.hidden = !picked.size;
     $('#esito', el).classList.toggle('scegli', !!picked.size);
-    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="raccolta">${t('Metti in una raccolta')}</button><button class="b" data-a="tag">${t('Tag')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="sostituisci">${t('Sostituisci')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
+    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="raccolta">${t('Metti in una raccolta')}</button><button class="b" data-a="collana">${t('Metti in una collana')}</button><button class="b" data-a="tag">${t('Tag')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="sostituisci">${t('Sostituisci')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
     $$('[data-a]', box).forEach(b => b.onclick = () => ACT[b.dataset.a]());
   };
   const ACT = {
@@ -103,6 +105,7 @@ export async function list(el, _m, q, wish) {
     niente: () => { picked.clear(); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = false; }); draw(); },
     esporta: () => exportDialog([...picked]), etichette: () => labelDialog({ ids: [...picked] }), completa: () => complete([...picked]),
     raccolta: async () => { if (await putDialog([...picked])) { picked.clear(); render(); } },
+    collana: async () => { const r = await seriesPutDialog([...picked]); if (r) { picked.clear(); go(`/serie/${r.id}`); } },
     tag: () => tagDialog([...picked]).then(r => r && bulkDone(r), fail),
     sostituisci: async () => { const n = await replaceDialog([...picked]); if (n !== null) { picked.clear(); await render(); toast(t('Libri modificati: {n}', { n })); } },
     modifica: () => bulkEdit(genres.items, shelves.items),
@@ -244,7 +247,7 @@ export async function show(el, m) {
   const rows = [
     ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(a => link('autore', a))) : null]),
     [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => link('editore', e))) : null], [t('Numero di catalogo'), b.numero_catalogo], [t('Paese'), b.paese], [t('Anno'), b.anno_pubblicazione], [t('Luogo di pubblicazione'), b.luogo_pubblicazione], [t('Edizione'), b.edizione],
-    [t('Collana'), b.collana ? h`<a class="link" href="#/libri?collana=${b.collana_id}&sort=collana">${b.collana}</a>${b.numero_serie ? ` · ${b.numero_serie}` : ''}` : null],
+    [t('Collana'), b.collana ? h`<a class="link" href="#/serie/${b.collana_id}">${b.collana}</a>${b.numero_serie ? ` · ${b.numero_serie}` : ''}` : null],
     [t('Genere'), b.genere_percorso.length ? b.genere_percorso.map((g, i) => h`${i ? ' › ' : ''}<a class="link" href="#/genere/${g.id}">${g.nome}</a>`) : null, b.genere_percorso.length ? h`<button class="b ico" id="gen" aria-label="${t('Cambia genere')}" title="${t('Cambia genere')}">${icon('matita')}</button>` : h`<button class="link" id="gen">${t('Scegli un genere')}</button>`], [t('Lingua'), b.lingua], [t('Lingua originale'), b.original_languages], [t('Pagine'), b.numero_pagine], [t('Formato'), b.formato], [t('Tipo'), b.tipo_media === 'libro' ? null : kindName(b.tipo_media)], ...special(b),
     ['ISBN-13', b.isbn13], ['ISBN-10', b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['ISSN', b.issn], ['Dewey', b.classificazione_dewey], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Età consigliata'), b.classificazione_eta], [t('Codice regione'), b.codice_regione], [t('Sottotitoli'), b.sottotitoli], [t('Dimensioni'), b.dimensioni], [t('Peso (kg)'), b.peso], ...detailRows(b),
   ].filter(r => r[1] || r[2]);
@@ -266,7 +269,7 @@ export async function show(el, m) {
         ${b.parole_chiave ? h`<br><div class="chips">${b.parole_chiave.split(',').map(k => k.trim()).filter(Boolean).map(k => h`<a class="chip" href="#/libri?q=${encodeURIComponent(`"${k}"`)}">${k}</a>`)}</div>` : ''}</section>
       ${elsewhere(b, set)}
       ${mine.length ? h`<section class="blocco"><h2>${t('La mia copia')}</h2><dl>${mine.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></section>` : ''}
-      ${loans.length ? h`<section class="blocco"><div class="testa"><h2>${t('Prestiti')}</h2>${inside.is ? '' : h`<button type="button" class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}</div>${loanTable(loans)}</section>` : ''}</div></div>`);
+      ${loans.length ? h`<section class="blocco"><div class="testa"><h2>${t('Prestiti')}</h2>${inside.is ? '' : h`<button type="button" class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}</div>${loanTable(loans)}</section>` : ''}${b.is_desiderata || b.non_prestare ? '' : h`<section class="blocco" id="attese">${await queue(b)}</section>`}</div></div>`);
   const patch = async (x, msg) => { try { await api('PUT', `/books/${id}`, x); if (msg) toast(msg); render(); } catch (e) { fail(e); render(); } };
   $$('[name=stato_lettura],[name=date_started],[name=date_read],[name=pagina_corrente],[name=avanzamento_in]', el).forEach(i => i.onchange = () => { if (i.type === 'date' && !i.validity.valid) return; patch({ [i.name]: i.value }, t('Salvato.')); });
   wireStars(el, b.rating, n => patch({ rating: n }));
@@ -306,7 +309,7 @@ export async function show(el, m) {
   $('#cop', el).onclick = () => coverDialog(b);
   $('#copiala', el).onclick = () => cardDialog(b);
   $('#immagine', el)?.addEventListener('click', () => pictureDialog(b, diary).catch(fail));
-  wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireDiary(el, b, diary); wireSittings(el, b, diary); wireElsewhere(el, b, render); wireAttachments(el, b, render);
+  wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireQueue(el, b); wireDiary(el, b, diary); wireSittings(el, b, diary); wireElsewhere(el, b, render); wireAttachments(el, b, render);
   $('#tag button', el).onclick = async () => { try { if (await tagDialog([id], b.tag)) { toast(t('Salvato.')); render(); } } catch (e) { fail(e); } };
 }
 function coverDialog(b) {

@@ -9,7 +9,7 @@ const keys = new Set();
 for (const f of readdirSync(root + 'ui/js')) {
   const s = read('ui/js/' + f);
   all(/\bt\('((?:[^'\\]|\\.)*)'/g, s).forEach(k => keys.add(k));
-  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS|ROWS) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
+  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS|ROWS|GAPS|EVENT) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
   for (const m of s.matchAll(/fixed\(\[(.*?)\]/g)) all(/'([^']*)'/g, m[1]).forEach(k => keys.add(k));
   all(/\|\| '([A-Z]\w+)'/g, s).forEach(k => keys.add(k));
 }
@@ -35,6 +35,6 @@ for (const l of ['en', 'fr', 'de', 'da']) test(`all sentences are in ${l}`, () =
 test('no text speaks in the first person', () => {
   const said = /(?<![\p{L}’'])(ho|posso|riesco|trovo|cerco|tengo|metto|aggiungo|aggiorno|mostro|leggo|scrivo|userò|chiedo|scarico|copio|tolgo|lascio|prendo|faccio|controllo la|so quale|provo|riprovo|riprendo|registro solo|conosco|importo|completo i|interrogo|mando|imparo|ti dico|propongo|accetto|assegno io|stampo|salvo la|salvo il)(?![\p{L}])/iu;
   // what the person says: the buttons they press, the reminder they send
-  const theirs = ['Ho capito', 'Ho finito', 'Ho finito con {p}', 'L’ho comprato', 'Non ce l’ho ancora: è un desiderio', 'Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!'];
+  const theirs = ['Ho capito', 'Ho finito', 'Ho finito con {p}', 'L’ho comprato', 'Non ce l’ho ancora: è un desiderio', 'Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!', 'Ciao {p}, ti ricordi di queste cose che ti ho prestato?'];
   assert.deepEqual(Object.keys(JSON.parse(read('ui/i18n/en.json'))).filter(k => said.test(k) && !theirs.includes(k)), []);
 });

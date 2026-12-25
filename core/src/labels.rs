@@ -88,6 +88,34 @@ fn book(b: &Value, show: &dyn Fn(&str) -> bool, name: &str, qr: Option<&str>) ->
     Ok(l)
 }
 
+/// One line of a sheet to read: what it says, whether it is bold, how large, how far from the line above.
+pub(crate) type Line = (String, bool, f32, f32);
+/// Sheets of paper with words on them, from the top down. What does not fit goes on another one.
+pub(crate) fn paper(sheets: &[Vec<Line>]) -> Res<Vec<u8>> {
+    let oops = || Error::new(500, "Operazione non riuscita.");
+    let f = Fonts::new().ok_or_else(oops)?;
+    let (w, h, edge) = (210.0 * MM, 297.0 * MM, 20.0 * MM);
+    let mut doc = Document::new();
+    for l in sheets {
+        let all: Vec<(String, bool, f32, f32)> = l.iter().flat_map(|(t, b, size, gap)| f.wrap(t, *b, *size, w - edge * 2.0).into_iter().enumerate().map(|(i, x)| (x, *b, *size, size * 1.3 + if i == 0 { *gap } else { 0.0 })).collect::<Vec<_>>()).collect();
+        let mut left = &all[..];
+        while !left.is_empty() {
+            let mut p = doc.start_page_with(PageSettings::from_wh(w, h).ok_or_else(oops)?);
+            let mut s = p.surface();
+            s.set_fill(Some(Fill { paint: rgb::Color::new(0, 0, 0).into(), opacity: NormalizedF32::ONE, rule: Default::default() }));
+            let mut y = edge;
+            while let Some((t, bold, size, step)) = left.first().filter(|x| y + x.3 <= h - edge) {
+                y += step;
+                s.draw_text(Point::from_xy(edge, y), if *bold { f.1.clone() } else { f.0.clone() }, *size, t, false, TextDirection::Auto);
+                left = &left[1..];
+            }
+            s.finish();
+            p.finish();
+        }
+    }
+    doc.finish().map_err(|_| oops())
+}
+
 pub(crate) struct Fonts(pub(crate) Font, pub(crate) Font, ttf_parser::Face<'static>, ttf_parser::Face<'static>);
 
 impl Fonts {

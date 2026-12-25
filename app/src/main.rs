@@ -118,10 +118,10 @@ fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
 #[tauri::command]
 fn set_theme<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, tema: String) { dress(&window, &tema); }
 
-/// Opens a web page in the system browser; nothing but http(s) is accepted.
+/// Opens a web page in the system browser, or a message ready to be sent in the mail program; nothing else is accepted.
 #[tauri::command]
 fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !["https://", "http://", "mailto:"].iter().any(|k| url.starts_with(k)) {
         return Err("url".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
