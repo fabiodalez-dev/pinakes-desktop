@@ -7,6 +7,9 @@ use std::{fs::File, io::{Read, Seek, SeekFrom}, path::Path};
 /// All that is said in a file, cover included.
 const WORDS: u64 = 48 << 20;
 const CHAPTERS: usize = 5000;
+/// The tracks of a recording that are looked at, and the chapters they may name.
+const TRACKS: usize = 1000;
+const NAMED: usize = 64;
 
 fn odd() -> Error { Error::new(422, "Il file è illeggibile o danneggiato.") }
 fn be(b: &[u8], i: usize, n: usize) -> u64 { b.get(i..i.saturating_add(n)).map_or(0, |b| b.iter().fold(0, |a, x| a << 8 | *x as u64)) }
@@ -173,15 +176,24 @@ fn mp4(f: &mut File, all: u64, s: &mut Said) -> Res<()> {
     }
     // the chapters are a track of words, or a list of their own
     let tracks: Vec<&[u8]> = boxes(&moov).into_iter().filter(|x| x.0 == b"trak").map(|x| x.1).collect();
-    let number = |t: &[u8]| inside(t, &[b"tkhd"]).map(|b| if b.first() == Some(&1) { be(b, 20, 4) } else { be(b, 12, 4) });
     if tracks.iter().any(|t| inside(t, &[b"mdia", b"minf", b"stbl", b"stsd"]).is_some_and(|b| [&b"drms"[..], b"aavd"].contains(&b.get(12..16).unwrap_or(&[])))) { s.locked = true; }
-    let words = tracks.iter().filter_map(|t| inside(t, &[b"tref", b"chap"])).flat_map(|b| b.chunks_exact(4).map(|c| be(c, 0, 4)).collect::<Vec<_>>()).find_map(|n| tracks.iter().find(|t| number(t) == Some(n) && inside(t, &[b"mdia", b"hdlr"]).and_then(|b| b.get(8..12)) == Some(b"text")));
-    if let Some(t) = words { s.chapters = track(f, t).unwrap_or_default(); }
-    if s.chapters.is_empty() { if let Some(b) = inside(&moov, &[b"udta", b"chpl"]) {
-        let mut i = if b.first() == Some(&1) { 9 } else { 5 };
-        while let Some(n) = b.get(i + 8).map(|n| *n as usize) { let Some(t) = b.get(i + 9..i + 9 + n) else { break }; s.chapters.push((be(b, i, 8) as f64 / 1e7, text::collapse(&String::from_utf8_lossy(t)))); i += 9 + n; }
-    } }
+    if let Some(t) = words(&tracks) { s.chapters = track(f, t).unwrap_or_default(); }
+    if s.chapters.is_empty() { if let Some(b) = inside(&moov, &[b"udta", b"chpl"]) { s.chapters = list(b); } }
     Ok(())
+}
+/// The track of words another one names as its chapters.
+fn words<'a>(tracks: &[&'a [u8]]) -> Option<&'a [u8]> {
+    let number = |t: &[u8]| inside(t, &[b"tkhd"]).map(|b| if b.first() == Some(&1) { be(b, 20, 4) } else { be(b, 12, 4) });
+    // each track is looked at once, and few are asked for: a file may name millions
+    let tracks = &tracks[..tracks.len().min(TRACKS)];
+    let mut told = std::collections::HashMap::new();
+    for t in tracks.iter().filter(|t| inside(t, &[b"mdia", b"hdlr"]).and_then(|b| b.get(8..12)) == Some(b"text")) { if let Some(n) = number(t) { told.entry(n).or_insert(*t); } }
+    tracks.iter().filter_map(|t| inside(t, &[b"tref", b"chap"])).flat_map(|b| b.chunks_exact(4).map(|c| be(c, 0, 4))).take(NAMED).find_map(|n| told.get(&n).copied())
+}
+fn list(b: &[u8]) -> Vec<(f64, String)> {
+    let (mut v, mut i) = (vec![], if b.first() == Some(&1) { 9 } else { 5 });
+    while let Some(n) = b.get(i + 8).map(|n| *n as usize).filter(|_| v.len() < CHAPTERS) { let Some(t) = b.get(i + 9..i + 9 + n) else { break }; v.push((be(b, i, 8) as f64 / 1e7, text::collapse(&String::from_utf8_lossy(t)))); i += 9 + n; }
+    v
 }
 /// The words of a track of chapters, each with when it begins.
 fn track(f: &mut File, t: &[u8]) -> Option<Vec<(f64, String)>> {
@@ -303,4 +315,28 @@ fn wav(f: &mut File, all: u64, s: &mut Said) -> Res<()> {
         at += 8 + n + (n & 1);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn made(k: &[u8], d: &[u8]) -> Vec<u8> { [&(d.len() as u32 + 8).to_be_bytes()[..], k, d].concat() }
+    /// A track with this number, of this kind, that names these others as its chapters.
+    fn one(n: u32, kind: &[u8], names: &[u32]) -> Vec<u8> {
+        let head = [&[0; 12][..], &n.to_be_bytes()].concat();
+        [made(b"tkhd", &head), made(b"mdia", &made(b"hdlr", &[&[0; 8][..], kind].concat())), made(b"tref", &made(b"chap", &names.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<_>>()))].concat()
+    }
+    fn found(t: &[Vec<u8>]) -> bool { words(&t.iter().map(|t| &t[..]).collect::<Vec<_>>()).is_some() }
+
+    #[test]
+    fn the_search_for_the_chapters_has_an_end() {
+        let to = |names: &[u32]| vec![one(1, b"soun", names), one(2, b"vide", &[]), one(3, b"text", &[])];
+        assert!(found(&to(&[3])) && found(&to(&[2, 9, 3])) && !found(&to(&[2])), "only a track of words will do");
+        // nobody has so many: a file made to be compared for hours is left alone
+        assert!(!found(&to(&[&[9; 1000][..], &[3]].concat())));
+        let mut many: Vec<Vec<u8>> = (10..3000).map(|n| one(n, b"soun", &[3])).collect();
+        many.push(one(3, b"text", &[]));
+        assert!(!found(&many));
+        assert_eq!(list(&[&[0; 5][..], &[0; 9 * (CHAPTERS + 500)]].concat()).len(), CHAPTERS);
+    }
 }
