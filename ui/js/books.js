@@ -1,5 +1,6 @@
 import { $, $$, api, ask, by, checkbox, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HOUSE, icon, locale, MAKER, MEDIA, mini, money, names, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, stars, state, STATES, statesOf, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
+import { compareDialog, replaceDialog } from './changes.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
 import { elsewhere, numberFields, showNumbers, takeNumbers, wireElsewhere, worldcat } from './services.js';
 import { dropPhotos, waiting } from './camera.js';
@@ -66,7 +67,7 @@ export async function list(el, _m, q, wish) {
   const draw = () => {
     box.hidden = !picked.size;
     $('#esito', el).classList.toggle('scegli', !!picked.size);
-    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="raccolta">${t('Metti in una raccolta')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
+    put(box, h`<span role="status">${t('Selezionati: {n}', { n: picked.size })}</span><button class="b" data-a="tutti">${t('Tutta la pagina')}</button>${r.total > r.items.length ? h`<button class="b" data-a="ogni">${t('Tutti i {n} risultati', { n: count(r.total) })}</button>` : ''}<button class="b" data-a="modifica">${t('Modifica')}</button><button class="b" data-a="raccolta">${t('Metti in una raccolta')}</button><button class="b" data-a="completa">${t('Completa i dati')}</button><button class="b" data-a="sostituisci">${t('Sostituisci')}</button><button class="b" data-a="etichette">${t('Etichette')}</button><button class="b" data-a="esporta">${t('Esporta')}</button><button class="b d" data-a="elimina">${t('Elimina')}</button><button class="b" data-a="niente">${t('Annulla')}</button>`);
     $$('[data-a]', box).forEach(b => b.onclick = () => ACT[b.dataset.a]());
   };
   const ACT = {
@@ -75,6 +76,7 @@ export async function list(el, _m, q, wish) {
     niente: () => { picked.clear(); $$('#esito input[type=checkbox]', el).forEach(c => { c.checked = false; }); draw(); },
     esporta: () => exportDialog([...picked]), etichette: () => labelDialog({ ids: [...picked] }), completa: () => complete([...picked]),
     raccolta: async () => { if (await putDialog([...picked])) { picked.clear(); render(); } },
+    sostituisci: async () => { const n = await replaceDialog([...picked]); if (n !== null) { picked.clear(); await render(); toast(t('Libri modificati: {n}', { n })); } },
     modifica: () => bulkEdit(genres.items, shelves.items),
     elimina: async () => {
       if (!await sure(t('Eliminare i libri selezionati?'), t('Finiscono nel cestino: da lì puoi recuperarli.'), t('Elimina'))) return;
@@ -195,7 +197,7 @@ export async function show(el, m) {
     <div><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
       <p class="firme">${kind === 'dvd' && people(b, 'principale').length ? t('Regia') + ': ' : ''}${join(people(b, 'principale').map(a => link('autore', a)))}</p>
       ${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
-      <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_presenti || b.non_prestare ? h`disabled` : ''} ${b.non_prestare ? h`title="${t('Da non prestare')}"` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
+      <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_presenti || b.non_prestare ? h`disabled` : ''} ${b.non_prestare ? h`title="${t('Da non prestare')}"` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button><button class="b" id="confr">${icon('spunta')}${t('Confronta')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
       ${b.is_desiderata ? '' : h`<section class="blocco"><h2>${kind === 'disco' ? t('Il mio ascolto') : kind === 'dvd' ? t('La mia visione') : t('La mia lettura')}</h2><div class="griglia">${field('stato_lettura', kind === 'libro' ? t('Lettura') : t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(kind)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${b.stato_lettura === 'in_lettura' && kind !== 'disco' && kind !== 'dvd' ? field('pagina_corrente', t('Pagina'), b.pagina_corrente, { type: 'number', attrs: 'min="0"' }) : ''}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>
         ${b.review ? h`<br><h3>${t('Recensione')}</h3><p class="testo">${b.review}</p>` : ''}${b.private_comment ? h`<br><h3>${t('Note')}</h3><p class="testo">${b.private_comment}</p>` : ''}</section>`}
       ${b.is_desiderata ? '' : h`<section class="blocco" id="posto"><h2>${t('Dove si trova')}</h2>${b.posizione ? h`<p><a class="link" href="#/scaffali/${b.posizione_id}">${place(b)}</a></p>` : h`<p>${shelves.length ? t('Scegli la mensola dove lo tieni.') : t('Crea il primo posto: stanza, scaffale e mensola.')}</p>`}
@@ -231,6 +233,15 @@ export async function show(el, m) {
     const btn = e.currentTarget; btn.disabled = true;
     try { const r = await api('POST', `/books/${id}/enrich?titolo=1`); toast(r.completati.length ? t('Campi completati: {n}', { n: r.completati.length }) + (r.sicuro ? '' : '. ' + t('Controlla che sia la tua edizione.')) : t('I cataloghi non aggiungono nulla di nuovo.')); if (r.avviso) toast(t(r.avviso), true); render(); } catch (x) { fail(x); btn.disabled = false; }
   });
+  $('#confr', el).onclick = async e => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      const r = await compareDialog(b);
+      if (r === false) toast(t('I cataloghi non dicono niente di diverso.'));
+      if (r) { toast(r.avviso ? t(r.avviso) : t('Campi presi: {n}', { n: r.presi }), !!r.avviso); render(); }
+    } catch (x) { fail(x); }
+    btn.disabled = false;
+  };
   $('#canc', el).onclick = async () => {
     if (!await sure(t('Eliminare questo libro?'), t('Finisce nel cestino: da lì puoi recuperarlo.'), t('Elimina'))) return;
     try { await api('DELETE', `/books/${id}`); go('/libri'); toast(t('Libro nel cestino.'), false, [t('Annulla'), async () => { try { await api('POST', `/books/${id}/restore`); go(`/libro/${id}`); } catch (e) { fail(e); } }]); } catch (e) { fail(e); }

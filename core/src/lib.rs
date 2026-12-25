@@ -21,6 +21,7 @@ pub mod lang;
 pub mod media;
 pub mod names;
 mod pictures;
+pub mod replace;
 mod routes;
 pub mod scan;
 pub mod scrape;

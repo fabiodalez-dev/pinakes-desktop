@@ -431,3 +431,4 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */
 .fuori #esp,.fuori #imp{display:none}
+dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template-columns:minmax(0,1fr)}.confronto{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:8px 24px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.confronto>.check{grid-column:1/-1}.confronto .testo{max-height:180px;overflow:auto}

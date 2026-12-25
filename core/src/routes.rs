@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, europeana, exchange, exemplars, isbn, items, labels, lang, media, pictures, replace, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -187,31 +187,85 @@ fn merge(app: &App, b: &Value) -> Res<Value> {
     catalog::get(&app.db(), keep)
 }
 
-fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
+/// What the catalogues know of an item: from its number, its code, or its title when `by_title`.
+struct Found { item: Value, sure: bool, guessed: bool, same: bool }
+fn lookup(app: &App, b: &Value, by_title: bool) -> Res<Found> {
     let (web, k) = (web(app)?, keys(app)?);
     let web = &*web;
-    let b = catalog::get(&app.db(), id)?;
     let t = |f: &str| b[f].as_str();
     let kind = t("tipo_media").unwrap_or("libro");
-    let nameless = [t("isbn13"), t("isbn10"), t("ean")].contains(&t("titolo"));
-    let book = t("isbn13").or(t("isbn10")).or(t("ean").filter(|e| isbn::typed(e).is_some()));
     let number = if ["disco", "dvd"].contains(&kind) { items::by_number(web, &b["identificatori"], &k)? } else { None };
-    let known = match number { Some(v) => Ok(v), None => match (book, t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
+    let known = match number { Some(v) => Ok(v), None => match (code_of(b), t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
         (Some(i), _) => scrape::by_isbn(web, i, &k),
         (_, Some(c)) => items::by_code(web, c, &k),
         _ => Err(Error::new(422, "Il libro non ha un ISBN.")),
     } };
-    let (mut sure, mut guessed, mut same) = (true, false, true);
-    let found = match known {
-        Err(e) if by_title && !nameless && [404, 422].contains(&e.status) => {
-            let f = named(web, &b, &k)?.ok_or_else(|| Error::new(404, "Nessun catalogo riconosce questo titolo."))?;
-            (sure, guessed, same) = (f.sure, true, f.same);
-            f.item
+    match known {
+        Err(e) if by_title && !nameless(b) && [404, 422].contains(&e.status) => {
+            let f = named(web, b, &k)?.ok_or_else(|| Error::new(404, "Nessun catalogo riconosce questo titolo."))?;
+            Ok(Found { item: f.item, sure: f.sure, guessed: true, same: f.same })
         }
-        r => r?,
-    };
+        r => Ok(Found { item: r?, sure: true, guessed: false, same: true }),
+    }
+}
+/// The ISBN of a book, wherever it is written.
+fn code_of(b: &Value) -> Option<&str> { b["isbn13"].as_str().or(b["isbn10"].as_str()).or(b["ean"].as_str().filter(|e| isbn::typed(e).is_some())) }
+/// An item that came in as a code alone has the code for a title.
+fn nameless(b: &Value) -> bool { ["isbn13", "isbn10", "ean"].iter().any(|k| b[*k].is_string() && b[*k] == b["titolo"]) }
+
+/// What the catalogues say beside what is written, field by field, only where the two differ. Nothing is changed:
+/// `trovato` is what to save to accept it.
+fn compare(app: &App, id: i64) -> Res<Value> {
+    // read before asking: the library must not stay locked while the catalogues answer
+    let b = catalog::get(&app.db(), id)?;
+    let f = lookup(app, &b, true)?;
+    let b = catalog::get(&app.db(), id)?;
+    let found = &f.item["libro"];
+    let mut rows = vec![];
+    for k in ["titolo", "sottotitolo", "autori", "editori", "anno_pubblicazione", "collana", "numero_serie", "edizione", "luogo_pubblicazione", "lingua", "original_languages", "numero_pagine", "formato", "tipo_media", "durata_minuti", "numero_catalogo", "paese",
+        "isbn13", "isbn10", "ean", "classificazione_dewey", "classificazione_eta", "prezzo", "parole_chiave", "interpreti", "tracce", "descrizione", "identificatori", "copertina_url"] {
+        let mut v = match (&found[k], found[k].as_str()) {
+            (Value::Null, _) => continue,
+            (_, Some(s)) => json!(match k { "descrizione" => crate::text::html_to_plain(s), "lingua" => crate::lang::normalize(s), "interpreti" | "tracce" => crate::text::lines(s), _ => crate::text::trim(s).into() }),
+            (v, _) => v.clone(),
+        };
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let name = |x: &Value| x["nome"].as_str().or(x.as_str()).unwrap_or("").to_string();
+        let mut now = b[if k == "copertina_url" { "copertina" } else { k }].clone();
+        let same = match k {
+            // who has a part the catalogue does not speak of stays: only a new author takes the place of an author
+            "autori" => {
+                let new = list(&v);
+                let kept: Vec<Value> = list(&now).into_iter().filter(|a| !new.iter().any(|n| n["ruolo"] == a["ruolo"])).map(|a| json!({ "nome": a["nome"], "ruolo": a["ruolo"] })).collect();
+                v = json!(new.into_iter().chain(kept).collect::<Vec<_>>());
+                now = json!(list(&now).iter().map(|a| json!({ "nome": a["nome"], "ruolo": a["ruolo"] })).collect::<Vec<_>>());
+                let who = |v: &Value| { let mut l: Vec<_> = list(v).iter().map(|a| (catalog::author_key(&name(a)), a["ruolo"].to_string())).collect(); l.sort(); l };
+                who(&now) == who(&v)
+            }
+            "editori" => { now = json!(list(&now).iter().map(name).collect::<Vec<_>>()); let l = |v: &Value| list(v).iter().map(|x| crate::text::fold(&name(x))).collect::<Vec<_>>(); l(&now) == l(&v) }
+            "identificatori" => {
+                let new: serde_json::Map<String, Value> = v.as_object().into_iter().flatten().filter(|(s, n)| now[s.as_str()] != **n).map(|(s, n)| (s.clone(), n.clone())).collect();
+                now = json!(now.as_object().into_iter().flatten().filter(|(s, _)| new.contains_key(*s)).map(|(s, n)| (s.clone(), n.clone())).collect::<serde_json::Map<_, _>>());
+                v = json!(new);
+                v == json!({})
+            }
+            // the other form of a code follows by itself, and the barcode of a book is its ISBN
+            "isbn10" => found["isbn13"].is_string() || now == v,
+            "ean" => v == found["isbn13"] || v == b["isbn13"] || now == v,
+            _ => now == v,
+        };
+        if same || v == "" || v == json!([]) { continue; }
+        rows.push(json!({ "campo": k, "ora": now, "trovato": v }));
+    }
+    Ok(json!({ "campi": rows, "sicuro": f.sure, "fonti": f.item["fonti"] }))
+}
+
+fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
+    let b = catalog::get(&app.db(), id)?;
+    let Found { item: found, sure, guessed, same } = lookup(app, &b, by_title)?;
     // the lookup took seconds: read the item again, it may have been edited meanwhile
     let b = catalog::get(&app.db(), id)?;
+    let (book, nameless) = (code_of(&b), nameless(&b));
     let coded = ["isbn10", "isbn13", "ean"].iter().any(|k| !b[*k].is_null());
     let (mut set, mut filled) = (json!({}), vec![]);
     for (k, v) in found["libro"].as_object().unwrap() {
@@ -307,6 +361,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // ---- books
         ("GET", ["books"]) => ok(catalog::list(&app.db(), r, false)?),
         ("POST", ["books"]) => Ok(Reply::Json(201, save_book(app, None, &r.json()?)?)),
+        ("POST", ["books", "replace"]) => ok(replace::run(app, &r.json()?)?),
         ("POST", ["books", "bulk"]) => ok(bulk(app, &r.json()?)?),
         // everything a search finds, to choose it all at once
         ("GET", ["books", "ids"]) => ok(json!({ "ids": catalog::ids(&app.db(), r)? })),
@@ -325,6 +380,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| catalog::restore(c, num(id)?))?;
             ok(catalog::get(&app.db(), num(id)?)?)
         }
+        ("GET", ["books", id, "compare"]) => ok(compare(app, num(id)?)?),
         ("POST", ["books", id, "enrich"]) => ok(enrich(app, num(id)?, r.q("titolo") == "1")?),
         ("POST", ["books", id, "ratings"]) => { votes(app, num(id)?)?; ok(catalog::get(&app.db(), num(id)?)?) }
         ("GET", ["books", id, "market"]) => ok(discogs::market(app, &*web(app)?, &keys(app)?, num(id)?)?),

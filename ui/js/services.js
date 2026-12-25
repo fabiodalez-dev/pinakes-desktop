@@ -19,6 +19,7 @@ export const votes = b => b.valutazioni.length ? h`<ul class="critica" aria-labe
 })}</ul><p class="letti">${t('Letti da OMDb il {d}', { d: day(b.valutazioni[0].letto_il) })}</p>` : '';
 /** The catalogue of the libraries of the whole world: where to look for what nobody here knows. */
 export const worldcat = q => outside('https://search.worldcat.org/search?q=' + encodeURIComponent(/^[\d\s-]{8,}x?$/i.test(q) ? 'bn:' + q.replace(/[\s-]/g, '') : q), t('Cerca su WorldCat'));
+export const siteName = s => SITES[s]?.[0] ?? s;
 export const links = b => h`<div class="chips">${b.collegamenti.map(l => outside(l.url, KIND[l.schema] ? t(KIND[l.schema]) : l.nome))}</div>`;
 
 /** On the page that manages an item: votes to read again, pages elsewhere, what a record is worth. */

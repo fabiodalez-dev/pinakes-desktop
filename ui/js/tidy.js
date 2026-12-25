@@ -2,6 +2,7 @@
 import { $, $$, api, ask, by, count, cover, fail, field, get, h, icon, put, scanButton, shelf, statesOf, t, toast } from './lib.js';
 import { go, render } from './app.js';
 import { complete } from './books.js';
+import { replaceDialog } from './changes.js';
 import { worldcat } from './services.js';
 import { dropPhotos, inPhotos, waiting as seen } from './camera.js';
 
@@ -16,11 +17,12 @@ export async function tidy(el) {
     line(o.senza_copertina, t('Senza copertina'), t('Dalla scheda puoi usare un’immagine tua o un indirizzo.'), open('senza_copertina')),
     line(o.senza_posizione, t('Senza una posizione'), t('Selezionali e assegna la mensola a tutti insieme.'), open('senza_posizione')),
   ].filter(Boolean);
-  put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Quello che manca alla tua biblioteca, una cosa alla volta.')}</p></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Quello che manca alla tua biblioteca, una cosa alla volta.')}</p></div><div class="azioni"><button class="b" id="sost">${t('Trova e sostituisci')}</button></div></div>
     ${list.length || o.doppioni ? h`<div class="compiti">${list}</div>` : h`<div class="vuoto"><h2>${t('È tutto in ordine')}</h2><p>${t('Nessun doppione, nessun dato mancante.')}</p><a class="b" href="#/catalogo">${t('Catalogo')}</a></div>`}
     ${o.doppioni ? h`<section class="sez" id="doppioni"><h2>${t('Doppioni probabili: {n}', { n: count(o.doppioni) })}</h2><p>${t('Stesso titolo e stesso autore. Unendoli, la scheda che tieni prende quello che le manca, i prestiti e le letture delle altre, che finiscono nel cestino.')}</p>
       ${o.gruppi.map((g, i) => h`<article class="doppi" data-g="${i}"><ul>${g.map(b => h`<li>${cover(b)}<div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p><p>${[b.editori[0]?.nome, b.anno_pubblicazione, b.isbn13, b.posizione, b.is_desiderata ? t('Desiderato') : ''].filter(Boolean).join(' · ')}</p></div></li>`)}</ul>
         <div class="azioni"><button class="b p" data-unisci>${t('Unisci')}</button><button class="b" data-diversi>${t('Sono diversi')}</button></div></article>`)}</section>` : ''}`);
+  $('#sost', el).onclick = async () => { const n = await replaceDialog(); if (n !== null) { await render(); toast(t('Libri modificati: {n}', { n })); } };
   const fill = async all => { try { await complete((await get('/books/incomplete', all ? { tutti: 1 } : {})).ids); } catch (e) { fail(e); } };
   $('#completa', el)?.addEventListener('click', () => fill());
   $('#ancora', el)?.addEventListener('click', () => fill(true));
