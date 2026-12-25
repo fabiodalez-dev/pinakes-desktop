@@ -36,7 +36,7 @@ const fill = async lib => {
 /** What a page has wrong, in words short enough to be read. */
 const wrong = async page => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).disableRules(['region']).analyze()).violations.map(v => `${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}`);
 
-const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
+const PAGES = { panoramica: '/', catalogo: '/catalogo', collezione: '/libri', desideri: '/desideri', aggiungi: '/aggiungi', raffica: '/aggiungi/raffica', 'a mano': '/nuovo', vista: () => `/scheda/${ids.b}`, scheda: () => `/libro/${ids.b}`, modifica: () => `/libro/${ids.b}/modifica`, prestiti: '/prestiti', archivio: '/archivio', generi: '/archivio/generi', scaffali: '/scaffali', scaffale: () => `/scaffali/${ids.s}`, sistemare: '/sistemare', statistiche: '/statistiche', scambio: '/scambio', impostazioni: '/impostazioni', cestino: '/cestino' };
 for (const [name, to] of Object.entries(PAGES)) {
   test(`${name}: nothing in the way`, async ({ app }) => {
     await app.open(typeof to === 'function' ? to() : to);

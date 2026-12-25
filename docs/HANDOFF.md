@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever takes this project over, person or agent, without having seen how it was made. Written on 24 December 2026, at version 0.1.7. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
+For whoever takes this project over, person or agent, without having seen how it was made. Written on 25 December 2026, at version 0.2.0. Read this first, then [README.md](../README.md), then the part of [PLAN.md](PLAN.md) about what you are changing.
 
 ## In one minute
 
@@ -29,33 +29,33 @@ The owner asked for a version of Pinakes to install at home, on Mac, Windows and
 - **The rules came first.** `tools/golden.php` ran the original PHP functions and recorded their answers in `core/tests/golden.json`; the Rust port of ISBN, names, search, formats, prices, Dewey and text is compared with them.
 - **The tests were classified one by one.** Of the 922 test files of Pinakes 0.9.9, 75 apply whole, 138 in part and 709 do not (logins, circulation of a public library, plugins, protocol servers, MySQL migrations…). They could not run as they are, because they are PHP on MySQL, so the behaviour they describe was written again in Rust and Playwright. [TEST-MATRIX.md](TEST-MATRIX.md) says for each file where it is checked now or why it is not.
 - **Then the application**, and after it records and films, the spreadsheet import, labels, five languages, installers.
-- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again; 0.1.4 the overview with kinds and filters, the import services laid out one by one in the settings, and a cover for the new books that the catalogues know without a picture; 0.1.5 the place of an item chosen, added and corrected from its own page, which said nothing when there was none; 0.1.6 the genre a shelf is kept for searched by writing; 0.1.7 the genre of an item searched the same way, and the server of one's own brought level with the "API Book Scraper" plugin; 0.1.8 the copies the program makes by itself, the full backup streamed and read back, the way out of a damaged library, and the catalogue on a page of its own.
+- **Versions.** 0.1.0 the first; 0.1.1 the search suggestions that stopped when a field was entered again; 0.1.2 "too many searches" told apart from "no connection"; 0.1.3 the Discogs token checked when saved, and a busy Wikidata asked again; 0.1.4 the overview with kinds and filters, the import services laid out one by one in the settings, and a cover for the new books that the catalogues know without a picture; 0.1.5 the place of an item chosen, added and corrected from its own page, which said nothing when there was none; 0.1.6 the genre a shelf is kept for searched by writing; 0.1.7 the genre of an item searched the same way, and the server of one's own brought level with the "API Book Scraper" plugin; 0.1.8 the copies the program makes by itself, the full backup streamed and read back, the way out of a damaged library, and the catalogue on a page of its own; 0.2.0 the page to look at an item, the reading diary with notes, quotations and photographs, fuller loans, the page of what is to be sorted out, adding many at a time, Goodreads and StoryGraph, the goal for the year.
 
 ## How it is made
 
 | part | what it holds |
 |---|---|
 | `core/` | all of the logic: SQLite, catalogues, imports, exports, labels. No interface, no window |
-| `app/` | the Tauri 2 window: four commands (`api`, `upload`, `save`, `open_link`) and the `cover:` address for the pictures |
+| `app/` | the Tauri 2 window: a few commands (`api`, `upload`, `save`, `backup`, `restore`, `choose_folder`, `open_folder`, `open_link`) and the `cover:` address for the pictures |
 | `ui/` | the interface: plain JavaScript modules, no framework and no build step |
 | `devserver/` | serves `ui/` and `core/` over HTTP to the browser tests. Never shipped |
 | `e2e/` | the browser tests |
 | `tools/` | golden answers, sample library, screenshots, check of the export |
 
-A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`.
+A request goes from `ui/js/lib.js` to the `api` command, to `core/src/routes.rs`, which answers like a small REST API though no port is opened. The test server sends the same requests over HTTP, so the tests go through the same code as the application, except for `app/src/main.rs`, whose commands have tests of their own on Tauri's mock window. The ones that open a system dialog (`save`, `backup`, `restore`, `choose_folder`) are not covered by any.
 
-In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
+In `core/src`: `routes.rs` the addresses; `catalog.rs` books, authors, genres, shelves, loans; `scrape.rs` the catalogues of books and the rules on which addresses may be called; `items.rs` records and films; `exchange.rs` import, export, backup and restore; `copies.rs` the copies the program makes by itself, which ones it keeps, and the rescue of a damaged library; `diary.rs` readings, notes and photographs; `tidy.rs` duplicates and names to merge; `labels.rs` the PDF; `schema.sql` the tables, with Italian names as in Pinakes; `db.rs` opening and version of the file.
 
-In `ui/js`: `app.js` the pages and the menu, `books.js` everything about a book, `rest.js` the other pages, `lib.js` the shared pieces.
+In `ui/js`: `app.js` the pages and the menu, `catalogue.js` the whole collection and `view.js` one item, both without the menu and only to look at, `books.js` the collection and the page that manages a book, `diary.js` readings, notes and photographs on it, `tidy.js` what is to be sorted out and adding many at a time, `rest.js` the other pages, `lib.js` the shared pieces.
 
 ## Working on it
 
 ```bash
-cargo test -p pinakes-core
+cargo test --workspace
 ```
 
 ```bash
-cargo build -p pinakes-devserver && npm ci && npx playwright install chromium && npm test
+cargo build -p pinakes-devserver && npm ci && npx playwright install chromium webkit && npm test
 ```
 
 To look at it in a browser with a library full of books (this one does use the network):
@@ -91,8 +91,8 @@ Here a tag is the right way (on the web project it is forbidden):
 
 1. Write the version in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and rewrite the first paragraph of `docs/RELEASE-NOTES.md`.
 2. Commit, push, wait for CI.
-3. `git tag -a v0.1.8 -m "Pinakes Desktop 0.1.8"` and `git push origin v0.1.8`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
-4. `gh workflow run smoke.yml -f tag=v0.1.8`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, and leaves screenshots. The Apple silicon package has to be opened on a Mac.
+3. `git tag -a v0.2.0 -m "Pinakes Desktop 0.2.0"` and `git push origin v0.2.0`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
+4. `gh workflow run smoke.yml -f tag=v0.2.0`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, on macOS Apple silicon too, and leaves screenshots.
 
 The macOS runners for Apple silicon sometimes never start and the job ends as `cancelled`: `gh run rerun <id> --failed` is enough.
 
@@ -101,7 +101,7 @@ The macOS runners for Apple silicon sometimes never start and the job ends as `c
 - **No open port, no account, no telemetry.** The application goes out only to ask the catalogues.
 - **A change that cannot be undone makes a copy first** (`copies::make`), and stops if the copy fails. The copy of the day is made before the first change of any kind, and a failure there is only logged. Copies hold no pictures: a cover file is deleted only when no copy names it.
 - **Personal keys never leave the computer in a backup, and are never taken from one.** The same holds for the address of the user's own catalogue: a backup made by someone else could otherwise send the key somewhere else.
-- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So the first change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, where the migration step still has to be written: there has been one version only.
+- **A restored file must have exactly the schema of this program.** It could carry triggers or views. So a change of schema has to bring an old library to the same schema as a new one, letter by letter, and raise `VERSION` in `db.rs`, now 3: version 2 added the order of names and titles, version 3 the readings, notes, photographs and the fields of loans and copies. A copy of the library is set aside before it is updated, and `core/tests/update.rs` does it on libraries written by the earlier versions.
 - **Import never erases.** An empty cell changes nothing, and the catalogues fill in only what is missing. The web version differs on purpose.
 - **The export for the web is two files, to be imported in order.** No single format of Pinakes web carries everything. Covers do not travel: the web looks them up again by ISBN.
 - **The requests to the catalogues carry the public address of Pinakes** (`https://github.com/fabiodalez-dev/Pinakes`), with the owner's consent. Without a contact address Wikidata allows about ten requests a minute.
@@ -113,10 +113,13 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 - **Covers.** Open Library, Google Books (with a key) and Goodreads come first. If none has one, `shop_cover` in `scrape.rs` asks Amazon for the picture of the ISBN-10; its "no picture" is a 43-byte GIF, which `cover` refuses. Google's pictures without a key were left out: too many are placeholders. A book with a 979 ISBN has no ISBN-10, so it cannot use this source.
 - **Catalogue.** `ui/js/catalogue.js`, a page without the menu (`body.pieno`). Short filters come with `/overview`; authors, publishers, series and genres are asked to `/overview/<filter>` when their box is opened, sixty at a time, narrowed by what is typed. Going back from an item finds the same covers at the same height.
+- **Looking and managing.** Covers lead to `#/scheda/<id>` (`view.js`), which has no field; *Manage* leads to `#/libro/<id>`. `neighbours` in `catalogue.js` gives the item before and after, in the order the catalogue was last seen in.
 - **Overview.** `catalog::overview` counts every choice under the other filters, never under its own, so a choice can be changed without removing it first. The selection lives in the address (`#/?media=disco&stato=letto`), and the collection opens on the same one.
 
 ## Traps already met
 
+- An Enter pressed twice reached the button *Add* when the catalogues answered at once, and added the book. The button ignores the keyboard for its first half second.
+- A lookup waits at most three seconds more once a catalogue has given a complete record (`Hurried` in `scrape.rs`).
 - Wikidata, when busy, answers 200 with an error inside (`cirrussearch-too-busy-error`). It is not "no results".
 - K10plus often does not answer in time. The lookup goes on without it, and the check in `smoke.yml` only warns.
 - The test server gives each connection a thread. With a pool, a connection opened by the browser and left idle kept a real request waiting, and tests failed at random.
@@ -134,9 +137,12 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 Not finished or not verified:
 
-- **0.1.7** is published. `smoke.yml` opened its packages on Mac Intel, Windows, Ubuntu, Debian and Fedora, and the AppImage; it does not cover the Apple silicon package. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
+- **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. For 0.2.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
 - **Discogs with a real token** was never tried: only the owner can enter theirs. A wrong one is refused correctly, and the good answers are tested on recorded data.
-- **axe-core, other browser engines and two restores at the same instant** are not tested.
+- **The dialogs of the system** (choosing a file or a folder, saving a backup) were never pressed in the real window, nor were two restores at the same instant.
+- **StoryGraph**: its columns are written from what is published about them, and were never tried on a file somebody really exported.
+- **Updates**: the program says when there is a newer version, only if the releases are public. It does not install it: a signed updater needs the repository to be public.
+- **The catalogues** are asked for real once a week by `sources.yml`. On 25 December 2026 K10plus was not answering.
 
 In the web project, born from this work:
 

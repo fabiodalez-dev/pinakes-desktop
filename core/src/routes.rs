@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
 const SETTINGS: [&str; 12] = ["primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
+fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 const LOCALES: [&str; 5] = ["it", "en", "fr", "de", "da"];
 
 fn ok(v: Value) -> Res<Reply> {
@@ -112,7 +114,7 @@ fn merge(app: &App, b: &Value) -> Res<Value> {
         // without its picture the item is still one
         if let Ok(i) = std::fs::read(app.dir.join("copertine").join(n)) { set_cover(app, keep, &i)?; }
     }
-    Ok(catalog::get(&app.db(), keep)?)
+    catalog::get(&app.db(), keep)
 }
 
 fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
@@ -315,6 +317,13 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 i["posseduto"] = owned(app, i["isbn"].as_str().unwrap_or(""))?;
             }
             ok(v)
+        }
+        // asked only when somebody presses the button: which version is the last one
+        ("GET", ["update"]) => {
+            let last = scrape::get_json(&*app.web, UPDATES, None).map_err(|_| Error::new(502, "Non riesco a controllare: riprova quando sei in rete."))?;
+            let tag = last.as_ref().and_then(|v| v["tag_name"].as_str()).map(|t| t.trim_start_matches('v').to_string());
+            let newer = tag.as_deref().is_some_and(|t| version(t) > version(env!("CARGO_PKG_VERSION")));
+            ok(json!({ "versione": env!("CARGO_PKG_VERSION"), "ultima": tag, "nuova": newer, "pagina": "https://github.com/fabiodalez-dev/pinakes-desktop/releases/latest" }))
         }
         // so many a year; none, or zero, takes the goal away
         ("PUT", ["goal", year]) => {

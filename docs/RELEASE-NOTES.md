@@ -1,11 +1,15 @@
-Pinakes Desktop 0.1.8: the library looks after itself. A copy is made before the first change of each day, and before importing, merging, deleting or editing several items at once; each one is listed under *Import and export*, with a button that puts the library back as it was. A full backup, covers included, can also be written every week to a folder of your choice, such as an external disk. Backups are read back from the disk before they count as made, and no longer need to fit in memory. A damaged library no longer closes the program: it offers its last copy and keeps the damaged file aside. Unexpected errors are written to a log in the data folder, which never leaves the computer. The trash shows all of its pages and says how many items it is about to delete.
+Pinakes Desktop 0.2.0: a page to look at things, apart from the ones that change them. A click on a cover opens the item across the whole window: a large cover, the author, the description, tracks, quotations, notes and photographs, then the rest of the series and of the author. Nothing on it can be changed by mistake; *Manage* leads to the page with the fields and the buttons. The arrows, on the screen or on the keyboard, turn from one item to the next in the order the catalogue was in.
 
-A new *Catalogue* page shows everything you have across the whole window, without the menu: covers or a list, more of them as you scroll, and filters by author, publisher, genre, series, place, language, decade, reading and rating, each with the number of items it would give. The kind comes first, as a large choice: everything, or only the books, the records, the films you own, and the filters follow it. Importing thousands of rows takes seconds instead of most of a minute. A library of an earlier version is updated when it is opened, after a copy of it is set aside.
+**Reading.** Every reading of an item has its own dates, vote and note, so a book read twice says so. Notes and quotations carry a page and a date. A goal for the year can be set in the statistics, which also list what was read in it. **Photographs** of your own copy: the dedication, a flaw, how it looked before a loan. **Loans** say how the item left and came back, who to call, and can be corrected; an item can be marked as not to be lent. **More fields:** owner, signed copy, dedication, condition.
+
+**To sort out** gathers what needs care: duplicates to merge, names written in two ways, items without a cover, a place or a genre. **Many at a time:** scan one barcode after the other and the items queue up. **Goodreads and StoryGraph** exports can be imported, with votes, shelves, reviews and dates. *Check for updates*, in the settings, asks only when you press it.
+
+The search puts the original before its tributes and covers, and a slow catalogue no longer holds back a complete answer. An Enter meant for the search no longer adds the book that has just been found. A picture made to fill the memory is refused. The window opens where it was left. Pages were checked for accessibility, and tried on the browser engine that macOS and Linux use.
 
 Pinakes Desktop is a personal library for books, records and films, on macOS, Windows and Linux.
 
 - Add by ISBN, barcode, catalogue number or title; the public catalogues fill in the rest.
-- Import Excel, OpenDocument, CSV and LibraryThing files, then complete them from the catalogues.
+- Import Excel, OpenDocument, CSV, LibraryThing, Goodreads and StoryGraph files, then complete them from the catalogues.
 - Shelves with the order of the books, PDF labels with barcode, loans, wishes, reading, statistics.
 - Export to Pinakes on the web, with personal data.
 - Italian, English, French, German and Danish.

@@ -87,7 +87,7 @@ test('more covers arrive while scrolling, and coming back finds the same place',
   expect(new Set(ids).size).toBe(131);
   await app.locator('.volume', { hasText: 'Volume 100' }).click();
   await expect(app.locator('h1')).toHaveText('Volume 100');
-  await expect(app.locator('#side')).toBeVisible();
+  await expect(app.locator('#side')).toBeHidden();
   await app.goBack();
   await expect(app.locator('.volume')).toHaveCount(131);
   await expect(app.locator('.volume', { hasText: 'Volume 100' })).toBeInViewport();

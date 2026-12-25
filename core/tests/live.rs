@@ -8,7 +8,8 @@ fn every_source_still_answers() {
     let (web, k) = (Web::new(), Keys::default());
     let book = |n: &str| match n { "SBN" => "9788806219352", "BnF" => "9782070360024", "DNB" => "9783518366721", "Libris" => "9789129688313", "BIBSYS" => "9788205389823", "Library of Congress" => "9780140449136", _ => "9780261103252" };
     let has = |r: Result<bool, String>| match r { Ok(true) => Ok(()), Ok(false) => Err("no title".to_string()), Err(e) => Err(e) };
-    let mut asks: Vec<(String, Box<dyn Fn() -> Result<(), String>>)> = vec![];
+    type Ask<'a> = Box<dyn Fn() -> Result<(), String> + 'a>;
+    let mut asks: Vec<(String, Ask)> = vec![];
     for n in scrape::catalogues() {
         let (web, k) = (&web, &k);
         asks.push((n.into(), Box::new(move || has(scrape::ask(web, n, book(n), k).map(|b| b.is_some_and(|b| b.contains_key("titolo")))))));

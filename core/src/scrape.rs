@@ -646,8 +646,8 @@ fn unimarc_book(m: &Marc) -> Option<Book> {
     }
     put(&mut b, "edizione", text::clean_edition(m.one("205", 'a')));
     for tag in ["225", "410"] {
-        put(&mut b, "collana", isbd(sub_any(&m, tag, &['a', 't'])));
-        put(&mut b, "numero_serie", sub_any(&m, tag, &['v']));
+        put(&mut b, "collana", isbd(sub_any(m, tag, &['a', 't'])));
+        put(&mut b, "numero_serie", sub_any(m, tag, &['v']));
     }
     put(&mut b, "descrizione", m.one("330", 'a'));
     dewey(&mut b, m.one("676", 'a'));

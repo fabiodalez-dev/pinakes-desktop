@@ -2,6 +2,7 @@ import { $, $$, api, by, count, cover, day, fail, get, h, icon, put, setLocale, 
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
+import { view } from './view.js';
 import { batch, tidy } from './tidy.js';
 
 const MENU = () => [
@@ -74,7 +75,7 @@ async function home(el, _m, q) {
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const bars = (l, k, name) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.slice(0, 8).map(x => h`<li><span><a class="link" href="#${to({ [k]: x.id })}">${name(x)}</a></span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div>${add}</div>
-    ${steps}${old ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}
+    ${steps}${old && !steps ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}
     <nav class="tipi" aria-label="${t('Tipo')}">${tabs.map(([k, [name, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${name}</span><b>${count(k ? here[k] ?? 0 : o.tipi.reduce((a, x) => a + x.n, 0))}</b></a>`)}</nav>
     <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(T.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${t('desideri')}</a></li></ul>
     ${T.libri || chosen ? h`<form class="barra scegli-casa" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>
@@ -84,7 +85,7 @@ async function home(el, _m, q) {
     ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
       ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
     : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
-    ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p>
+    ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/scheda/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${b.numero_pagine ? h`<progress max="${b.numero_pagine}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
       <form><input name="p" type="number" min="0" ${b.numero_pagine ? h`max="${b.numero_pagine}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${t('Pagina')}" placeholder="${t('Pagina')}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
     <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#${to({}, '/libri')}">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
@@ -114,7 +115,7 @@ async function home(el, _m, q) {
 }
 
 const ROUTES = [
-  [/^\/$/, home], [/^\/catalogo$/, catalogue], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, rest.shelves], [/^\/scaffali\/(\d+)$/, rest.oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash],
 ];
 let here = null, shown = 0;
@@ -141,7 +142,7 @@ export async function render() {
   }
   if (me !== shown) return;
   const top = $('#main').scrollTop;
-  document.body.classList.toggle('pieno', path === '/catalogo');
+  document.body.classList.toggle('pieno', path === '/catalogo' || path.startsWith('/scheda/'));
   $('#main').replaceChildren(el);
   $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';

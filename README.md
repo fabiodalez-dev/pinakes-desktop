@@ -8,11 +8,15 @@ There is no server, no account and no database to install. The application opens
 
 - **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
 - **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
+- **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
 - **Browse everything on one page.** The catalogue takes the whole window: covers or a list, with filters by author, publisher, genre, series, place, language, decade, reading and rating, each with its figures.
 - **Import a spreadsheet, then let it complete itself.** Excel, OpenDocument or CSV, with titles or just a column of ISBNs. A preview shows what will happen; afterwards the catalogues fill in covers and missing data, and never overwrite what you wrote.
 - **Shelves.** Room, bookcase, shelf; the order of the books on each one, by hand or sorted; a shelf set aside for a genre is suggested when you add a book of that genre.
 - **Labels.** PDF labels with barcode for books and shelves, on label printers or on A4 sheets.
-- **Loans, wishes, reading.** Who has a book and since when, what you want to buy, what you are reading, with ratings, notes and statistics.
+- **Loans and wishes.** Who has a book and since when, how it left and came back, what you want to buy.
+- **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
+- **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
+- **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match.
 - **In five languages:** Italian, English, French, German and Danish.
 
@@ -57,11 +61,11 @@ cargo tauri build
 ## Tests
 
 ```bash
-cargo test -p pinakes-core
+cargo test --workspace
 ```
 
 ```bash
-cargo build -p pinakes-devserver && npm ci && npx playwright install chromium && npm test
+cargo build -p pinakes-devserver && npm ci && npx playwright install chromium webkit && npm test
 ```
 
 The tests use recorded answers of the catalogues and need no network. [docs/TEST-MATRIX.md](docs/TEST-MATRIX.md) says what became of each test of Pinakes.

@@ -1,4 +1,4 @@
-import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, genreTree, get, h, icon, locale, MEDIA, mini, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render, restart } from './app.js';
 import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
@@ -151,7 +151,7 @@ export async function oneShelf(el, m) {
   do { r = await get('/books', { ...q, page: r ? r.page + 1 : 1 }); items = items.concat(r.items); } while (items.length < r.total && r.items.length);
   put(el, h`<div class="testa"><div><h1>${shelf(s)}</h1><p>${t('Risultati: {n}', { n: count(items.length) })}. ${t('Trascina le righe per metterle nell’ordine in cui stanno sullo scaffale.')}</p></div><div class="azioni"><a class="b" href="#/scaffali">${t('Tutti gli scaffali')}</a>${items.length ? h`<button class="b" id="et">${icon('tag')}${t('Etichette')}</button><button class="b" id="inv">${icon('file')}${t('Inventario')}</button>` : ''}</div></div>
     ${items.length ? h`<div class="barra"><span>${t('Riordina per')}</span>${[['autore', t('Autore')], ['titolo', t('Titolo')], ['anno', t('Anno')], ['dewey', 'Dewey']].map(([k, l]) => h`<button class="b" data-per="${k}">${l}</button>`)}</div>
-    <div class="tabw"><table class="tab"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Dewey')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map((b, i) => h`<tr data-id="${b.id}"><td class="num">${i + 1}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.classificazione_dewey}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}</div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Assegna i libri dalla loro scheda, o selezionali nell’elenco e scegli Modifica.')}</p><div class="azioni"><a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a></div></div>`}`);
+    <div class="tabw"><table class="tab"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Dewey')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map((b, i) => h`<tr data-id="${b.id}"><td class="num">${i + 1}</td><td>${mini(b)}</td><td><a href="#/scheda/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.classificazione_dewey}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}</div></td></tr>`)}</tbody></table></div>` : h`<div class="vuoto"><h2>${t('Lo scaffale è ancora vuoto')}</h2><p>${t('Assegna i libri dalla loro scheda, o selezionali nell’elenco e scegli Modifica.')}</p><div class="azioni"><a class="b" href="#/libri?senza_posizione=1">${t('Libri senza posto')}</a></div></div>`}`);
   const body = $('tbody', el);
   if (!body) return;
   sortable(body, () => { const rows = $$('tr', body); rows.forEach((r, i) => { r.cells[0].textContent = i + 1; }); api('PUT', `/shelves/${id}/order`, { ids: rows.map(r => +r.dataset.id) }).catch(fail); });
@@ -165,11 +165,19 @@ export async function stats(el, _m, q) {
   const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
   const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
+  const goal = s.obiettivo, now = today(), left = goal - read;
+  // how many a month are still needed, while the year lasts
+  const months = +now.slice(0, 4) === y ? 13 - +now.slice(5, 7) : 0;
+  const pace = goal ? left <= 0 ? t('Obiettivo raggiunto.') : months ? t('Ne mancano {n}: circa {m} al mese.', { n: count(left), m: count(Math.ceil(left / months)) }) : t('Ne mancavano {n}.', { n: count(left) }) : '';
   put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>
     <ul class="cifre"><li><b>${count(T.libri)}</b>${t('titoli')}</li><li><b>${count(T.copie)}</b>${t('copie')}</li><li><b>${count(T.letti)}</b>${t('letti')}</li><li><b>${count(T.pagine_lette)}</b>${t('pagine lette')}</li>${T.voto ? h`<li><b>${money(T.voto)}</b>${t('voto medio')}</li>` : ''}${T.valore ? h`<li><b>${money(T.valore)}</b>${t('valore stimato')}</li>` : ''}</ul>
     <section><div class="testa"><h2>${t('Letti nel {n}: {m}', { n: y, m: count(read) })}</h2><div class="azioni"><a class="b ico" href="#/statistiche?anno=${y - 1}" aria-label="${y - 1}">${icon('su')}</a><a class="b ico" href="#/statistiche?anno=${y + 1}" aria-label="${y + 1}">${icon('giu')}</a></div></div>
       <div class="mesi">${month.map((n, i) => h`<div><b>${n || ''}</b><i style="height:${n / top * 75}%"></i>${new Date(2024, i, 15).toLocaleDateString(locale, { month: 'short' })}</div>`)}</div></section>
+    <section class="sez" id="anno"><div class="testa"><h2>${goal ? t('Obiettivo {y}: {n} su {m}', { y, n: count(read), m: count(goal) }) : t('Obiettivo dell’anno')}</h2><button type="button" class="b" id="meta">${goal ? t('Cambia l’obiettivo') : t('Scegli un obiettivo')}</button></div>
+      ${goal ? h`<progress max="${goal}" value="${Math.min(read, goal)}" aria-label="${t('Avanzamento')}"></progress><p>${pace}</p>` : h`<p>${t('Quanti ne vuoi leggere? Tengo il conto io, riletture comprese.')}</p>`}
+      ${s.diario.length ? h`<ul class="righe">${s.diario.map(r => h`<li><a href="#/scheda/${r.id}">${cover({ ...r, autori: [] }, true)}</a><div><a href="#/scheda/${r.id}"><b>${r.titolo}</b></a> ${rating(r.voto)}<br><small>${[r.autore, day(r.fine)].filter(Boolean).join(' · ')}</small>${r.nota ? h`<p class="testo">${r.nota}</p>` : ''}</div></li>`)}</ul>` : ''}</section>
     <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: t(MEDIA[x.nome]) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>`);
+  $('#meta', el).onclick = async () => { if (await ask({ title: t('Obiettivo {y}', { y }), body: field('n', t('Quanti in un anno'), goal || 12, { type: 'number', attrs: 'min="0" max="9999"', help: t('Zero lo toglie.') }), submit: v => api('PUT', `/goal/${y}`, { n: +v.n || 0 }) })) { toast(t('Salvato.')); render(); } };
 }
 
 // ---- files -----------------------------------------------------------------
@@ -179,7 +187,7 @@ const WHY = { giornaliera: 'Prima modifica del giorno', importazione: 'Importazi
 export async function files(el) {
   const [s, todo, { items: copies }] = await Promise.all([get('/settings'), get('/books/incomplete'), get('/copies')]);
   put(el, h`<div class="testa"><h1>${t('Importa ed esporta')}</h1></div>
-    <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing.')}</p><br>
+    <section><h2>${t('Importa un elenco')}</h2><p>${t('Un foglio Excel, OpenDocument o CSV con i titoli o anche solo gli ISBN, un CSV di Pinakes, un’esportazione di LibraryThing, Goodreads o StoryGraph.')}</p><br>
       <label class="carica" id="imp"><input type="file" class="sr" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"><b>${t('Scegli il file')}</b>${t('oppure trascinalo qui')}</label><p><button class="link" id="mod">${t('Scarica un foglio di esempio')}</button></p><div id="ant" aria-live="polite"></div></section>
     <section class="sez"><div class="riquadro"><h2>${t('Completa la biblioteca')}</h2><p>${todo.ids.length ? t('Schede con copertina, autore, editore, anno o descrizione mancanti: {n}. Le cerco nei cataloghi per codice o per titolo, senza toccare quello che hai scritto tu.', { n: count(todo.ids.length) }) : t('Nessuna scheda ha dati da completare.')}</p>${todo.ids.length ? h`<button class="b p" id="tutti">${icon('rete')}${t('Completa la biblioteca')}</button>` : ''}</div></section>
     <section class="sez duecol"><div class="riquadro"><h2>${t('Esporta')}</h2><p>${t('Porta i libri su Pinakes web, su LibraryThing o in un foglio di calcolo.')}</p><button class="b p" id="esp">${t('Esporta')}</button></div>
@@ -256,8 +264,18 @@ export async function settings(el) {
       <h2>${t('Sempre attivi, senza account')}</h2><dl class="fonti">${[[t('Libri'), 'Servizio Bibliotecario Nazionale (SBN), Open Library, BnF, DNB, Libris, Library of Congress, K10plus, BIBSYS'], [t('Dischi'), 'MusicBrainz, Deezer'], [t('Film'), 'Wikidata, Wikipedia'], [t('Copertine'), 'Open Library, Goodreads, Amazon, Cover Art Archive, Deezer']].map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></fieldset>
     <button class="b p">${t('Salva')}</button></form>
     <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
-    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
+    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
+  // only when asked: the program calls nobody by itself
+  $('#agg', el).onclick = async e => {
+    const b = e.currentTarget, say = $('#nuove', el); b.disabled = true;
+    try {
+      const u = await get('/update');
+      put(say, u.nuova ? t('È uscita la {v}. Scarica l’installatore e aprilo: la biblioteca resta dov’è.', { v: u.ultima }) : u.ultima ? t('Hai già l’ultima versione.') : t('Le versioni non sono pubbliche: le trovi nella pagina del progetto, se vi hai accesso.'));
+      if (u.nuova || !u.ultima) { const l = put(document.createElement('span'), h` <button type="button" class="link">${t('Apri la pagina')}</button>`); $('button', l).onclick = () => openLink(u.pagina); say.append(l); }
+    } catch (x) { fail(x); }
+    b.disabled = false;
+  };
   $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
   const SITE = { discogs: 'https://www.discogs.com/settings/developers', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
   $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));

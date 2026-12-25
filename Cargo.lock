@@ -3014,7 +3014,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinakes-core"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "barcoders",
  "base64 0.22.1",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "pinakes-desktop"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "pinakes-core",
  "serde",
@@ -3050,11 +3050,13 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tauri-plugin-window-state",
+ "tempfile",
 ]
 
 [[package]]
 name = "pinakes-devserver"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "pinakes-core",
 ]
@@ -4354,6 +4356,21 @@ dependencies = [
  "tracing",
  "windows-sys 0.60.2",
  "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-window-state"
+version = "2.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73736611e14142408d15353e21e3cca2f12a3cfb523ad0ce85999b6d2ef1a704"
+dependencies = [
+ "bitflags 2.13.2",
+ "log",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

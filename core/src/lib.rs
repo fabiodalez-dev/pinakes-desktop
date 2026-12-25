@@ -1,4 +1,6 @@
 //! Pinakes Desktop core: a personal library in one SQLite file.
+// `re!` keeps what it compiles: in a loop too it is built once
+#![allow(clippy::regex_creation_in_loops)]
 #[macro_use]
 pub mod text;
 pub mod catalog;

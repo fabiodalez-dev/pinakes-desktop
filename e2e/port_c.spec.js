@@ -105,9 +105,23 @@ test('a double Enter asks the catalogues once', async ({ app }) => {
   await app.open('/aggiungi');
   const asked = []; app.on('request', r => /\/api\/lookup\?/.test(r.url()) && asked.push(r.url()));
   await box(app, 'ISBN, titolo o autore').fill('9788807900389');
-  await app.keyboard.press('Enter'); await app.keyboard.press('Enter');
+  await Promise.all([app.keyboard.press('Enter'), app.keyboard.press('Enter')]);
   await expect(app.locator('.trovato')).toHaveCount(1);
   expect(asked.length).toBe(1);
+});
+test('an Enter that was meant for the search does not add the book', async ({ app, lib }) => {
+  const before = (await lib.api('GET', '/books')).total;
+  await app.open('/aggiungi');
+  // the second Enter arrives as soon as the button has the focus: nobody has read what was found
+  await app.evaluate(() => { new MutationObserver((_, o) => { if (document.activeElement?.id === 'ok') { o.disconnect(); document.activeElement.click(); } }).observe(document.querySelector('#ris'), { childList: true, subtree: true }); });
+  await box(app, 'ISBN, titolo o autore').fill('9788807900389');
+  await app.keyboard.press('Enter');
+  await expect(app.locator('.trovato #ok')).toBeEnabled();
+  await app.waitForTimeout(700);
+  expect((await lib.api('GET', '/books')).total).toBe(before);
+  await app.keyboard.press('Enter');
+  await app.toast('Aggiunto');
+  expect((await lib.api('GET', '/books')).total).toBe(before + 1);
 });
 test('an empty code says what to write', async ({ app }) => {
   await app.open('/aggiungi');

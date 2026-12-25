@@ -63,6 +63,7 @@ test('shelves: create, put, order by hand, sort', async ({ app, lib }) => {
 test('labels: one book, a sheet for the shelf, the shelves', async ({ app }) => {
   await app.open('/libri?q=alfa');
   await app.locator('.volume a').first().click();
+  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('button', { name: 'Etichetta' }).click();
   const make = () => app.save_(() => app.getByRole('dialog').getByRole('button', { name: 'Crea il PDF' }).click());
   await expect(app.getByRole('dialog').getByLabel('Etichette già usate')).toBeHidden();
@@ -80,6 +81,7 @@ test('labels: one book, a sheet for the shelf, the shelves', async ({ app }) => 
 test('a loan: out, late, back; one copy is lent once', async ({ app }) => {
   await app.open('/libri?q=zeta');
   await app.locator('.volume a').first().click();
+  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('button', { name: 'Presta', exact: true }).click();
   const d = app.getByRole('dialog');
   await d.getByLabel('A chi').fill('Marta'); await d.getByLabel('Dal').fill('2024-01-01'); await d.getByLabel('Rientro previsto').fill('2024-02-01');
@@ -103,6 +105,7 @@ test('a wish is no book until it is bought', async ({ app }) => {
   await expect(app.locator('.vuoto')).toBeVisible();
   await app.open('/desideri');
   await app.locator('.volume a').first().click();
+  await app.getByRole('link', { name: 'Gestisci' }).click();
   await app.getByRole('button', { name: 'L’ho comprato' }).click();
   await expect(app.getByRole('button', { name: 'L’ho comprato' })).toHaveCount(0);
   await app.open('/libri?q=subito');

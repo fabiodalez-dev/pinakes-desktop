@@ -3,8 +3,8 @@ import { go, render } from './app.js';
 import { lendDialog, loanTable, wireLoans } from './rest.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
 
-export const shelfGrid = (items, pick) => h`<ul class="scaffale">${items.map(b => h`<li class="volume"><a href="#/libro/${b.id}">${cover(b)}<b>${b.titolo}</b><span class="a">${by(b)}</span>${state(b)} ${rating(b.rating)}</a>${pick ? h`<label class="sel"><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''}><span class="sr">${t('Seleziona')} ${b.titolo}</span></label>` : ''}</li>`)}</ul>`;
-export const table = (items, pick) => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
+export const shelfGrid = (items, pick) => h`<ul class="scaffale">${items.map(b => h`<li class="volume"><a href="#/scheda/${b.id}">${cover(b)}<b>${b.titolo}</b><span class="a">${by(b)}</span>${state(b)} ${rating(b.rating)}</a>${pick ? h`<label class="sel"><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''}><span class="sr">${t('Seleziona')} ${b.titolo}</span></label>` : ''}</li>`)}</ul>`;
+export const table = (items, pick) => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/scheda/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
 
 const picked = new Set();
 let view = null;
@@ -168,9 +168,9 @@ export async function labelDialog({ ids = [], scaffali = false, posizione }) {
 }
 
 // ---- one book --------------------------------------------------------------
-const length = m => m < 60 ? t('{n} min', { n: m }) : t('{o} h {n} min', { o: Math.floor(m / 60), n: m % 60 });
+export const length = m => m < 60 ? t('{n} min', { n: m }) : t('{o} h {n} min', { o: Math.floor(m / 60), n: m % 60 });
 /** "A1. So What (9:25)": number, title and time in three columns; a line without a number is a heading. */
-const track = l => { const m = /^(?:([\w-]{1,8})\. )?(.*?)(?: \((\d+(?::\d\d)+)\))?$/.exec(l); return m[1] || m[3] ? h`<li><span>${m[1]}</span><span>${m[2]}</span><span>${m[3]}</span></li>` : h`<li class="lato">${l}</li>`; };
+export const track = l => { const m = /^(?:([\w-]{1,8})\. )?(.*?)(?: \((\d+(?::\d\d)+)\))?$/.exec(l); return m[1] || m[3] ? h`<li><span>${m[1]}</span><span>${m[2]}</span><span>${m[3]}</span></li>` : h`<li class="lato">${l}</li>`; };
 export async function show(el, m) {
   const id = +m[1], [b, { items: loans }, { items: shelves }, diary] = await Promise.all([get(`/books/${id}`), get('/loans', { libro: id }), get('/shelves'), get(`/books/${id}/diary`)]);
   const link = (k, x) => h`<a class="link" href="#/libri?${k}=${x.id}">${k === 'autore' ? shown(x) : x.nome}</a>`;
@@ -184,7 +184,7 @@ export async function show(el, m) {
     ['ISBN-13', b.isbn13], ['ISBN-10', b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['ISSN', b.issn], ['Dewey', b.classificazione_dewey], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Età consigliata'), b.classificazione_eta], [t('Codice regione'), b.codice_regione], [t('Sottotitoli'), b.sottotitoli], [t('Dimensioni'), b.dimensioni],
   ].filter(r => r[1] || r[2]);
   const mine = [[t('Copie'), b.is_desiderata ? null : b.copie_totali], [t('Prezzo'), money(b.prezzo)], [t('Valore'), money(b.value)], [t('Acquistato il'), day(b.data_acquisizione)], [t('Provenienza'), b.from_where], [t('Condizioni'), b.condition_lt], [t('Di chi è'), b.proprietario], [t('Copia firmata'), b.firmata ? t('Sì') : null], [t('Dedica'), b.dedica], [t('Prestito'), b.non_prestare ? t('Da non prestare') : null]].filter(r => r[1]);
-  put(el, h`<div class="scheda"><div>${cover(b, true)}<div class="azioni" style="margin-top:18px"><button class="b" id="cop">${icon('foto')}${b.copertina ? t('Cambia copertina') : t('Aggiungi copertina')}</button></div></div>
+  put(el, h`<p class="torna"><a class="b q" href="#/scheda/${id}">${icon('su')}${t('Torna alla scheda')}</a></p><div class="scheda"><div>${cover(b, true)}<div class="azioni" style="margin-top:18px"><button class="b" id="cop">${icon('foto')}${b.copertina ? t('Cambia copertina') : t('Aggiungi copertina')}</button></div></div>
     <div><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
       <p class="firme">${kind === 'dvd' && people(b, 'principale').length ? t('Regia') + ': ' : ''}${join(people(b, 'principale').map(a => link('autore', a)))}</p>
       ${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Senza un codice ho scelto tra più edizioni con lo stesso titolo: controlla che sia la tua.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
@@ -284,13 +284,16 @@ export async function add(el, _m, q) {
         ${r.posseduto || !b.titolo || wish ? '' : h`<details id="subito"><summary>${t('Aggiungi subito qualche dettaglio')}</summary><div class="griglia">${field('posizione_id', t('Posizione'), last.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}${field('stato_lettura', t('Stato'), 'da_leggere', { options: Object.entries(statesOf(kind)).map(([k, l]) => [k, t(l)]) })}${field('from_where', t('Provenienza'), '', { ph: t('Libreria, regalo, mercatino') })}${field('data_acquisizione', t('Acquistato il'), '', { type: 'date' })}${field('private_comment', t('Note'), '', { cls: 'due', area: 1 })}</div>${photoField(t('Foto di questa copia'))}</details>`}
         <br><div class="azioni">${r.posseduto ? '' : !b.titolo ? h`<button class="b p" id="rivedi">${t('Scrivi il titolo')}</button>` : h`<button class="b p" id="ok">${wish ? t('Aggiungi ai desideri') : t('Aggiungi alla biblioteca')}</button><button class="b" id="rivedi">${t('Controlla prima')}</button>`}</div></div></div>`);
       const book = { ...b, is_desiderata: wish ? 1 : 0 };
+      // a second Enter meant for the search lands here: what has just appeared nobody has read yet
+      const drawn = performance.now(), early = e => !e.detail && performance.now() - drawn < 500;
       $('#ok', box)?.addEventListener('click', async e => {
+        if (early(e)) return;
         e.currentTarget.disabled = true;
         const box_ = $('#subito', box), more = box_ ? Object.fromEntries($$('[name]:not([type=file])', box_).filter(i => i.value).map(i => [i.name, i.value])) : {}, pics = box_ ? [...$('[name=foto]', box_).files] : [];
         last.posizione_id = more.posizione_id || '';
         try { const s = await api('POST', '/books', { ...book, ...more }); await sendPhotos(s.id, pics); toast(t('Aggiunto: {t}', { t: s.titolo }) + (s.avviso ? '. ' + t(s.avviso) : ''), false, [t('Apri'), () => go(`/libro/${s.id}`)]); put(box, ''); f.q.value = ''; f.q.focus(); } catch (x) { fail(x); }
       });
-      $('#rivedi', box)?.addEventListener('click', () => { draft = book; go('/nuovo'); });
+      $('#rivedi', box)?.addEventListener('click', e => { if (early(e)) return; draft = book; go('/nuovo'); });
       ($('#ok', box) || $('#rivedi', box))?.focus();
     } catch (e) {
       if (me !== run) return;

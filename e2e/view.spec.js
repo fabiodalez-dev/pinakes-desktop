@@ -1,0 +1,62 @@
+// The page to look at an item: everything about it, and nothing that changes it.
+const { test, expect } = require('./lib.js');
+test.use({ actionTimeout: 5000 });
+const ids = [];
+test.describe.configure({ mode: 'serial' });
+test.beforeAll(async ({ lib }) => {
+  for (let i = 1; i <= 4; i++) ids.push((await lib.api('POST', '/books', { titolo: `Opera ${i}`, autori: [{ nome: 'Ada Neri' }], editori: [{ nome: 'Adelphi' }], collana: 'Quaderni', numero_serie: String(i), anno_pubblicazione: 1990 + i, descrizione: i === 2 ? 'Una storia di <b>mare</b>.' : null, parole_chiave: 'mare, isole' })).id);
+  ids.push((await lib.api('POST', '/books', { titolo: 'Fuori collana', autori: [{ nome: 'Ada Neri' }] })).id);
+  ids.push((await lib.api('POST', '/books', { titolo: 'Un disco', tipo_media: 'disco', autori: [{ nome: 'Trio Neri' }], tracce: 'A1. Alba (3:10)\nA2. Sera' })).id);
+  await lib.api('POST', `/books/${ids[1]}/notes`, { testo: 'Il mare non dimentica.', pagina: '12', citazione: 1 });
+  await lib.api('POST', `/books/${ids[1]}/notes`, { testo: 'Da rileggere.' });
+  await lib.api('POST', `/books/${ids[1]}/readings`, { inizio: '2024-01-02', fine: '2024-02-03', voto: 5, nota: 'In treno' });
+  await lib.api('POST', '/loans', { libro_id: ids[1], persona: 'Marta', data_prestito: '2026-10-01', data_scadenza: '2099-01-01' });
+});
+
+test('from the catalogue: a click shows the book, and there is nothing to fill in', async ({ app }) => {
+  await app.open('/catalogo?sort=titolo');
+  await app.locator('.volume a', { hasText: 'Opera 2' }).click();
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
+  await expect(app.locator('h1')).toHaveText('Opera 2');
+  await expect(app.locator('#side')).toBeHidden();
+  const page = app.locator('main');
+  for (const w of ['Ada Neri', 'Adelphi', '1992', 'Una storia di mare.', 'Il mare non dimentica.', 'p. 12', 'Da rileggere.', 'In treno', 'Marta']) await expect(page).toContainText(w);
+  await expect(page.locator('input, select, textarea, form')).toHaveCount(0);
+  // what is near it: the series first, then the rest of the author, never itself nor twice
+  await expect(page.locator('.vicini')).toHaveCount(2);
+  await expect(page.locator('.vicini').first().locator('.volume b')).toHaveText(['Opera 1', 'Opera 3', 'Opera 4']);
+  await expect(page.locator('.vicini').last().locator('.volume b')).toHaveText(['Fuori collana']);
+  await page.getByRole('link', { name: 'Gestisci' }).click();
+  await expect(app.locator('[name=stato_lettura]')).toBeVisible();
+  await expect(app.locator('#side')).toBeVisible();
+  await app.getByRole('link', { name: 'Torna alla scheda' }).click();
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
+});
+test('the pages turn in the order of the catalogue, with the filters it had', async ({ app }) => {
+  await app.open('/catalogo?sort=titolo&q=opera');
+  await app.locator('.volume a').first().click();
+  await expect(app.locator('h1')).toHaveText('Opera 1');
+  await expect(app.getByRole('link', { name: 'Precedente' })).toHaveCount(0);
+  await app.getByRole('link', { name: 'Successivo' }).click();
+  await expect(app.locator('h1')).toHaveText('Opera 2');
+  await app.keyboard.press('ArrowRight');
+  await expect(app.locator('h1')).toHaveText('Opera 3');
+  await app.keyboard.press('ArrowLeft');
+  await expect(app.locator('h1')).toHaveText('Opera 2');
+  await app.locator('.vista-testa').getByRole('link', { name: 'Catalogo' }).click();
+  await expect(app.locator('.volume')).toHaveCount(4);
+  await expect(app).toHaveURL(/sort=titolo/);
+});
+test('author, series and words lead back to the catalogue, filtered', async ({ app }) => {
+  await app.open(`/scheda/${ids[0]}`);
+  await app.locator('.autori a').click();
+  await expect(app.locator('.volume')).toHaveCount(5);
+  await app.open(`/scheda/${ids[0]}`);
+  await app.locator('.chip', { hasText: 'isole' }).click();
+  await expect(app.locator('.volume')).toHaveCount(4);
+});
+test('a record says it in its own words', async ({ app }) => {
+  await app.open(`/scheda/${ids[5]}`);
+  await expect(app.locator('.tracce li')).toHaveCount(2);
+  await expect(app.locator('.segni')).toContainText('Da ascoltare');
+});

@@ -7,13 +7,23 @@ const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', gene
 const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', ...FLAGS];
 let view = null;
 // where one was: opening an item and coming back shows the same covers at the same height
-let left = { at: '', pages: 1, top: 0 };
+let left = { at: '', pages: 1, top: 0, ids: [], more: false };
+const query = at => ({ ...Object.fromEntries(new URLSearchParams(at)), desiderata: 0, per: PER });
+/** What comes before and after an item, in the order the catalogue was last seen in. */
+export async function neighbours(id) {
+  const mine = left, i = mine.ids.indexOf(id);
+  if (i >= 0 && i === mine.ids.length - 1 && mine.more) {
+    const r = await get('/books', { ...query(mine.at), page: mine.pages + 1 }).catch(() => null);
+    if (r && mine.ids.length - 1 === i) { mine.ids.push(...r.items.map(x => x.id)); mine.pages++; mine.more = r.items.length > 0 && mine.pages * PER < r.total; }
+  }
+  return { at: mine.at, before: i > 0 ? mine.ids[i - 1] : null, after: i >= 0 ? mine.ids[i + 1] ?? null : null };
+}
 
 export async function catalogue(el, _m, q) {
   view ??= (await get('/settings')).vista || 'griglia';
   const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && ['media', 'sort', 'dir', ...PICKS].includes(k)));
   const at = new URLSearchParams(p).toString(), pages = left.at === at ? left.pages : 1;
-  const load = page => get('/books', { ...p, desiderata: 0, per: PER, page });
+  const load = page => get('/books', { ...query(at), page });
   const named = async k => (await get(`/${LONG[k]}/${p[k]}`).catch(() => null))?.nome ?? p[k];
   const [o, first, ...rest] = await Promise.all([get('/overview', p), ...Array.from({ length: pages }, (_, i) => load(i + 1))]);
   const name = Object.fromEntries(await Promise.all(Object.keys(LONG).filter(k => p[k]).map(async k => [k, await named(k)])));
@@ -93,7 +103,7 @@ export async function catalogue(el, _m, q) {
   el.addEventListener('click', e => { if (!e.target.closest('.tendina')) shut(); });
 
   // the rest arrives while one scrolls
-  left = { at, pages, top: left.at === at ? left.top : 0 };
+  left = { at, pages, top: left.at === at ? left.top : 0, ids: items.map(x => x.id), more: items.length < first.total };
   const mine = left;
   el.dataset.top = mine.top;
   main.onscroll = () => { if (el.isConnected) mine.top = main.scrollTop; };
@@ -105,9 +115,9 @@ export async function catalogue(el, _m, q) {
     const r = await load(mine.pages + 1).catch(() => null);
     busy = false;
     if (!r || !el.isConnected) return;
-    mine.pages++;
+    mine.pages++; mine.ids.push(...r.items.map(x => x.id));
     $(list, el).append(...$(list.slice(7), put(document.createElement('div'), draw(r.items))).children);
-    more.hidden = !r.items.length || mine.pages * PER >= r.total;
+    more.hidden = !r.items.length || mine.pages * PER >= r.total; mine.more = !more.hidden;
     watch.unobserve(more); if (!more.hidden) watch.observe(more);
   };
   const watch = new IntersectionObserver(x => { if (x[0].isIntersecting) next(); }, { root: main, rootMargin: '900px' });

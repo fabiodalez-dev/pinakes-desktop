@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tauri::{ipc::{InvokeBody, Request}, http, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::StateFlags;
 
 type Lib<'a> = State<'a, Arc<App>>;
 
@@ -86,11 +87,22 @@ fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
 
 /// Opens a web page in the system browser; nothing but http(s) is accepted.
 #[tauri::command]
-fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("url".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// What the page asks through `cover:`.
+fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
+    let path = format!("/api/covers{}", uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
+    match lib.handle(Req::new("GET", &path, vec![])) {
+        Reply::File { mime, bytes, .. } => http::Response::builder().header("Content-Type", mime)
+            // the address of a cover changes with its picture
+            .header("Cache-Control", if path.contains("?v=") { "max-age=31536000, immutable" } else { "no-store" }).body(bytes),
+        _ => http::Response::builder().status(404).body(vec![]),
+    }.unwrap()
 }
 
 fn main() {
@@ -103,18 +115,11 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // where the window was and how large; whether it was hidden is left out, or a failed start would hide the next one
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED).build())
         .register_asynchronous_uri_scheme_protocol("cover", |ctx, req, responder| {
             let lib = ctx.app_handle().state::<Arc<App>>().inner().clone();
-            let path = format!("/api/covers{}", req.uri().path_and_query().map(|p| p.as_str()).unwrap_or(""));
-            std::thread::spawn(move || {
-                let r = match lib.handle(Req::new("GET", &path, vec![])) {
-                    Reply::File { mime, bytes, .. } => http::Response::builder().header("Content-Type", mime)
-                        // the address of a cover changes with its picture
-                        .header("Cache-Control", if path.contains("?v=") { "max-age=31536000, immutable" } else { "no-store" }).body(bytes),
-                    _ => http::Response::builder().status(404).body(vec![]),
-                };
-                responder.respond(r.unwrap());
-            });
+            std::thread::spawn(move || responder.respond(picture(&lib, req.uri())));
         })
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("PINAKES_DATA_DIR") {
@@ -195,4 +200,68 @@ fn cannot_open(app: tauri::AppHandle, dir: std::path::PathBuf, e: Error) {
         return;
     }
     asked.dialog().message(text).title("Pinakes Desktop").kind(MessageDialogKind::Warning).buttons(buttons).show(answer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
+
+    /// The real commands on a window that nobody sees.
+    fn window() -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = mock_builder().invoke_handler(tauri::generate_handler![api, upload, open_link]).build(mock_context(noop_assets())).unwrap();
+        app.manage(Arc::new(App::open(dir.path()).unwrap()));
+        let w = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        (app, w, dir)
+    }
+    fn ask(w: &tauri::WebviewWindow<MockRuntime>, cmd: &str, body: InvokeBody, path: Option<&str>) -> Result<Value, Value> {
+        let mut headers = http::HeaderMap::new();
+        if let Some(p) = path { headers.insert("x-path", p.parse().unwrap()); }
+        let url = if cfg!(any(windows, target_os = "android")) { "http://tauri.localhost" } else { "tauri://localhost" };
+        get_ipc_response(w, tauri::webview::InvokeRequest { cmd: cmd.into(), callback: tauri::ipc::CallbackFn(0), error: tauri::ipc::CallbackFn(1), url: url.parse().unwrap(), body, headers, invoke_key: INVOKE_KEY.into() })
+            .map(|b| b.deserialize::<Value>().unwrap())
+    }
+    fn call(w: &tauri::WebviewWindow<MockRuntime>, method: &str, path: &str, body: Value) -> Value {
+        ask(w, "api", InvokeBody::Json(json!({ "method": method, "path": path, "body": body })), None).unwrap()
+    }
+
+    #[test]
+    fn the_window_talks_to_the_library() {
+        let (_app, w, _dir) = window();
+        let b = call(&w, "POST", "/api/books", json!({ "titolo": "Dalla finestra" }));
+        assert!(b["status"] == 201 || b["status"] == 200, "{b}");
+        assert_eq!(call(&w, "GET", "/api/books", Value::Null)["body"]["items"][0]["titolo"], "Dalla finestra");
+        assert_eq!(call(&w, "GET", "/api/books/999", Value::Null)["status"], 404);
+        // a file does not go through this door
+        assert_eq!(call(&w, "GET", "/api/export", Value::Null)["status"], 400);
+    }
+
+    #[test]
+    fn a_picture_goes_in_and_comes_out() {
+        let (app, w, _dir) = window();
+        let id = call(&w, "POST", "/api/books", json!({ "titolo": "Con copertina" }))["body"]["id"].clone();
+        let png = include_bytes!("../icons/32x32.png").to_vec();
+        let r = ask(&w, "upload", InvokeBody::Raw(png.clone()), Some(&format!("/api/books/{id}/cover"))).unwrap();
+        assert_eq!(r["status"], 200, "{r}");
+        assert!(ask(&w, "upload", InvokeBody::Raw(png), None).is_err(), "without saying where");
+        let lib = app.state::<Arc<App>>();
+        let got = picture(&lib, &format!("cover://localhost/{id}?v=1").parse().unwrap());
+        assert!(got.status() == 200 && got.headers()["cache-control"].to_str().unwrap().contains("immutable") && !got.body().is_empty());
+        assert_eq!(picture(&lib, &"cover://localhost/999".parse().unwrap()).status(), 404);
+    }
+
+    #[test]
+    fn only_web_pages_are_opened() {
+        let (_app, w, _dir) = window();
+        for u in ["file:///etc/passwd", "javascript:alert(1)", "ssh://x", ""] {
+            assert_eq!(ask(&w, "open_link", InvokeBody::Json(json!({ "url": u })), None), Err(json!("url")), "{u}");
+        }
+    }
+
+    #[test]
+    fn the_first_words_are_in_every_language() {
+        for l in ["en", "fr", "de", "da"] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
+        assert_eq!(say("it", "Ripristina"), "Ripristina");
+    }
 }

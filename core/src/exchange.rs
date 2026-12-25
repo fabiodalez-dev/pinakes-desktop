@@ -162,11 +162,11 @@ fn yes(s: &str) -> bool {
     ["1", "true", "yes", "y", "si", "sì", "sí", "oui", "ja"].contains(&text::trim(s).to_lowercase().as_str())
 }
 fn reading(s: &str) -> Option<&'static str> {
-    Some(match text::trim(s).to_lowercase().replace('_', " ").as_str() {
+    Some(match text::trim(s).to_lowercase().replace(['_', '-'], " ").as_str() {
         "letto" | "read" | "finito" | "finished" | "lu" | "gelesen" | "læst" | "x" => "letto",
         "in lettura" | "lettura in corso" | "reading" | "currently reading" | "en cours" | "lese ich" | "læser" => "in_lettura",
         "da leggere" | "non letto" | "to read" | "unread" | "no" | "à lire" | "ungelesen" | "ulæst" => "da_leggere",
-        "abbandonato" | "abandoned" | "abandonné" | "abgebrochen" | "opgivet" => "abbandonato",
+        "abbandonato" | "did not finish" | "dnf" | "abandoned" | "abandonné" | "abgebrochen" | "opgivet" => "abbandonato",
         s if yes(s) => "letto",
         _ => return None,
     })
@@ -217,6 +217,63 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     Ok(r)
 }
 fn people(cell: &str) -> Vec<String> { crate::names::split(cell) }
+
+/// The sites where people keep what they have read, each with its own words for the same columns.
+#[derive(Clone, Copy)]
+enum Shelf { Goodreads, StoryGraph }
+impl Shelf {
+    fn of(head: &[String]) -> Option<Shelf> {
+        let has = |k: &str| head.iter().any(|h| text::trim(h).eq_ignore_ascii_case(k));
+        if has("Title") && has("Exclusive Shelf") { Some(Shelf::Goodreads) }
+        else if has("Title") && has("Read Status") && has("Star Rating") { Some(Shelf::StoryGraph) }
+        else { None }
+    }
+    /// A column that is not listed is left out: "Average Rating" is everybody's, not one's own.
+    fn header(self, h: &str) -> String {
+        let h = text::trim(h).to_lowercase();
+        match (self, h.as_str()) {
+            (_, "title") => "titolo",
+            (Shelf::Goodreads, "author") | (Shelf::StoryGraph, "authors") => "autori",
+            (Shelf::Goodreads, "additional authors") => "co_autori",
+            (Shelf::Goodreads, "isbn") => "isbn10",
+            (Shelf::Goodreads, "isbn13") | (Shelf::StoryGraph, "isbn/uid") => "isbn13",
+            (Shelf::Goodreads, "my rating") | (Shelf::StoryGraph, "star rating") => "rating",
+            (Shelf::Goodreads, "publisher") => "editore",
+            (Shelf::Goodreads, "binding") | (Shelf::StoryGraph, "format") => "formato",
+            (Shelf::Goodreads, "number of pages") => "numero_pagine",
+            (Shelf::Goodreads, "year published") => "anno_pubblicazione",
+            (Shelf::Goodreads, "original publication year") => "_anno_prima",
+            (Shelf::Goodreads, "date read") | (Shelf::StoryGraph, "last date read") => "date_read",
+            (Shelf::Goodreads, "bookshelves") | (Shelf::StoryGraph, "tags") => "parole_chiave",
+            (Shelf::Goodreads, "exclusive shelf") | (Shelf::StoryGraph, "read status") => "stato_lettura",
+            (Shelf::Goodreads, "my review") | (Shelf::StoryGraph, "review") => "review",
+            (Shelf::Goodreads, "private notes") => "private_comment",
+            (Shelf::Goodreads, "owned copies") => "copie_totali",
+            _ => return format!("_{h}"),
+        }.into()
+    }
+}
+
+/// The habits of those files: codes written as formulas, the series inside the title, reviews in HTML.
+fn from_shelf(c: &mut Cells) {
+    for k in ["isbn10", "isbn13"] {
+        if let Some(v) = c.get_mut(k) { *v = v.trim().trim_start_matches('=').trim_matches('"').into(); }
+    }
+    if let Some(m) = c.get("titolo").and_then(|t| re!(r"^(.+?)\s*\(([^()]+?),?\s*#(\d+(?:\.\d+)?)\)$").captures(t.trim())).map(|m| [m[1].to_string(), m[2].to_string(), m[3].to_string()]) {
+        let [t, s, n] = m;
+        for (k, v) in [("titolo", t), ("collana", s), ("numero_serie", n)] { c.insert(k.into(), v); }
+    }
+    for k in ["review", "private_comment"] {
+        if let Some(v) = c.get_mut(k) { *v = text::html_to_plain(v); }
+    }
+    // names in a row are parted by commas there, by semicolons here
+    for k in ["autori", "co_autori"] { if let Some(v) = c.get_mut(k) { *v = v.replace(", ", "; "); } }
+    let first = c.remove("_anno_prima").unwrap_or_default();
+    let year = c.entry("anno_pubblicazione".into()).or_default();
+    if year.trim().is_empty() { *year = first; }
+    let own = ["read", "currently-reading", "to-read", "did-not-finish"];
+    if let Some(v) = c.get_mut("parole_chiave") { *v = v.split(',').map(str::trim).filter(|t| !t.is_empty() && !own.contains(t)).collect::<Vec<_>>().join(", "); }
+}
 
 /// Repairs the accents LibraryThing exports are known to break.
 fn repair(s: &str) -> String {
@@ -510,7 +567,8 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
     let raw: Vec<String> = raw.iter().map(|s| s.trim().to_string()).collect();
     let lt = is_librarything(&raw);
     let has_series = raw.iter().any(|h| h.eq_ignore_ascii_case("series"));
-    let head: Vec<String> = raw.iter().map(|h| if lt { h.clone() } else { header(h) }).collect();
+    let shelf = Shelf::of(&raw);
+    let head: Vec<String> = raw.iter().map(|h| if lt { h.clone() } else if let Some(s) = shelf { s.header(h) } else { header(h) }).collect();
     let (mut wrong, mut nameless) = (vec![], 0);
     let tx = c.unchecked_transaction()?;
     let (mut new, mut upd, mut skip, mut ids, mut errors, mut sample) = (0, 0, 0, vec![], vec![], vec![]);
@@ -527,6 +585,7 @@ pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Va
                 let e = cells.entry(h.clone()).or_default();
                 if e.trim().is_empty() { *e = if ["descrizione", "Summary"].contains(&h.as_str()) { v.to_string() } else { text::decode_entities(v) }; }
             }
+            if shelf.is_some() { from_shelf(&mut cells); }
             title = cells.get("titolo").or(cells.get("Title")).map(|t| text::collapse(t)).unwrap_or_default();
             let mut row = if lt { librarything_row(&cells, has_series)? } else { csv_row(&cells)? };
             title = row.book.get("titolo").and_then(|t| t.as_str()).unwrap_or("").into();

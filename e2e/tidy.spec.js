@@ -61,6 +61,7 @@ test('an edition that was guessed says so until it is confirmed', async ({ app: 
   await page.open('/sistemare');
   await page.locator('.compito').filter({ hasText: 'Edizioni da ricontrollare' }).getByRole('link', { name: 'Vedi quali' }).click();
   await page.getByRole('link', { name: 'Forse questa' }).first().click();
+  await page.getByRole('link', { name: 'Da ricontrollare' }).click();
   await page.getByRole('button', { name: 'È la mia edizione' }).click();
   await expect(page.locator('#dubbio')).toHaveCount(0);
   expect((await lib.api('GET', `/books/${b.id}`)).da_ricontrollare).toBe(0);

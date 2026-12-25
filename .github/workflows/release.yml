@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo test --locked -p pinakes-core
-      - run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - run: npx --yes @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
       - shell: bash
         run: |
           mkdir out

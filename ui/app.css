@@ -290,4 +290,21 @@ dialog.vista{width:min(960px,calc(100vw - 32px))}.vista>img{display:block;max-wi
 ul.righe,ul.foto{margin:0;padding:0}.vista form{align-items:center;gap:12px}.vista form .f{margin:0}
 input[type=file]:not(.sr){display:block;width:100%;margin-top:6px;font-size:14px;color:var(--text)}input[type=file]::file-selector-button{min-height:44px;margin-right:12px;padding:10px 18px;border:1px solid var(--line);border-radius:12px;background:var(--page);color:var(--ink);font:500 14px Geist,system-ui,sans-serif;cursor:pointer}
 #toasts .via{line-height:0;text-decoration:none}#toasts button{min-height:24px;min-width:24px}
-#passi{position:relative;padding:22px 24px;border:1px solid var(--line);border-radius:18px;margin-bottom:28px}#passi>.testa{margin-bottom:12px}#passi ol{list-style:none;margin:0;padding:0;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}#passi li b{display:block;font-weight:500;color:var(--ink)}#passi li.fatto b::after{content:" ✓";color:var(--ok)}#passi li p{margin:2px 0 6px;color:var(--text);font-size:14px}
+#passi{position:relative;padding:22px 24px;border:1px solid var(--line);border-radius:18px;margin-bottom:28px}#passi>.testa{margin-bottom:12px}#passi ol{list-style:none;margin:0;padding:0;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr))}#passi li b{display:block;font-weight:500;color:var(--ink)}#passi li.fatto b::after{content:" ✓";color:var(--ok)}#passi li p{margin:2px 0 6px;color:var(--text);font-size:14px}
+#anno progress{width:100%;height:10px}#anno .righe li{justify-content:flex-start}#anno .righe li>a{width:44px;flex:none}#anno>p{margin:10px 0 18px;color:var(--text)}
+/* one item to look at */
+.vista-testa{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 0 26px}.vista-testa .azioni{margin:0}.torna{margin-bottom:14px}
+.opera{display:grid;grid-template-columns:minmax(220px,380px) minmax(0,1fr);gap:72px;align-items:start;max-width:1240px;margin:0 auto}
+.fronte{position:sticky;top:28px}.fronte>.cop{box-shadow:0 2px 4px rgb(27 23 32/.16),0 34px 52px -26px rgb(27 23 32/.55)}
+.alone{position:absolute;inset:-34px;filter:blur(46px) saturate(1.3);opacity:.34;pointer-events:none}.alone .cop{height:100%;aspect-ratio:auto;box-shadow:none}.alone img{width:100%;height:100%;object-fit:cover}
+.dire{min-width:0;padding-top:6px}.dire h1{font-size:clamp(36px,4.4vw,60px);line-height:1.06}.dire .sotto{font-size:24px}
+.ramo{color:var(--muted);margin-bottom:12px}.dire p a,.dire dd a,.segni a{text-decoration:none}.dire p a:hover,.dire dd a:hover,.segni a:hover{color:var(--magenta);text-decoration:underline;text-underline-offset:3px}
+.dire .autori{font:400 24px/1.35 Fraunces,Georgia,serif;margin-top:16px;color:var(--ink)}.fatti{margin-top:10px;color:var(--text)}
+.segni{list-style:none;display:flex;flex-wrap:wrap;gap:10px 26px;margin:24px 0 0;padding:16px 0;border-block:1px solid var(--line)}.segni li{display:flex;align-items:center;gap:7px}.segni svg{color:var(--muted)}
+.dire section{margin-top:40px}.dire section>h2{font:500 25px/1.25 Fraunces,Georgia,serif;margin-bottom:14px}.dire .testo{font-size:16px;line-height:1.7;max-width:68ch}.dire .testo+.testo{margin-top:14px}.racconto .testo{font-size:18px}
+.dire blockquote{margin:0 0 24px;padding:0}.dire blockquote .testo{font:italic 400 23px/1.5 Fraunces,Georgia,serif;color:var(--ink)}.dire blockquote footer{margin-top:6px;color:var(--muted);font-size:14px}
+.letture{list-style:none;margin:0;padding:0;display:grid;gap:16px}.letture b{font-weight:500;color:var(--ink)}.dire .chips{margin-top:28px}
+.album{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:18px}.album figure{margin:0}.album button{display:block;width:100%;padding:0;border:0;background:var(--soft);border-radius:10px;overflow:hidden;cursor:zoom-in}.album img{width:100%;aspect-ratio:4/3;object-fit:cover}.album figcaption{margin-top:8px;font-size:14px;color:var(--text)}
+.vicini{max-width:1240px;margin:72px auto 0;padding-top:28px;border-top:1px solid var(--line)}.vicini>h2{font:500 25px/1.25 Fraunces,Georgia,serif;margin-bottom:24px}
+@media(max-width:900px){.opera{grid-template-columns:minmax(0,1fr);gap:28px}.fronte{position:relative;top:0;width:min(260px,70%)}.dire h1{font-size:34px}.alone{inset:-16px}}
+.segni a.dubbio{color:var(--warn);text-decoration:underline;text-underline-offset:3px}.dire blockquote footer{font-family:Geist,system-ui,sans-serif}
