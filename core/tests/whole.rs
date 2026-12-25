@@ -41,7 +41,12 @@ fn rich() -> Lib {
     assert_eq!(l.send(&format!("/api/books/{a}/cover"), PNG).0, 200);
     let k = l.get(&format!("/api/books/{a}"))["esemplari"].clone();
     l.put(&format!("/api/exemplars/{}", k[1]["id"]), json!({ "etichetta": "ETI-1", "nota": "Rovinata" }));
-    l.post("/api/loans", json!({ "libro_id": a, "persona": "Marta", "copia_id": k[1]["id"], "data_prestito": "2025-01-01" }));
+    l.post("/api/loans", json!({ "libro_id": a, "persona": "Marta", "copia_id": k[1]["id"], "data_prestito": "2025-01-01", "data_scadenza": "2025-02-01" }));
+    // put off once, wanted by somebody else, and something that belongs to others
+    let out = l.get("/api/loans")["items"][0]["id"].clone();
+    l.post("/api/loans/renew", json!({ "ids": [out], "scadenza": "2025-03-01" }));
+    l.post("/api/bookings", json!({ "libro_id": a, "persona": "Olga" }));
+    l.post("/api/borrowed", json!({ "titolo": "Suo", "persona": "Olga", "dal": "2025-01-02" }));
     l.0.db().execute("INSERT INTO amici (nome, indirizzo, tipo) VALUES ('Lia', 'https://example.org/libri/', 'pagina')", []).unwrap();
     l.0.db().execute("INSERT INTO richieste (persona_id, tipo, libro_id, testo) SELECT id, 'prestito', ?, 'Quando torna?' FROM persone LIMIT 1", [b]).unwrap();
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
@@ -188,11 +193,26 @@ fn a_library_with_something_in_it_keeps_what_it_has_and_takes_the_rest() {
     assert!(new.get("/api/shelves")["items"].as_array().unwrap().iter().any(|s| s["percorso"] == "Studio · Alta · 2" && s["mensola"] == "2"));
     assert_eq!(new.get("/api/people")["items"][0]["gruppi"], json!(["Famiglia"]));
     assert!(new.get("/api/settings")["nome"].is_null());
+    assert_eq!(new.get("/api/borrowed")["items"][0]["persona"], "Olga");
     // the same file once more adds nothing
     let now = all(&new);
     let r = take(&new, &v, true);
     assert_eq!((&r["gia"], &r["aggiunti"]), (&json!(4), &json!({})), "{r}");
     same(&now, &all(&new));
+}
+
+#[test]
+fn a_library_with_nothing_but_borrowed_things_is_not_an_empty_one() {
+    let v = json_of(&rich(), true);
+    let new = lib();
+    new.post("/api/borrowed", json!({ "titolo": "Di Carla", "persona": "Carla", "dal": "2025-01-02" }));
+    assert_eq!(take(&new, &v, true)["vuota"], false);
+    let l = new.get("/api/borrowed")["items"].to_string();
+    assert!(l.contains("Di Carla") && l.contains("Suo"), "{l}");
+    // with new items come who waits for them and how many times their loan was put off
+    let x = new.get("/api/loans")["items"][0]["id"].clone();
+    assert_eq!(new.get(&format!("/api/loans/{x}"))["rinnovi"], 1);
+    assert_eq!(new.get("/api/bookings")["items"][0]["persona"], "Olga");
 }
 
 #[test]

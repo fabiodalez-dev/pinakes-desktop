@@ -47,6 +47,20 @@ test('a phone reads the code, comes in and only looks', async ({ app, lib }) => 
   expect(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
+test('who only looks sees the series with their gaps, and neither loans nor figures', async ({ lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'Terzo della saga', collana: 'Saga di casa', numero_serie: '3', prezzo: 12 });
+  await lib.api('POST', '/loans', { libro_id: id, persona: 'Anna Segreta' });
+  await phone.goto('about:blank'); await phone.goto(door + '#/catalogo/collane');
+  await phone.getByRole('link', { name: /Saga di casa/ }).click();
+  await expect(phone.locator('.posto-vuoto')).toHaveText(['1', '2']);
+  await phone.locator('main .volume a').click();
+  await expect(phone.locator('main h1')).toHaveText('Terzo della saga');
+  await expect(phone.locator('#presta')).toHaveCount(0);
+  await expect(phone.locator('main')).not.toContainText('Anna Segreta');
+  for (const p of ['/prestiti', '/prestiti/attese', '/prestiti/presi', '/prestiti/calendario', '/statistiche', '/statistiche/arrivi']) { await phone.goto('about:blank'); await phone.goto(door + '#' + p); await expect(phone).toHaveURL(door + '#/catalogo'); }
+  for (const l of (await lib.api('GET', '/loans')).items.filter(x => x.libro_id === id)) await lib.api('DELETE', `/loans/${l.id}`);
+  await lib.api('DELETE', `/books/${id}`);
+});
 test('the square codes of the labels open the item and the shelf, never the card of a person', async ({ lib }) => {
   const s = await lib.api('POST', '/shelves', { nome: 'Soffitta', tipo: 'stanza' }), b = await lib.api('POST', '/books', { titolo: 'In soffitta', posizione_id: s.id }), p = await lib.api('POST', '/people', { nome: 'Zoe Privata', contatti: '333 999' });
   const read = async c => { await phone.goto('about:blank'); await phone.goto(door + '#/c/' + c); };

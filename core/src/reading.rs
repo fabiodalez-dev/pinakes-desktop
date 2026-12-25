@@ -105,10 +105,10 @@ pub fn sitting(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
 // ---- the timer: it is in the library, so that it goes on from one page to another and after a restart ----
 
 /// Everybody has a timer of their own.
-fn clock_of() -> String { readers::mine("cronometro") }
+fn clock_of(c: &Connection) -> Res<String> { readers::mine(c, "cronometro") }
 fn now() -> i64 { chrono::Utc::now().timestamp() }
-fn stop(c: &Connection) -> Res<()> { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [clock_of()])?; Ok(()) }
-fn clock(c: &Connection) -> Res<Option<Value>> { Ok(db::setting(c, &clock_of())?.and_then(|s| serde_json::from_str(&s).ok())) }
+fn stop(c: &Connection) -> Res<()> { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [clock_of(c)?])?; Ok(()) }
+fn clock(c: &Connection) -> Res<Option<Value>> { Ok(db::setting(c, &clock_of(c)?)?.and_then(|s| serde_json::from_str(&s).ok())) }
 fn seconds(t: &Value) -> i64 { t["prima"].as_i64().unwrap_or(0) + t["da"].as_i64().map_or(0, |d| (now() - d).max(0)) }
 
 /// The timer that is going, or stands still, with the item it is for.
@@ -128,10 +128,10 @@ pub fn turn(c: &Connection, b: &Value) -> Res<Value> {
             let item = catalog::get(c, b["libro_id"].as_i64().ok_or_else(gone)?)?;
             if item["is_desiderata"] == 1 { return Err(Error::new(409, "Un desiderio non ha ancora un diario di lettura.")); }
             if going.is_some_and(|t| t["libro_id"] != item["id"]) { return Err(Error::new(409, "Il cronometro è già di un altro titolo: prima fermalo.")); }
-            db::set_setting(c, &clock_of(), &json!({ "libro_id": item["id"], "creato": item["created_at"], "prima": 0, "da": now() }).to_string())?;
+            db::set_setting(c, &clock_of(c)?, &json!({ "libro_id": item["id"], "creato": item["created_at"], "prima": 0, "da": now() }).to_string())?;
         }
-        ("pausa", Some(mut t)) => { t["prima"] = json!(seconds(&t)); t["da"] = Value::Null; db::set_setting(c, &clock_of(), &t.to_string())?; }
-        ("riprendi", Some(mut t)) => if t["da"].is_null() { t["da"] = json!(now()); db::set_setting(c, &clock_of(), &t.to_string())?; },
+        ("pausa", Some(mut t)) => { t["prima"] = json!(seconds(&t)); t["da"] = Value::Null; db::set_setting(c, &clock_of(c)?, &t.to_string())?; }
+        ("riprendi", Some(mut t)) => if t["da"].is_null() { t["da"] = json!(now()); db::set_setting(c, &clock_of(c)?, &t.to_string())?; },
         ("butta", _) => stop(c)?,
         // paused in one window and thrown away in another
         (_, None) => return Err(gone()),

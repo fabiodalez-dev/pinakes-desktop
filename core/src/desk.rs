@@ -91,7 +91,7 @@ pub fn desk(c: &Connection, b: &Value) -> Res<Value> {
     if let Some(x) = back {
         let loan = x["prestito"].as_i64().unwrap_or(0);
         catalog::give_back(c, loan, &json!({}))?;
-        return Ok(json!({ "tipo": "restituito", "prestito": loan, "copia": x }));
+        return Ok(json!({ "tipo": "restituito", "prestito": loan, "copia": x, "attesa": crate::loans::next(c, x["libro_id"].as_i64().unwrap_or(0))? }));
     }
     if theirs.len() > 1 { return Ok(choose(&theirs)); }
     if out.len() > 1 && (who.is_none() || home.is_empty()) { return Ok(choose(&out)); }

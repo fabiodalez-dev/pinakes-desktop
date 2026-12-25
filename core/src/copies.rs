@@ -190,6 +190,7 @@ pub fn rescue(dir: &Path) -> Res<()> {
         let Ok(c) = good else { continue };
         // the keys are not in the copies: they are taken from the damaged file if it still gives them
         for (k, v) in keys(&live) { db::set_setting(&c, &k, &v)?; }
+        crate::readers::orphans(&c)?;
         c.close().map_err(|(_, e)| e)?;
         let aside = format!("biblioteca-danneggiata-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
         for end in ["", "-wal", "-shm"] {

@@ -962,6 +962,7 @@ pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
     rusqlite::backup::Backup::new(src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
     c.execute(&format!("DELETE FROM impostazioni WHERE {}", of_here()), [])?;
     for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
+    crate::readers::orphans(&c)?;
     let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     Ok(json!({ "libri": n, "copia_precedente": before }))
 }

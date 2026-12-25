@@ -36,7 +36,21 @@ pub fn who() -> Who { WHO.get() }
 /// The person of now as the tables write them: nothing for who keeps the library.
 pub fn id() -> Option<i64> { Some(who().id).filter(|i| *i > 0) }
 /// The name of a setting each one has of their own.
-pub fn mine(k: &str) -> String { id().map_or(k.into(), |i| format!("{k}@{i}")) }
+/// It goes with their code: the numbers begin again in every library, and would hand it to somebody else.
+pub fn mine(c: &Connection, k: &str) -> Res<String> {
+    let Some(i) = id() else { return Ok(k.into()) };
+    Ok(format!("{k}@{}", c.query_row("SELECT codice FROM lettori WHERE id = ?", [i], |r| r.get::<_, String>(0)).optional()?.ok_or_else(gone)?))
+}
+const WHOSE: &str = "substr(chiave, instr(chiave, '@') + 1)";
+/// The settings that were kept by number take the code of who has that number, in the library they were written in.
+pub fn by_code(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(&format!("UPDATE OR REPLACE main.impostazioni SET chiave = substr(chiave, 1, instr(chiave, '@')) || (SELECT r.codice FROM main.lettori r WHERE CAST(r.id AS TEXT) = {WHOSE}) \
+        WHERE instr(chiave, '@') > 0 AND {WHOSE} NOT IN (SELECT codice FROM main.lettori) AND {WHOSE} IN (SELECT CAST(id AS TEXT) FROM main.lettori)"))
+}
+/// What is of nobody in this library goes: it was of a person of the one before it.
+pub fn orphans(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(&format!("DELETE FROM main.impostazioni WHERE instr(chiave, '@') > 0 AND {WHOSE} NOT IN (SELECT codice FROM main.lettori)"))
+}
 
 /// Whose eyes the connection has to have: with nobody else at home the tables themselves are enough.
 pub(crate) fn wanted(c: &Connection) -> rusqlite::Result<Who> {
@@ -243,7 +257,8 @@ pub fn save(c: &Connection, i: Option<i64>, b: &Value) -> Res<i64> {
 pub fn delete(c: &Connection, i: i64) -> Res<String> {
     let r = get(c, i)?;
     c.execute("DELETE FROM lettori WHERE id = ?", [i])?;
-    c.execute("DELETE FROM impostazioni WHERE chiave LIKE '%@' || ? OR chiave = 'lettore_ora' AND valore = ?", params![i, r["codice"].as_str()])?;
+    c.execute("DELETE FROM impostazioni WHERE chiave = 'lettore_ora' AND valore = ?", [r["codice"].as_str()])?;
+    orphans(c)?;
     Ok(r["codice"].as_str().unwrap_or("").into())
 }
 

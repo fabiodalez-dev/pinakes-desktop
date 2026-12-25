@@ -124,6 +124,7 @@ fn read(v: &Value) -> Res<(Connection, Vec<String>)> {
         return Err(Error::new(422, "Il file contiene un dato che la biblioteca non accetta.").with(json!({ "tabella": t, "detail": "foreign key" })));
     }
     c.execute(&format!("DELETE FROM impostazioni WHERE {}", exchange::of_here()), [])?;
+    readers::by_code(&c)?;
     // a number once used is not given to another item
     for (t, n) in v["numeri"].as_object().into_iter().flatten() { c.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", params![n.as_i64().unwrap_or(0).clamp(0, 1 << 52), t])?; }
     // whoever writes the file by hand may say how many copies there are and nothing else
@@ -180,7 +181,7 @@ pub fn import(app: &App, bytes: &[u8], run: bool) -> Res<Value> {
         }
     }
     let count = |c: &Connection, sql: &str| -> Res<i64> { Ok(c.query_row(sql, [], |r| r.get(0))?) };
-    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli)")? == 0;
+    let empty = count(&app.db(), "SELECT (SELECT count(*) FROM libri) + (SELECT count(*) FROM autori) + (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM posizioni) + (SELECT count(*) FROM archivio_unita) + (SELECT count(*) FROM archivio_soggetti) + (SELECT count(*) FROM emeroteca_testate) + (SELECT count(*) FROM emeroteca_articoli) + (SELECT count(*) FROM presi)")? == 0;
     let done = if empty { fill(app, &src, &mut pics, run) } else { join(app, &src, &mut pics, run) };
     if done.is_err() { pics.wrote.iter().for_each(|f| { let _ = std::fs::remove_file(f); }); }
     let mut r = done?;
@@ -197,6 +198,7 @@ fn fill(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
         exchange::replace(app, src)?;
         // what the file does not say stays as it was chosen here
         for x in mine { app.db().execute("INSERT OR IGNORE INTO impostazioni (chiave, valore) VALUES (?, ?)", params![x["chiave"].as_str(), x["valore"].as_str()])?; }
+        readers::orphans(&app.db())?;
     }
     Ok(json!({ "aggiunti": new, "gia": 0, "errori": [] }))
 }

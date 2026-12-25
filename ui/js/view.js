@@ -1,6 +1,7 @@
 // One item to look at: nothing here changes anything. What changes it is in the other area, behind the switch.
-import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, kindName, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
-import { go } from './app.js';
+import { $, $$, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
+import { go, render } from './app.js';
+import { lendDialog } from './rest.js';
 import { length, shelfGrid, special, track } from './books.js';
 import { copyName, copyState } from './exemplars.js';
 import { photoMoment, span } from './diary.js';
@@ -61,12 +62,13 @@ export async function view(el, m) {
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
         ${first.length ? h`<p class="firme autori">${join(first.map(who))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
-        <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
+        <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul>${inside.looks || b.is_desiderata || b.non_prestare || b.prestate >= b.copie_presenti ? '' : h`<p><button type="button" class="b" id="presta">${icon('mano')}${t('Presta')}</button></p>`}${out && !inside.looks ? h`<p><a class="link" href="#/prestiti/${out.id}">${t('Dettagli del prestito')}</a></p>` : ''}</div></div></section>
     <div class="corpo">${mineBox(b)}<article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
       <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`)}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${b.tag?.length ? h`<h2 class="sr">${t('Tag')}</h2>${tagChips(b.tag, x => to({ tag: x.id }))}` : ''}${part(b.documenti?.length, t('Allegati'), attachments(b))}${part(b.collegamenti.length, t('Su altri siti'), links(b))}</aside></article>
     ${shelfOf(t('Nella collana {n}', { n: b.collana }), inSeries)}${author ? shelfOf(t('Altro di {n}', { n: author.pseudonimo || author.nome }), others) : ''}</div>`);
   paint(b);
   handle(el); wireAttachments(el, b); wireMine(el, b);
+  $('#presta', el)?.addEventListener('click', async () => { if (await lendDialog(b)) render(); });
   $$('[data-foto]', el).forEach(x => x.onclick = () => {
     const f = d.foto[x.dataset.foto], w = put(document.createElement('dialog'), h`<h2 class="sr">${said(f) || t('Foto')}</h2><img src="${photoUrl(f)}" alt="${said(f)}">${said(f) ? h`<p>${said(f)}</p>` : ''}<div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
     w.className = 'vista';

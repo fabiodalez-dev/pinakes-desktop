@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, history, isbn, items, labels, lang, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collections, comicvine, copies, db, desk, dewey, diary, discogs, europeana, exchange, exemplars, fields, figures, history, isbn, items, labels, lang, loans, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -483,8 +483,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["goal", year]) => {
             let (year, n) = (num(year)?, r.json()?["n"].as_i64().unwrap_or(0).clamp(0, 9999));
             if !(1900..=2999).contains(&year) { return Err(not_found()); }
-            let k = readers::mine(&format!("obiettivo_{year}"));
-            tx(app, |c| if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [&k])?; Ok(()) } else { db::set_setting(c, &k, &n.to_string()) })?;
+            tx(app, |c| { let k = readers::mine(c, &format!("obiettivo_{year}"))?; if n == 0 { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [&k])?; Ok(()) } else { db::set_setting(c, &k, &n.to_string()) } })?;
             ok(json!({}))
         }
         // ---- the people of the house
@@ -592,14 +591,30 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["collections", id, "books", x]) => { let (id, x, b) = (num(id)?, num(x)?, r.json()?); tx(app, |c| collections::note(c, id, x, &b))?; ok(json!({})) }
         ("DELETE", ["collections", id, "books", x]) => { let (id, x) = (num(id)?, num(x)?); tx(app, |c| collections::take(c, id, &[x]))?; ok(json!({})) }
         ("PUT", ["books", id, "collections"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::of_book(c, id, &list_of(&b, "ids")))?; ok(json!({})) }
-        ("GET", ["series", "tree"]) => ok(json!({ "items": collections::series(&app.db(), None)? })),
+        ("GET", ["series", "tree"]) => ok(json!({ "items": if r.q("tutte") == "1" { collections::every_series(&app.db())? } else { collections::series(&app.db(), None)? } })),
         ("PUT", ["series", "order"]) => { let b = r.json()?; tx(app, |c| collections::order_series(c, &list_of(&b, "ids")))?; ok(json!({})) }
         ("GET", ["series", id, "inside"]) => ok(collections::one_series(&app.db(), num(id)?)?),
+        ("PUT", ["series", id, "numbers"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::renumber(c, id, b["numeri"].as_array().map(Vec::as_slice).unwrap_or_default()))?; ok(json!({})) }
+        ("POST", ["series", id, "books"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "aggiunti": tx(app, |c| collections::assign(c, id, &list_of(&b, "ids"), b["da"].as_i64()))? })) }
+        ("POST", ["series", id, "wishes"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "ids": tx(app, |c| collections::wish(c, id, &list_of(&b, "numeri")))? })) }
         ("PUT", ["series", id, "books", x]) => { let (id, x, b) = (num(id)?, num(x)?, r.json()?); tx(app, |c| collections::number(c, id, x, Some(b["numero_serie"].as_str().unwrap_or(""))))?; ok(json!({})) }
         ("DELETE", ["series", id, "books", x]) => { let (id, x) = (num(id)?, num(x)?); tx(app, |c| collections::number(c, id, x, None))?; ok(json!({})) }
 
         // ---- loans
-        ("GET", ["loans"]) => ok(catalog::loans(&app.db(), r)?),
+        ("GET", ["loans"]) => ok(loans::list(&app.db(), r)?),
+        ("GET", ["loans", "calendar"]) => ok(loans::calendar(&app.db(), r.q("mese"))?),
+        ("GET", ["loans", "receipt"]) => loans::receipt(&app.db(), &r.q("ids").split(',').filter_map(|i| i.parse().ok()).collect::<Vec<_>>()),
+        ("POST", ["loans", "renew"]) => { let b = r.json()?; ok(tx(app, |c| loans::renew(c, &list_of(&b, "ids"), &b))?) }
+        ("POST", ["loans", "reminded"]) => { let b = r.json()?; tx(app, |c| loans::reminded(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("GET", ["bookings"]) => ok(loans::waiting(&app.db(), r)?),
+        ("POST", ["bookings"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| loans::book(c, &b))? }))) }
+        ("PUT", ["bookings", "order"]) => { let b = r.json()?; tx(app, |c| loans::queue(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("PUT", ["bookings", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| loans::book_edit(c, id, &b))?; ok(json!({})) }
+        ("DELETE", ["bookings", id]) => { let id = num(id)?; tx(app, |c| loans::unbook(c, id))?; ok(json!({})) }
+        ("GET", ["borrowed"]) => ok(loans::borrowed(&app.db(), r)?),
+        ("POST", ["borrowed"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| loans::borrow(c, None, &b))? }))) }
+        ("PUT", ["borrowed", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| loans::borrow(c, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["borrowed", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "presi", id))?; ok(json!({})) }
         ("GET", ["loans", "people"]) => ok(json!({ "items": catalog::rows(&app.db(), "SELECT p.id, p.nome AS persona, CASE WHEN instr(p.contatti, char(10)) > 0 THEN substr(p.contatti, 1, instr(p.contatti, char(10)) - 1) ELSE p.contatti END AS contatto FROM persone p ORDER BY (SELECT max(id) FROM prestiti WHERE persona_id = p.id) DESC, in_ordine(p.nome)", &[])? })),
         ("POST", ["loans"]) => {
             let b = r.json()?;
@@ -612,14 +627,16 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("POST", ["loans", id, "return"]) => {
             let b = r.json()?;
-            tx(app, |c| catalog::give_back(c, num(id)?, &b))?;
-            ok(json!({}))
+            // who was waiting for it is told at once
+            ok(json!({ "attesa": tx(app, |c| { let id = num(id)?; catalog::give_back(c, id, &b)?; loans::next(c, diary::one(c, "prestiti", id)?["libro_id"].as_i64().unwrap_or(0)) })? }))
         }
         ("POST", ["loans", id, "reopen"]) => { let id = num(id)?; tx(app, |c| desk::reopen(c, id))?; ok(json!({})) }
         ("DELETE", ["loans", id]) => {
-            let n = tx(app, |c| Ok(c.execute("DELETE FROM main.prestiti WHERE id = ?", [num(id)?])?))?;
-            if n == 0 { Err(not_found()) } else { ok(json!({})) }
+            tx(app, |c| loans::delete(c, num(id)?))?;
+            ok(json!({}))
         }
+        ("GET", ["loans", id]) => ok(loans::one(&app.db(), num(id)?)?),
+        ("DELETE", ["loans", id, "renewals"]) => { let id = num(id)?; tx(app, |c| loans::unrenew(c, id))?; ok(json!({})) }
         // ---- people
         ("GET", ["people"]) => ok(people::list(&app.db(), r)?),
         ("POST", ["people"]) => { let b = r.json()?; let id = tx(app, |c| people::save(c, None, &b))?; Ok(Reply::Json(201, people::get(&app.db(), id)?)) }
@@ -663,6 +680,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
+        ("GET", ["stats", "collection"]) => ok(figures::collection(&app.db(), r)?),
+        ("GET", ["stats", "loans"]) => ok(figures::lending(&app.db(), r)?),
+        ("GET", ["export", "stats"]) => figures::export(&app.db(), r),
         ("GET", ["stats", "reading"]) => {
             use chrono::Datelike;
             ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
@@ -708,7 +728,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["overview", kind]) => ok(catalog::facet(&app.db(), kind, r)?),
         ("GET", ["labels"]) => labels::pdf(app, r),
         ("GET", ["labels", "shapes"]) => ok(json!({ "items": labels::SHAPES.iter().map(|s| json!({ "misura": s.0, "larghezza": s.1, "altezza": s.2, "foglio": s.3.map(|f| f.0 * f.1) })).collect::<Vec<_>>() })),
-        ("GET", ["export", "loans"]) => history::export(&app.db(), r),
+        ("GET", ["export", "loans"]) => if r.q("formato") == "ics" { loans::ics(&app.db()) } else { history::export(&app.db(), r) },
         // ---- to be read or printed
         ("GET", ["friends"]) => ok(crate::friends::list(app)?),
         ("POST", ["friends"]) => ok(crate::friends::add(app, &r.json()?)?),

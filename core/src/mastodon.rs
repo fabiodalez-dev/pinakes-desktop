@@ -9,8 +9,8 @@ pub const SEEN: [&str; 4] = ["public", "unlisted", "private", "direct"];
 
 fn bad(m: &str, field: &str) -> Error { Error::new(422, m).with(json!({ "field": field })) }
 fn silent() -> Error { Error::new(502, "Il server Mastodon non risponde.") }
-fn kept(app: &App) -> Res<Value> { Ok(db::setting(&app.db(), &readers::mine(HERE))?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)) }
-fn keep(app: &App, v: &Value) -> Res<()> { db::set_setting(&app.db(), &readers::mine(HERE), &if v.is_null() { String::new() } else { v.to_string() }) }
+fn kept(app: &App) -> Res<Value> { let c = app.db(); Ok(db::setting(&c, &readers::mine(&c, HERE)?)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)) }
+fn keep(app: &App, v: &Value) -> Res<()> { let c = app.db(); db::set_setting(&c, &readers::mine(&c, HERE)?, &if v.is_null() { String::new() } else { v.to_string() }) }
 
 fn call(at: &str, key: &str, m: &str, path: &str, once: &str, b: Option<&Value>) -> Res<Value> {
     let u = outside::address(at)?.join(path).map_err(|_| silent())?;

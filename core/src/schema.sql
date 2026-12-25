@@ -24,7 +24,11 @@ CREATE TABLE collane (
   tipo TEXT NOT NULL DEFAULT 'collana' CHECK (tipo IN ('collana','serie','universo','ciclo','stagione','spin_off','arco','opera','altro')),
   parent_id INTEGER REFERENCES collane(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id), ordine INTEGER NOT NULL DEFAULT 0,
   -- how many volumes it has in all, when one knows: what is missing is worked out from here
-  volumi INTEGER CHECK (volumi IS NULL OR volumi BETWEEN 1 AND 9999)
+  volumi INTEGER CHECK (volumi IS NULL OR volumi BETWEEN 1 AND 9999),
+  -- series of one world that stand side by side share the group; a cycle has a name and a place among the others
+  gruppo TEXT, ciclo TEXT, ordine_ciclo INTEGER CHECK (ordine_ciclo IS NULL OR ordine_ciclo BETWEEN 0 AND 65535),
+  -- it is over: no other volume will come out
+  conclusa INTEGER NOT NULL DEFAULT 0 CHECK (conclusa IN (0,1))
 );
 CREATE INDEX collane_parent ON collane(parent_id);
 -- Places inside places: a house, its rooms, a bookcase, a shelf, a box on it. Two with the same name never stand side by side.
@@ -190,6 +194,8 @@ CREATE TABLE prestiti (
   data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT,
   -- how it was when it left and when it came back
   stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT,
+  -- the last day somebody was reminded of it
+  sollecitato TEXT,
   -- when it was written here and when it was closed, and by whom of the house: not to be changed by hand, unlike the days above
   created_at TEXT DEFAULT (datetime('now')), chiuso_il TEXT, lettore_id INTEGER REFERENCES lettori(id) ON DELETE SET NULL
 );
@@ -197,6 +203,28 @@ CREATE INDEX prestiti_libro ON prestiti(libro_id);
 CREATE INDEX prestiti_persona ON prestiti(persona_id);
 -- a copy is with one person at a time
 CREATE UNIQUE INDEX prestiti_copia ON prestiti(copia_id) WHERE data_restituzione IS NULL;
+-- Every time the day of the return was moved further on.
+CREATE TABLE rinnovi (
+  id INTEGER PRIMARY KEY, prestito_id INTEGER NOT NULL REFERENCES prestiti(id) ON DELETE CASCADE,
+  giorno TEXT NOT NULL, da TEXT, a TEXT NOT NULL
+);
+CREATE INDEX rinnovi_prestito ON rinnovi(prestito_id);
+-- Who waits for an item, in the order they asked. The loan that ends the wait is kept, so that undoing it brings the wait back.
+CREATE TABLE prenotazioni (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  persona_id INTEGER NOT NULL REFERENCES persone(id) ON DELETE CASCADE,
+  giorno TEXT NOT NULL, dal TEXT, nota TEXT, ordine INTEGER NOT NULL DEFAULT 0,
+  prestito_id INTEGER REFERENCES prestiti(id) ON DELETE SET NULL, UNIQUE (libro_id, persona_id)
+);
+CREATE INDEX prenotazioni_persona ON prenotazioni(persona_id);
+CREATE INDEX prenotazioni_prestito ON prenotazioni(prestito_id);
+-- What is in this house and belongs to somebody else: it is not in the collection.
+CREATE TABLE presi (
+  id INTEGER PRIMARY KEY, titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), autore TEXT,
+  persona_id INTEGER REFERENCES persone(id) ON DELETE SET NULL, persona TEXT NOT NULL CHECK (trim(persona) <> ''),
+  dal TEXT NOT NULL, entro TEXT CHECK (entro IS NULL OR entro >= dal), reso TEXT CHECK (reso IS NULL OR reso >= dal), nota TEXT
+);
+CREATE INDEX presi_persona ON presi(persona_id);
 -- What somebody who borrows has asked from their own page: more time for a loan, or an item. `nome`: who asks without being
 -- one of the people above.
 CREATE TABLE richieste (

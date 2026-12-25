@@ -137,6 +137,7 @@ fn init(c: Connection) -> Res<Connection> {
     } else if v < VERSION {
         update(&c, v)?;
     }
+    crate::readers::by_code(&c)?;
     c.pragma_update(None, "foreign_keys", true)?;
     Ok(c)
 }

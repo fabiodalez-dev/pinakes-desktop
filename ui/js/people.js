@@ -4,6 +4,7 @@ import { $, $$, api, ask, count, day, fail, faceUrl, field, get, h, icon, inside
 import { go, render } from './app.js';
 import { labelDialog } from './books.js';
 import { backDialog, historyDialog, LATER, loanDays, loanTable, wireLoans } from './rest.js';
+import { between } from './loans.js';
 import { readButton, reader, whichCopy } from './places.js';
 
 const face = p => h`<span class="volto">${p.foto ? h`<img src="${faceUrl(p)}" alt="">` : icon('gente')}</span>`;
@@ -41,8 +42,9 @@ export async function person(el, m) {
     ${p.gruppi.length ? h`<div class="chips">${p.gruppi.map(g => h`<a class="chip" href="#/persone?gruppo=${encodeURIComponent(g)}">${g}</a>`)}</div>` : ''}
     ${p.contatti ? h`<section class="blocco"><h2>${t('Contatti')}</h2><p class="testo">${p.contatti}</p></section>` : ''}${p.nota ? h`<section class="blocco"><h2>${t('Nota')}</h2><p class="testo">${p.nota}</p></section>` : ''}
     <section class="blocco" id="adesso"><h2>${t('Ha adesso')}</h2>${now.length ? loanTable(now, true) : h`<p>${t('Niente.')}</p>`}</section>
-    ${past.length ? h`<section class="blocco" id="prima"><h2>${t('Ha avuto')}</h2>${loanTable(past, true)}</section>` : ''}`);
+    ${past.length ? h`<section class="blocco" id="prima"><h2>${t('Ha avuto')}</h2>${loanTable(past, true)}</section>` : ''}<div id="fra"></div>`);
   wireLoans(el);
+  await between($('#fra', el), id);
   $('#mod', el).onclick = async () => { if (await personDialog(p)) { toast(t('Salvato.')); render(); } };
   $('#viso', el).onchange = async e => { try { await upload(`/people/${id}/photo`, e.target.files[0]); render(); } catch (x) { fail(x); } };
   $('#senza', el)?.addEventListener('click', () => api('DELETE', `/people/${id}/photo`).then(render, fail));
@@ -91,7 +93,7 @@ export async function desk(el, _m, q) {
     if (r.tipo === 'prestato') { const until = $('[name=scadenza]', box).value; log(r, until ? t('Prestato a {p} fino al {d}', { p: r.persona, d: day(until) }) : t('Prestato a {p}', { p: r.persona }), undone(() => api('DELETE', `/loans/${r.prestito}`))); }
     else {
       const loan = async () => (await get('/loans', { libro: r.copia.libro_id })).items.find(l => l.id === r.prestito);
-      log(r, t('Restituito da {p}', { p: r.copia.persona }), [t('Com’è tornato?'), async () => backDialog(await loan(), () => {})], undone(() => api('POST', `/loans/${r.prestito}/reopen`)));
+      log(r, `${t('Restituito da {p}', { p: r.copia.persona })}${r.attesa ? `. ${t('Prenotato da {p}.', { p: r.attesa.persona })}` : ''}`, [t('Com’è tornato?'), async () => backDialog(await loan(), () => {})], undone(() => api('POST', `/loans/${r.prestito}/reopen`)));
     }
     const text = $('[role=status]', el).textContent;
     await recount();

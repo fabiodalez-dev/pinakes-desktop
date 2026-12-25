@@ -96,25 +96,47 @@ fn inside(c: &Connection, id: i64) -> Res<(i64, Value)> {
 }
 /// The series that stand by themselves (`top` = None) or inside another one.
 pub fn series(c: &Connection, top: Option<i64>) -> Res<Vec<Value>> {
-    let mut v = rows(c, "SELECT id, nome, descrizione, tipo, volumi, ordine, (SELECT count(*) FROM collane g WHERE g.parent_id = s.id) AS dentro FROM collane s WHERE parent_id IS ? ORDER BY ordine, in_ordine(nome)", &[top.map_or(Sql::Null, Sql::Integer)])?;
+    chosen(c, "s.parent_id IS ?", &[top.map_or(Sql::Null, Sql::Integer)])
+}
+/// All of them, the ones inside others too.
+pub fn every_series(c: &Connection) -> Res<Vec<Value>> { chosen(c, "1", &[]) }
+fn chosen(c: &Connection, w: &str, p: &[Sql]) -> Res<Vec<Value>> {
+    let mut v = rows(c, &format!("SELECT s.id, s.nome, s.descrizione, s.tipo, s.volumi, s.ordine, s.gruppo, s.ciclo, s.ordine_ciclo, s.conclusa, s.parent_id, (SELECT nome FROM collane g WHERE g.id = s.parent_id) AS sopra_nome, (SELECT count(*) FROM collane g WHERE g.parent_id = s.id) AS dentro FROM collane s WHERE {w} ORDER BY s.ordine, in_ordine(s.nome)"), p)?;
     for x in &mut v {
-        let (n, f) = inside(c, x["id"].as_i64().unwrap_or(0))?;
+        let id = x["id"].as_i64().unwrap_or(0);
+        let (n, f) = inside(c, id)?;
         x["libri"] = json!(n);
         x["facce"] = f;
-        x["mancano_n"] = json!(volumes(c, x["id"].as_i64().unwrap_or(0), x["volumi"].as_i64())?.1.len());
+        let (l, gaps) = volumes(c, id, x["volumi"].as_i64())?;
+        x["mancano_n"] = json!(gaps.len());
+        progress(x, &l, gaps.len());
     }
     Ok(v)
 }
+/// How far a series is: `in_casa` items owned and `finiti` among them; `numeri` it has in all, `presenti` of them at home.
+/// The numbers are the ones of the volumes, for two copies of the third do not make a fourth.
+fn progress(x: &mut Value, l: &[Value], gaps: usize) {
+    let own: Vec<&Value> = l.iter().filter(|b| b["is_desiderata"] == 0).collect();
+    let numbers: std::collections::BTreeSet<i64> = own.iter().flat_map(|b| said(b["numero_serie"].as_str().unwrap_or(""))).filter(|n| *n > 0).collect();
+    let all = x["volumi"].as_i64().unwrap_or(numbers.last().copied().unwrap_or(0));
+    x["in_casa"] = json!(own.len());
+    x["finiti"] = json!(own.iter().filter(|b| b["stato_lettura"] == "letto").count());
+    // a year for a number, or a series nobody has numbered, is not counted from one
+    let known = x["volumi"].as_i64().is_some() || (all > 0 && all as usize == numbers.len() + gaps);
+    x["numeri"] = if known { json!(all) } else { Value::Null };
+    x["presenti"] = if known { json!(numbers.range(1..=all.max(1)).count()) } else { Value::Null };
+}
+/// The numbers written for one volume: "12" and "12 bis" say twelve, "12-13" both.
+fn said(s: &str) -> Vec<i64> {
+    let n: Vec<i64> = re!(r"\d+").find_iter(s).filter_map(|m| m.as_str().parse().ok()).take(2).collect();
+    match n[..] { [a, b] if a < b && b - a < 100 && re!(r"\A\s*\d+\s*[-–]\s*\d+\s*\z").is_match(s) => (a..=b).collect(), [a, ..] => vec![a], _ => vec![] }
+}
 /// The volumes of a series in their order, and the numbers nobody has at home.
 fn volumes(c: &Connection, id: i64, whole: Option<i64>) -> Res<(Vec<Value>, Vec<i64>)> {
-    let v = rows(c, &format!("SELECT m.libro_id AS id, m.numero_serie, l.is_desiderata FROM ({MEMBERS}) m JOIN libri l ON l.id = m.libro_id WHERE m.collana_id = ? AND l.deleted_at IS NULL \
+    let v = rows(c, &format!("SELECT m.libro_id AS id, m.numero_serie, l.is_desiderata, l.stato_lettura, l.titolo FROM ({MEMBERS}) m JOIN libri l ON l.id = m.libro_id WHERE m.collana_id = ? AND l.deleted_at IS NULL \
         ORDER BY CASE WHEN m.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(m.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(m.numero_serie AS REAL), m.numero_serie, l.ordine_titolo, l.id"), &[Sql::Integer(id)])?;
-    // "12", "12 bis" and "12-13" all say that number twelve is there; a year is not a number to count from one
-    let mut has = std::collections::BTreeSet::new();
-    for x in v.iter().filter(|x| x["is_desiderata"] == 0) {
-        let n: Vec<i64> = re!(r"\d+").find_iter(x["numero_serie"].as_str().unwrap_or("")).filter_map(|m| m.as_str().parse().ok()).take(2).collect();
-        match n[..] { [a, b] if a < b && b - a < 100 && re!(r"\A\s*\d+\s*[-–]\s*\d+\s*\z").is_match(x["numero_serie"].as_str().unwrap_or("")) => has.extend(a..=b), [a, ..] => { has.insert(a); } _ => {} }
-    }
+    // a year is not a number to count from one
+    let has: std::collections::BTreeSet<i64> = v.iter().filter(|x| x["is_desiderata"] == 0).flat_map(|x| said(x["numero_serie"].as_str().unwrap_or(""))).collect();
     let last = has.last().copied().unwrap_or(0);
     let to = whole.unwrap_or(if last <= 400 && has.len() as i64 * 4 >= last { last } else { 0 });
     let gaps: Vec<i64> = (1..=to).filter(|n| !has.contains(n)).collect();
@@ -125,8 +147,25 @@ pub fn one_series(c: &Connection, id: i64) -> Res<Value> {
     let mut s = catalog::entity_get(c, "series", id)?;
     s["sopra"] = json!(rows(c, "WITH RECURSIVE t(id, nome, parent_id, n) AS (SELECT id, nome, parent_id, 0 FROM collane WHERE id = ? UNION ALL SELECT g.id, g.nome, g.parent_id, n + 1 FROM collane g JOIN t ON g.id = t.parent_id WHERE n < 50) SELECT id, nome FROM t WHERE n > 0 ORDER BY n DESC", &[Sql::Integer(id)])?);
     s["dentro"] = json!(series(c, Some(id))?);
+    // the ones of the same group, and the ones that stand beside it in the same place
+    let near = "s.id <> ?1 AND ((s.gruppo IS NOT NULL AND s.gruppo = ?2 COLLATE NOCASE) OR s.parent_id = ?3)";
+    let mut near = chosen(c, near, &[Sql::Integer(id), s["gruppo"].as_str().map_or(Sql::Null, |g| Sql::Text(g.into())), s["parent_id"].as_i64().map_or(Sql::Null, Sql::Integer)])?;
+    near.sort_by_key(|x| x["ordine_ciclo"].as_i64().unwrap_or(i64::MAX));
+    s["accanto"] = json!(near);
     let (v, gaps) = volumes(c, id, s["volumi"].as_i64())?;
+    progress(&mut s, &v, gaps.len());
     s["mancano_n"] = json!(gaps.len());
+    // the first one at home still to read, where the reader has arrived: not one skipped long ago
+    let last = v.iter().rposition(|x| x["stato_lettura"] == "letto" && x["is_desiderata"] == 0).map_or(0, |i| i + 1);
+    let todo = |x: &&Value| x["is_desiderata"] == 0 && ["da_leggere", "in_lettura"].contains(&x["stato_lettura"].as_str().unwrap_or(""));
+    s["prossimo"] = v.iter().find(|x| x["is_desiderata"] == 0 && x["stato_lettura"] == "in_lettura").or(v[last..].iter().find(todo)).or(v.iter().find(todo)).map_or(Value::Null, |x| x["id"].clone());
+    // the same number on two items: a second edition, or a mistake
+    let mut twice = std::collections::BTreeMap::<String, i64>::new();
+    for x in v.iter().filter(|x| x["is_desiderata"] == 0) { if let Some(n) = x["numero_serie"].as_str().map(|n| text::fold(text::trim(n))).filter(|n| !n.is_empty()) { *twice.entry(n).or_default() += 1; } }
+    s["doppi"] = json!(twice.into_iter().filter(|x| x.1 > 1).map(|x| x.0).collect::<Vec<_>>());
+    // the missing ones already among the wishes
+    let wished: std::collections::BTreeSet<i64> = v.iter().filter(|x| x["is_desiderata"] == 1).flat_map(|x| said(x["numero_serie"].as_str().unwrap_or(""))).collect();
+    s["desiderati"] = json!(wished.into_iter().filter(|n| gaps.contains(n)).collect::<Vec<_>>());
     s["mancano"] = json!(gaps.into_iter().take(200).collect::<Vec<_>>());
     s["elementi"] = json!(v);
     Ok(s)
@@ -148,4 +187,44 @@ pub fn number(c: &Connection, id: i64, book: i64, n: Option<&str>) -> Res<()> {
 pub fn order_series(c: &Connection, ids: &[i64]) -> Res<()> {
     for (n, i) in ids.iter().enumerate() { c.execute("UPDATE main.collane SET ordine = ? WHERE id = ?", params![n as i64 + 1, i])?; }
     Ok(())
+}
+/// Puts items in a series. With a number to begin from, each has the next one; without, who is in already stays as it is.
+pub fn assign(c: &Connection, id: i64, books: &[i64], from: Option<i64>) -> Res<usize> {
+    let here: Vec<i64> = volumes(c, id, None)?.0.iter().filter_map(|x| x["id"].as_i64()).collect();
+    let mut n = 0;
+    for b in books {
+        match from {
+            Some(f) => number(c, id, *b, Some(&(f + n as i64).to_string()))?,
+            None if here.contains(b) => continue,
+            None => number(c, id, *b, Some(""))?,
+        }
+        n += 1;
+    }
+    Ok(n)
+}
+/// All the numbers of a series in one go, as `[item, number]`. Only of the ones that are in it.
+pub fn renumber(c: &Connection, id: i64, list: &[Value]) -> Res<()> {
+    let here: std::collections::HashMap<i64, Value> = volumes(c, id, None)?.0.into_iter().filter_map(|x| Some((x["id"].as_i64()?, x["numero_serie"].clone()))).collect();
+    for x in list {
+        let (book, n) = (x[0].as_i64().ok_or_else(missing)?, text::trim(x[1].as_str().unwrap_or("")).to_string());
+        let was = here.get(&book).ok_or_else(missing)?;
+        if was.as_str().unwrap_or("") != n { number(c, id, book, Some(&n))?; }
+    }
+    Ok(())
+}
+/// Makes wishes of the missing volumes. Each has what all the ones at home share: the kind, the authors, the publisher, the language.
+pub fn wish(c: &Connection, id: i64, numbers: &[i64]) -> Res<Vec<i64>> {
+    let s = one_series(c, id)?;
+    let (l, gaps) = volumes(c, id, s["volumi"].as_i64())?;
+    let mut own = vec![];
+    for x in l.iter().filter(|x| x["is_desiderata"] == 0) { own.push(catalog::get(c, x["id"].as_i64().unwrap_or(0))?); }
+    let shared = |k: &str| own.first().map(|b| b[k].clone()).filter(|v| own.iter().all(|b| b[k] == *v)).unwrap_or(Value::Null);
+    let names = |k: &str| -> Vec<Value> { own.first().and_then(|b| b[k].as_array()).into_iter().flatten().filter(|a| own.iter().all(|b| b[k].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == a["id"] && x["ruolo"] == a["ruolo"])))).map(|a| json!({ "nome": a["nome"], "ruolo": a["ruolo"] })).collect() };
+    let mut out = vec![];
+    for n in numbers.iter().filter(|n| gaps.contains(n) && !s["desiderati"].as_array().is_some_and(|d| d.contains(&json!(n)))) {
+        let mut b = json!({ "titolo": format!("{} {n}", s["nome"].as_str().unwrap_or("")), "is_desiderata": 1, "collana_id": id, "numero_serie": n.to_string(), "autori": names("autori"), "editori": names("editori") });
+        for k in ["tipo_media", "lingua", "genere_id"] { if !shared(k).is_null() { b[k] = shared(k); } }
+        out.push(catalog::save(c, None, &b)?);
+    }
+    Ok(out)
 }

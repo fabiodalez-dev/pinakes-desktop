@@ -180,3 +180,67 @@ fn two_items_made_one_are_kept_from_whom_either_was() {
     let h = l.get(&format!("/api/books/{keep}/hidden"))["items"][0].clone();
     assert!(h["id"] == lia && h["nascosto"] == 1, "{h}");
 }
+
+/// The numbers of the people begin again in every library: what stays on this computer follows the person, not the number.
+#[test]
+fn what_stays_on_this_computer_does_not_pass_to_another_person_with_the_same_number() {
+    let own = |l: &Lib| -> i64 { l.0.db().query_row("SELECT count(*) FROM main.impostazioni WHERE instr(chiave, '@') > 0", [], |r| r.get(0)).unwrap() };
+    // a timer, a goal, and an account written as the program would, beside the timer
+    let gives = |l: &Lib, who: i64, name: &str| {
+        let a = l.book(json!({ "titolo": format!("Libro di {name}") }));
+        sits(l, Some(who));
+        l.post("/api/timer", json!({ "azione": "avvia", "libro_id": a }));
+        l.put("/api/goal/2026", json!({ "n": 12 }));
+        l.0.db().execute("INSERT INTO main.impostazioni (chiave, valore) SELECT replace(chiave, 'cronometro', 'mastodon'), ? FROM main.impostazioni WHERE chiave LIKE 'cronometro@%'", [json!({ "nome": name, "chiave": "segreto" }).to_string()]).unwrap();
+        assert_eq!(l.get("/api/mastodon")["conto"]["nome"], name);
+        sits(l, None);
+    };
+    let (l, other) = (lib(), lib());
+    let (ada, carla) = (person(&l, json!({ "nome": "Ada" })), person(&other, json!({ "nome": "Carla" })));
+    assert_eq!(ada, carla);
+    gives(&l, ada, "ada");
+    let hers = l.file("/api/backup");
+
+    // the same person under another number keeps what is hers
+    let moved = lib();
+    assert_eq!(moved.send("/api/restore", &hers).0, 200);
+    moved.0.db().execute("UPDATE main.lettori SET id = 11", []).unwrap();
+    assert_eq!(l.send("/api/restore", &moved.file("/api/backup")).0, 200);
+    sits(&l, Some(11));
+    assert_eq!(l.get("/api/mastodon")["conto"]["nome"], "ada");
+    assert_eq!(l.get("/api/timer")["cronometro"]["libro"]["titolo"], "Libro di ada");
+    assert_eq!(l.get("/api/stats?anno=2026")["obiettivo"], 12);
+
+    // the same number, another person: nothing is left for her, nor for anybody
+    assert_eq!(l.send("/api/restore", &other.file("/api/backup")).0, 200);
+    sits(&l, Some(carla));
+    assert!(l.get("/api/mastodon")["conto"].is_null() && l.get("/api/timer")["cronometro"].is_null());
+    assert_eq!(own(&l), 0);
+    sits(&l, None);
+
+    // nor when a damaged library is put back from a copy, which here is the one of Ada
+    gives(&l, carla, "carla");
+    let dir = l.1.clone();
+    l.0.db().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    pinakes_core::copies::rescue(&dir).unwrap();
+    let c = pinakes_core::db::open(&dir.join("biblioteca.db")).unwrap();
+    assert_eq!(c.query_row("SELECT nome FROM lettori", [], |r| r.get::<_, String>(0)).unwrap(), "Ada");
+    assert_eq!(c.query_row("SELECT count(*) FROM impostazioni WHERE valore LIKE '%segreto%'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+/// Written by number in the first libraries with people: each goes to who had the number there, once.
+#[test]
+fn what_was_kept_by_number_goes_to_its_person() {
+    let l = lib();
+    let ada = person(&l, json!({ "nome": "Ada" }));
+    {
+        let c = l.0.db();
+        for (k, v) in [(format!("mastodon@{ada}"), r#"{"nome":"ada"}"#), ("mastodon@99".into(), "{}"), (format!("obiettivo_2026@{ada}"), "7")] { c.execute("INSERT INTO main.impostazioni (chiave, valore) VALUES (?, ?)", [k.as_str(), v]).unwrap(); }
+        c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    }
+    let c = pinakes_core::db::open(&l.1.join("biblioteca.db")).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM impostazioni i JOIN lettori r ON i.chiave IN ('mastodon@' || r.codice, 'obiettivo_2026@' || r.codice)", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    drop(c);
+    l.del(&format!("/api/readers/{ada}"));
+    assert_eq!(l.0.db().query_row("SELECT count(*) FROM impostazioni WHERE instr(chiave, '@') > 0", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
