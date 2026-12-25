@@ -108,6 +108,8 @@ const CLOCK: &str = "cronometro";
 fn now() -> i64 { chrono::Utc::now().timestamp() }
 fn stop(c: &Connection) -> Res<()> { c.execute("DELETE FROM impostazioni WHERE chiave = ?", [CLOCK])?; Ok(()) }
 fn clock(c: &Connection) -> Res<Option<Value>> { Ok(db::setting(c, CLOCK)?.and_then(|s| serde_json::from_str(&s).ok())) }
+/// Whether the timer is counting the minutes of this item.
+pub fn counts(c: &Connection, book: i64) -> Res<bool> { Ok(clock(c)?.is_some_and(|t| t["libro_id"] == book && t["da"].is_i64())) }
 fn seconds(t: &Value) -> i64 { t["prima"].as_i64().unwrap_or(0) + t["da"].as_i64().map_or(0, |d| (now() - d).max(0)) }
 
 /// The timer that is going, or stands still, with the item it is for.

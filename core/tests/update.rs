@@ -252,3 +252,16 @@ fn a_library_of_0_4_1_keeps_how_to_reach_its_publishers() {
     assert_eq!(was["posizioni"].is_empty(), is["posizioni"].is_empty());
     assert!(!was["prestiti"].is_empty() && !is["persone"].is_empty());
 }
+
+#[test]
+fn a_library_of_before_has_room_for_files() {
+    for v in ["library-0.4.0.db", "library-0.4.1.db"] {
+        let l = opened_from(&fixtures().join(v));
+        // nothing is there by itself, and its items take files and marks like new ones
+        let b = l.get("/api/books")["items"][0]["id"].clone();
+        assert_eq!(l.get(&format!("/api/books/{b}"))["digitali"], serde_json::json!([]), "{v}");
+        let f = l.post("/api/digital", serde_json::json!({ "libro_id": b, "percorso": fixtures().join("dante.pdf") }));
+        let m = l.post(&format!("/api/digital/{}/marks", f["id"]), serde_json::json!({ "tipo": "segnalibro", "punto": { "parte": 1 }, "testo": "" }));
+        assert_eq!(m["segni"].as_array().unwrap().len(), 1, "{v}");
+    }
+}

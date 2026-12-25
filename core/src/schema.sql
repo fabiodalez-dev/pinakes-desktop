@@ -176,6 +176,17 @@ CREATE TABLE digitali (
 );
 CREATE INDEX digitali_libro ON digitali(libro_id);
 CREATE INDEX digitali_impronta ON digitali(impronta);
+-- Bookmarks and highlights of a file. A highlight is a quotation of the diary, and what is written about it a note there:
+-- the two stay when the file goes, and take the highlight away when they are deleted.
+CREATE TABLE segni (
+  id INTEGER PRIMARY KEY, digitale_id INTEGER NOT NULL REFERENCES digitali(id) ON DELETE CASCADE,
+  appunto_id INTEGER REFERENCES appunti(id) ON DELETE CASCADE, nota_id INTEGER REFERENCES appunti(id) ON DELETE SET NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('segnalibro','evidenza')), punto TEXT NOT NULL, testo TEXT NOT NULL DEFAULT '',
+  colore TEXT, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX segni_digitale ON segni(digitale_id);
+CREATE INDEX segni_appunto ON segni(appunto_id);
+CREATE INDEX segni_nota ON segni(nota_id);
 -- Who borrows. The key is the name without capitals and accents: the same name is the same person.
 CREATE TABLE persone (
   id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL CHECK (trim(nome) <> ''), chiave TEXT NOT NULL UNIQUE,

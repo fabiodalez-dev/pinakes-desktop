@@ -15,7 +15,7 @@ const MOST: i64 = 300;
 const PIECE: usize = 16 << 20;
 
 /// What of a file who only looks may ask for, when its owner says so: the files, and never where the reading got to.
-pub const GUESTS: [&str; 1] = ["file"];
+pub const GUESTS: [&str; 7] = ["file", "book", "part", "asset", "page", "words", "find"];
 
 pub(crate) fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
 fn missing() -> Error { Error::new(404, "File non trovato: è stato spostato o il disco non è collegato.") }
@@ -354,6 +354,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             ok(json!({}))
         }
         ("GET", [id, "file"]) => { let f = one(&app.db(), num(id)?)?; Ok(Reply::Disk { name: nice(&f), mime: ebook::mime(f["formato"].as_str().unwrap_or("")).into(), path: there(app, &f)? }) }
+        (_, [id, rest @ ..]) => crate::reader::route(app, m, num(id)?, rest, r),
         _ => Err(gone()),
     }
 }

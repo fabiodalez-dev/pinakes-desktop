@@ -360,7 +360,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
         ["overview"] => true,
-        ["digital", id, what] => id.parse::<i64>().is_ok() && crate::digital::GUESTS.contains(what) && get(app, "rete_file") == "1",
+        ["digital", id, what] | ["digital", id, what, _] => id.parse::<i64>().is_ok() && crate::digital::GUESTS.contains(what) && get(app, "rete_file") == "1",
         ["overview", what] => *what != "tag",
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
         // not the subscriptions: who sells them and what they cost is for the owner

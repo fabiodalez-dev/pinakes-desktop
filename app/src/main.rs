@@ -131,6 +131,10 @@ fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
 #[tauri::command]
 fn set_theme<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, tema: String) { dress(&window, &tema); }
 
+/// The window as large as the screen, for who reads.
+#[tauri::command]
+fn full_screen<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, on: bool) -> Result<(), String> { window.set_fullscreen(on).map_err(|e| e.to_string()) }
+
 /// Opens a web page in the system browser; nothing but http(s) is accepted.
 #[tauri::command]
 fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<(), String> {
@@ -261,7 +265,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }

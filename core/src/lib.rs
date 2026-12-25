@@ -54,6 +54,7 @@ pub mod ebook;
 pub mod pdf;
 pub mod audio;
 pub mod digital;
+pub mod reader;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};
