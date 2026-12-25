@@ -299,3 +299,66 @@ CREATE TABLE archivio_relazioni (
   date_start TEXT, date_end TEXT, source_ref TEXT, UNIQUE (da_tipo, da_id, a_tipo, a_id, ric_predicate)
 );
 CREATE INDEX archivio_relazioni_a ON archivio_relazioni(a_tipo, a_id);
+-- ---- Periodicals: a masthead has years, a year has issues; articles are described on their own. ----
+-- `precedente_id`: the masthead this one goes on from. `supplemento_di`: the one it came out with.
+CREATE TABLE emeroteca_testate (
+  id INTEGER PRIMARY KEY, titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), sottotitolo TEXT,
+  issn TEXT, e_issn TEXT, issn_l TEXT, codice_base TEXT,
+  tipo TEXT NOT NULL DEFAULT 'rivista' CHECK (tipo IN ('rivista','giornale','magazine','bollettino','fanzine')),
+  periodicita TEXT CHECK (periodicita IS NULL OR periodicita IN ('quotidiano','settimanale','quindicinale','mensile','bimestrale','trimestrale','semestrale','annuale','irregolare')),
+  stato TEXT NOT NULL DEFAULT 'attiva' CHECK (stato IN ('attiva','chiusa','dismessa')),
+  lingua TEXT, luogo TEXT, direttore TEXT, crediti TEXT, registrazione TEXT, anno_inizio INTEGER, anno_fine INTEGER,
+  precedente_id INTEGER REFERENCES emeroteca_testate(id) ON DELETE SET NULL CHECK (precedente_id IS NULL OR precedente_id <> id),
+  supplemento_di INTEGER REFERENCES emeroteca_testate(id) ON DELETE SET NULL CHECK (supplemento_di IS NULL OR supplemento_di <> id),
+  genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, classificazione_dewey TEXT, parole_chiave TEXT, descrizione TEXT, sito_web TEXT,
+  logo TEXT, posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, prezzo_copertina REAL CHECK (prezzo_copertina IS NULL OR prezzo_copertina >= 0), note_private TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX emeroteca_testate_genere ON emeroteca_testate(genere_id);
+CREATE TABLE emeroteca_testate_editori (
+  testata_id INTEGER NOT NULL REFERENCES emeroteca_testate(id) ON DELETE CASCADE,
+  editore_id INTEGER NOT NULL REFERENCES editori(id) ON DELETE CASCADE, ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (testata_id, editore_id)
+) WITHOUT ROWID;
+CREATE INDEX emeroteca_testate_editori_editore ON emeroteca_testate_editori(editore_id);
+CREATE TABLE emeroteca_annate (
+  id INTEGER PRIMARY KEY, testata_id INTEGER NOT NULL REFERENCES emeroteca_testate(id) ON DELETE CASCADE,
+  anno INTEGER NOT NULL, volume TEXT NOT NULL DEFAULT '', serie TEXT, rilegata INTEGER NOT NULL DEFAULT 0 CHECK (rilegata IN (0,1)),
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, consistenza TEXT, note_private TEXT, UNIQUE (testata_id, anno, volume)
+);
+-- `numero` is what is printed; an issue without one is told by its title or its date.
+CREATE TABLE emeroteca_fascicoli (
+  id INTEGER PRIMARY KEY, annata_id INTEGER NOT NULL REFERENCES emeroteca_annate(id) ON DELETE CASCADE,
+  numero TEXT NOT NULL DEFAULT '', progressivo INTEGER, titolo TEXT,
+  tipo TEXT NOT NULL DEFAULT 'normale' CHECK (tipo IN ('normale','doppio','speciale','supplemento')), supplementi TEXT,
+  data_copertina TEXT, data_pubblicazione TEXT, pagine INTEGER, copertina TEXT, pdf TEXT, codice TEXT, inventario TEXT,
+  stato TEXT NOT NULL DEFAULT 'posseduto' CHECK (stato IN ('posseduto','atteso','mancante','reclamato','prestato','smarrito','scartato')),
+  condizione TEXT CHECK (condizione IS NULL OR condizione IN ('buono','discreto','danneggiato','in_restauro')),
+  acquisizione TEXT CHECK (acquisizione IS NULL OR acquisizione IN ('abbonamento','acquisto','dono','scambio')), prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0),
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, prestato_a TEXT, reclamato_il TEXT, reclami INTEGER NOT NULL DEFAULT 0, note_private TEXT
+);
+CREATE UNIQUE INDEX emeroteca_fascicoli_numero ON emeroteca_fascicoli(annata_id, numero) WHERE numero <> '';
+CREATE INDEX emeroteca_fascicoli_annata ON emeroteca_fascicoli(annata_id);
+CREATE INDEX emeroteca_fascicoli_codice ON emeroteca_fascicoli(codice);
+CREATE TABLE emeroteca_abbonamenti (
+  id INTEGER PRIMARY KEY, testata_id INTEGER NOT NULL REFERENCES emeroteca_testate(id) ON DELETE CASCADE,
+  fornitore TEXT NOT NULL CHECK (trim(fornitore) <> ''), costo REAL CHECK (costo IS NULL OR costo >= 0), inizio TEXT, scadenza TEXT,
+  automatico INTEGER NOT NULL DEFAULT 0 CHECK (automatico IN (0,1)), attivo INTEGER NOT NULL DEFAULT 1 CHECK (attivo IN (0,1)), note_private TEXT
+);
+CREATE INDEX emeroteca_abbonamenti_testata ON emeroteca_abbonamenti(testata_id);
+-- An article may be of an issue at home, of a masthead only, or of something that is not here: then `contenitore` names it.
+CREATE TABLE emeroteca_articoli (
+  id INTEGER PRIMARY KEY, titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), sottotitolo TEXT,
+  tipo TEXT NOT NULL DEFAULT 'articolo' CHECK (tipo IN ('articolo','editoriale','recensione','intervista','dossier','rubrica')),
+  testata_id INTEGER REFERENCES emeroteca_testate(id) ON DELETE SET NULL, fascicolo_id INTEGER REFERENCES emeroteca_fascicoli(id) ON DELETE SET NULL,
+  contenitore TEXT, issn TEXT, anno INTEGER, data TEXT, volume TEXT, numero TEXT, pagine TEXT,
+  lingua TEXT, doi TEXT, url TEXT, parole_chiave TEXT, abstract TEXT, pdf TEXT, note_private TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX emeroteca_articoli_testata ON emeroteca_articoli(testata_id);
+CREATE INDEX emeroteca_articoli_fascicolo ON emeroteca_articoli(fascicolo_id);
+CREATE TABLE emeroteca_articoli_autori (
+  articolo_id INTEGER NOT NULL REFERENCES emeroteca_articoli(id) ON DELETE CASCADE,
+  autore_id INTEGER NOT NULL REFERENCES autori(id) ON DELETE CASCADE,
+  ruolo TEXT NOT NULL DEFAULT 'principale' CHECK (ruolo IN ('principale','co-autore','traduttore','illustratore','curatore')), ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (articolo_id, autore_id)
+) WITHOUT ROWID;
+CREATE INDEX emeroteca_articoli_autori_autore ON emeroteca_articoli_autori(autore_id);

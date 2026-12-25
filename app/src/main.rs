@@ -142,6 +142,12 @@ fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), S
     if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
     show(&app, &format!("pinakes-allegato-{id}"), &name, &bytes)
 }
+/// The PDF of an issue (`p`) or of an article (`a`).
+#[tauri::command(async)]
+fn open_pdf(app: tauri::AppHandle, lib: Lib<'_>, what: String, id: i64) -> Result<(), String> {
+    let (name, bytes) = pinakes_core::emeroteca::read(&lib, &what, id).map_err(|e| e.msg)?;
+    show(&app, &format!("pinakes-{}-{id}", if what == "a" { "articolo" } else { "fascicolo" }), &name, &bytes)
+}
 fn show(app: &tauri::AppHandle, dir: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     let dir = std::env::temp_dir().join(dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -191,7 +197,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
