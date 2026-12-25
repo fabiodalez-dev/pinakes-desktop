@@ -1,0 +1,228 @@
+CREATE TABLE editori (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
+  sito_web TEXT, note TEXT,
+  indirizzo TEXT, telefono TEXT, email TEXT, referente_nome TEXT, referente_telefono TEXT, referente_email TEXT, codice_fiscale TEXT
+);
+CREATE TABLE autori (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL CHECK (trim(nome) <> ''), pseudonimo TEXT,
+  data_nascita TEXT, data_morte TEXT, nazionalita TEXT, biografia TEXT, sito_web TEXT,
+  chiave TEXT NOT NULL -- names::search_form with sorted words: "Levi, Primo" = "Primo Levi"
+);
+CREATE INDEX autori_chiave ON autori(chiave);
+CREATE TABLE generi (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL CHECK (trim(nome) <> ''),
+  parent_id INTEGER REFERENCES generi(id) ON DELETE CASCADE CHECK (parent_id IS NULL OR parent_id <> id)
+);
+CREATE INDEX generi_parent ON generi(parent_id);
+CREATE UNIQUE INDEX generi_nome ON generi(coalesce(parent_id, 0), nome COLLATE NOCASE);
+CREATE TABLE collane (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''), descrizione TEXT,
+  -- a universe holds series, a series holds cycles: each stands inside at most one other, at its place
+  tipo TEXT NOT NULL DEFAULT 'collana' CHECK (tipo IN ('collana','serie','universo','ciclo','stagione','spin_off','arco','opera','altro')),
+  parent_id INTEGER REFERENCES collane(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id), ordine INTEGER NOT NULL DEFAULT 0,
+  -- how many volumes it has in all, when one knows: what is missing is worked out from here
+  volumi INTEGER CHECK (volumi IS NULL OR volumi BETWEEN 1 AND 9999)
+);
+CREATE INDEX collane_parent ON collane(parent_id);
+CREATE TABLE posizioni (
+  id INTEGER PRIMARY KEY, stanza TEXT NOT NULL DEFAULT '', scaffale TEXT NOT NULL CHECK (trim(scaffale) <> ''),
+  mensola TEXT NOT NULL DEFAULT '',
+  genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, ordine INTEGER NOT NULL DEFAULT 0, UNIQUE (stanza, scaffale, mensola)
+);
+CREATE TABLE libri (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  titolo TEXT NOT NULL CHECK (trim(titolo) <> ''), sottotitolo TEXT,
+  isbn10 TEXT, isbn13 TEXT, ean TEXT, issn TEXT,
+  anno_pubblicazione INTEGER, lingua TEXT, original_languages TEXT, edizione TEXT, luogo_pubblicazione TEXT,
+  numero_pagine INTEGER CHECK (numero_pagine IS NULL OR numero_pagine >= 0),
+  genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL,
+  classificazione_dewey TEXT, formato TEXT,
+  tipo_media TEXT NOT NULL DEFAULT 'libro' CHECK (tipo_media IN ('libro','disco','audiolibro','dvd','altro')),
+  collana_id INTEGER REFERENCES collane(id) ON DELETE SET NULL, numero_serie TEXT,
+  descrizione TEXT, parole_chiave TEXT, copertina TEXT,
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, posizione_progressiva INTEGER,
+  copie_totali INTEGER NOT NULL DEFAULT 1 CHECK (copie_totali BETWEEN 0 AND 2000),
+  is_desiderata INTEGER NOT NULL DEFAULT 0 CHECK (is_desiderata IN (0,1)),
+  prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0), value REAL CHECK (value IS NULL OR value >= 0),
+  data_acquisizione TEXT, from_where TEXT, tipo_acquisizione TEXT, condition_lt TEXT,
+  peso REAL, dimensioni TEXT,
+  stato_lettura TEXT NOT NULL DEFAULT 'da_leggere' CHECK (stato_lettura IN ('da_leggere','in_lettura','letto','abbandonato')),
+  date_started TEXT, date_read TEXT, pagina_corrente INTEGER,
+  rating INTEGER CHECK (rating IS NULL OR rating BETWEEN 1 AND 5),
+  review TEXT, private_comment TEXT, preferito INTEGER NOT NULL DEFAULT 0,
+  durata_minuti INTEGER, interpreti TEXT, sottotitoli TEXT, classificazione_eta TEXT, codice_regione TEXT,
+  -- records and films: one track a line, "A1. So What (9:22)"
+  tracce TEXT, numero_catalogo TEXT, paese TEXT,
+  -- LibraryThing columns the interface does not edit, kept so an import and an export lose nothing
+  extra TEXT NOT NULL DEFAULT '{}',
+  -- the day the catalogues last had nothing for it, and whether what they gave was only a guess
+  -- whose it is at home, whether it is signed and by whom, and whether it never leaves
+  proprietario TEXT, firmata INTEGER NOT NULL DEFAULT 0 CHECK (firmata IN (0,1)), dedica TEXT, non_prestare INTEGER NOT NULL DEFAULT 0 CHECK (non_prestare IN (0,1)),
+  cercato_il TEXT, da_ricontrollare INTEGER NOT NULL DEFAULT 0 CHECK (da_ricontrollare IN (0,1)),
+  cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '', ordine_autore TEXT NOT NULL DEFAULT '', ordine_titolo TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
+);
+-- A deleted book gives its identifiers back, so the same edition can be added again.
+CREATE UNIQUE INDEX libri_isbn13 ON libri(isbn13) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX libri_isbn10 ON libri(isbn10) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX libri_ean ON libri(ean) WHERE deleted_at IS NULL;
+CREATE INDEX libri_posizione ON libri(posizione_id, posizione_progressiva);
+CREATE INDEX libri_genere ON libri(genere_id);
+CREATE INDEX libri_collana ON libri(collana_id);
+CREATE INDEX libri_titolo ON libri(titolo COLLATE NOCASE);
+CREATE TABLE libri_autori (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  autore_id INTEGER NOT NULL REFERENCES autori(id) ON DELETE CASCADE,
+  ruolo TEXT NOT NULL CHECK (ruolo IN ('principale','co-autore','traduttore','illustratore','curatore','colorista')),
+  ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (libro_id, autore_id, ruolo)
+) WITHOUT ROWID;
+CREATE INDEX libri_autori_autore ON libri_autori(autore_id);
+CREATE TABLE libri_editori (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  editore_id INTEGER NOT NULL REFERENCES editori(id) ON DELETE CASCADE,
+  ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (libro_id, editore_id)
+) WITHOUT ROWID;
+CREATE INDEX libri_editori_editore ON libri_editori(editore_id);
+-- The other series of an item: the first one is in the item itself.
+CREATE TABLE libri_collane (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  collana_id INTEGER NOT NULL REFERENCES collane(id) ON DELETE CASCADE,
+  numero_serie TEXT, PRIMARY KEY (libro_id, collana_id)
+) WITHOUT ROWID;
+CREATE INDEX libri_collane_collana ON libri_collane(collana_id);
+-- One row for each copy at home. Where the first one stands, and what is told of it, is in the item itself:
+-- who has a single copy of everything never meets this table.
+CREATE TABLE copie (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  numero INTEGER NOT NULL CHECK (numero > 0),
+  etichetta TEXT COLLATE NOCASE UNIQUE CHECK (etichetta IS NULL OR trim(etichetta) <> ''),
+  stato TEXT NOT NULL DEFAULT '' CHECK (stato IN ('','danneggiata','persa')), nota TEXT,
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, condizione TEXT, proprietario TEXT,
+  prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0), data_acquisizione TEXT, UNIQUE (libro_id, numero)
+);
+CREATE INDEX copie_posizione ON copie(posizione_id);
+-- Collections made by hand: an item may be in more than one, in the order one likes.
+CREATE TABLE raccolte (
+  id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''), nota TEXT,
+  ordine INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE raccolte_libri (
+  raccolta_id INTEGER NOT NULL REFERENCES raccolte(id) ON DELETE CASCADE,
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  ordine INTEGER NOT NULL DEFAULT 0, nota TEXT, PRIMARY KEY (raccolta_id, libro_id)
+) WITHOUT ROWID;
+CREATE INDEX raccolte_libri_libro ON raccolte_libri(libro_id);
+CREATE TABLE prestiti (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  copia_id INTEGER REFERENCES copie(id) ON DELETE SET NULL,
+  persona TEXT NOT NULL CHECK (trim(persona) <> ''), contatto TEXT,
+  data_prestito TEXT NOT NULL, data_scadenza TEXT CHECK (data_scadenza IS NULL OR data_scadenza >= data_prestito),
+  data_restituzione TEXT CHECK (data_restituzione IS NULL OR data_restituzione >= data_prestito), note TEXT,
+  -- how it was when it left and when it came back
+  stato_uscita TEXT, stato_rientro TEXT, nota_rientro TEXT
+);
+CREATE INDEX prestiti_libro ON prestiti(libro_id);
+-- a copy is with one person at a time
+CREATE UNIQUE INDEX prestiti_copia ON prestiti(copia_id) WHERE data_restituzione IS NULL;
+-- Every time an item was read. The last one is also in the dates of the item itself.
+CREATE TABLE letture (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  inizio TEXT, fine TEXT CHECK (fine IS NULL OR inizio IS NULL OR fine >= inizio),
+  abbandonata INTEGER NOT NULL DEFAULT 0 CHECK (abbandonata IN (0,1)),
+  voto INTEGER CHECK (voto IS NULL OR voto BETWEEN 1 AND 5), nota TEXT
+);
+CREATE INDEX letture_libro ON letture(libro_id);
+CREATE INDEX letture_fine ON letture(fine);
+CREATE TABLE appunti (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1))
+);
+CREATE INDEX appunti_libro ON appunti(libro_id);
+-- Photographs of the copy at home; some belong to a loan, taken as it left or as it came back.
+CREATE TABLE foto (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  prestito_id INTEGER REFERENCES prestiti(id) ON DELETE SET NULL, momento TEXT NOT NULL DEFAULT '' CHECK (momento IN ('','uscita','rientro')),
+  file TEXT NOT NULL UNIQUE, didascalia TEXT, quando TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX foto_libro ON foto(libro_id);
+CREATE INDEX foto_prestito ON foto(prestito_id);
+CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL) WITHOUT ROWID;
+-- The number the item has on other sites: IMDb, Discogs, MusicBrainz...
+CREATE TABLE identificatori (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  schema TEXT NOT NULL, valore TEXT NOT NULL,
+  PRIMARY KEY (libro_id, schema)
+) WITHOUT ROWID;
+CREATE INDEX i_identificatori ON identificatori(schema, valore);
+-- What others think of it, with the day it was read.
+CREATE TABLE valutazioni (
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  fonte TEXT NOT NULL, valore REAL NOT NULL, scala REAL NOT NULL, voti INTEGER, letto_il TEXT NOT NULL,
+  PRIMARY KEY (libro_id, fonte)
+) WITHOUT ROWID;
+-- Archives, after ISAD(G): a fonds holds series, a series files, a file items. The columns have the names Pinakes web gives them.
+CREATE TABLE archivio_unita (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER REFERENCES archivio_unita(id) ON DELETE CASCADE CHECK (parent_id IS NULL OR parent_id <> id),
+  ordine INTEGER NOT NULL DEFAULT 0,
+  reference_code TEXT NOT NULL COLLATE NOCASE CHECK (trim(reference_code) <> ''), institution_code TEXT NOT NULL DEFAULT 'PINAKES' COLLATE NOCASE,
+  level TEXT NOT NULL CHECK (level IN ('fonds','series','file','item')),
+  constructed_title TEXT NOT NULL CHECK (trim(constructed_title) <> ''), formal_title TEXT,
+  date_start INTEGER, date_end INTEGER CHECK (date_end IS NULL OR date_start IS NULL OR date_end >= date_start), predominant_dates TEXT, date_gaps TEXT,
+  extent TEXT, scope_content TEXT, appraisal TEXT, accruals TEXT CHECK (accruals IS NULL OR accruals IN ('none','completed','ongoing','irregular')),
+  arrangement_system TEXT, access_conditions TEXT, reproduction_rules TEXT, language_codes TEXT, finding_aids TEXT,
+  originals_location TEXT, copies_location TEXT, related_units TEXT, archival_history TEXT, acquisition_source TEXT, physical_location TEXT,
+  material_status TEXT NOT NULL DEFAULT 'unclassified' CHECK (material_status IN ('unclassified','cataloguing','completed')), registration_date TEXT,
+  specific_material TEXT NOT NULL DEFAULT 'text' CHECK (specific_material IN ('text','photograph','poster','postcard','drawing','audio','video','other','map','picture','object','film','microform','electronic','mixed')),
+  dimensions TEXT, color_mode TEXT CHECK (color_mode IS NULL OR color_mode IN ('bw','color','mixed')),
+  photographer TEXT, publisher TEXT, collection_name TEXT, local_classification TEXT,
+  iiif_manifest_url TEXT, rights_statement_url TEXT, ark_identifier TEXT, version_note TEXT,
+  published INTEGER NOT NULL DEFAULT 1 CHECK (published IN (0,1)),
+  cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (institution_code, reference_code)
+);
+CREATE INDEX archivio_unita_parent ON archivio_unita(parent_id, ordine);
+-- People, bodies and families, after ISAAR(CPF); one of them may be an author of the library.
+CREATE TABLE archivio_soggetti (
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL CHECK (type IN ('person','corporate','family')),
+  authorised_form TEXT NOT NULL CHECK (trim(authorised_form) <> ''), parallel_forms TEXT, other_forms TEXT, identifiers TEXT,
+  dates_of_existence TEXT, birth_date TEXT, death_date TEXT, place_of_origin TEXT, history TEXT, places TEXT, legal_status TEXT,
+  functions TEXT, mandates TEXT, internal_structure TEXT, general_context TEXT,
+  gender TEXT CHECK (gender IS NULL OR gender IN ('female','male','other','unknown')), external_refs TEXT,
+  autore_id INTEGER REFERENCES autori(id) ON DELETE SET NULL, cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX archivio_soggetti_autore ON archivio_soggetti(autore_id);
+CREATE TABLE archivio_ruoli (
+  unita_id INTEGER NOT NULL REFERENCES archivio_unita(id) ON DELETE CASCADE,
+  soggetto_id INTEGER NOT NULL REFERENCES archivio_soggetti(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('creator','subject','recipient','custodian','associated')), PRIMARY KEY (unita_id, soggetto_id, role)
+) WITHOUT ROWID;
+CREATE INDEX archivio_ruoli_soggetto ON archivio_ruoli(soggetto_id);
+-- Scans, documents and recordings; the first picture is the face of the unit.
+CREATE TABLE archivio_file (
+  id INTEGER PRIMARY KEY, unita_id INTEGER NOT NULL REFERENCES archivio_unita(id) ON DELETE CASCADE,
+  file TEXT NOT NULL UNIQUE, nome TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL, ordine INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX archivio_file_unita ON archivio_file(unita_id, ordine);
+-- What was done and where, after RiC.
+CREATE TABLE archivio_attivita (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK (trim(title) <> ''), description TEXT,
+  activity_type TEXT NOT NULL DEFAULT 'activity' CHECK (activity_type IN ('function','activity','transaction','task','mandate')),
+  parent_id INTEGER REFERENCES archivio_attivita(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id),
+  date_start TEXT, date_end TEXT, is_ongoing INTEGER NOT NULL DEFAULT 0 CHECK (is_ongoing IN (0,1)),
+  agent_id INTEGER REFERENCES archivio_soggetti(id) ON DELETE SET NULL, source_ref TEXT, cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE archivio_luoghi (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL CHECK (trim(name) <> ''),
+  place_type TEXT NOT NULL DEFAULT 'locality' CHECK (place_type IN ('country','region','province','municipality','locality','building','room','geographic_feature','other')),
+  parent_id INTEGER REFERENCES archivio_luoghi(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id),
+  latitude REAL CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90), longitude REAL CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
+  geonames_id TEXT, wikidata_id TEXT, tgn_id TEXT, description TEXT, date_start TEXT, date_end TEXT, cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT ''
+);
+-- Any of the four with any other. The two ends are of different tables: what goes takes its relations with it, by hand.
+CREATE TABLE archivio_relazioni (
+  id INTEGER PRIMARY KEY, da_tipo TEXT NOT NULL CHECK (da_tipo IN ('unita','soggetti','attivita','luoghi')), da_id INTEGER NOT NULL,
+  a_tipo TEXT NOT NULL CHECK (a_tipo IN ('unita','soggetti','attivita','luoghi')), a_id INTEGER NOT NULL,
+  ric_predicate TEXT NOT NULL, qualifier TEXT, certainty TEXT NOT NULL DEFAULT 'certain' CHECK (certainty IN ('certain','probable','uncertain')),
+  date_start TEXT, date_end TEXT, source_ref TEXT, UNIQUE (da_tipo, da_id, a_tipo, a_id, ric_predicate)
+);
+CREATE INDEX archivio_relazioni_a ON archivio_relazioni(a_tipo, a_id);

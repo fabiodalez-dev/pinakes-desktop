@@ -1,4 +1,14 @@
-Pinakes Desktop 0.4.0: the library opens on the phones at home, the camera reads the codes, and there is room for collections and archives.
+Pinakes Desktop 0.4.1: authors, publishers and genres have their pages, and the form has the fields that were missing.
+
+**Authors and publishers.** Two entries in the menu, as in Pinakes on the web: lists with the covers of what you have, to search, sort, change, join and clean up. A click on a name narrows the collection to it, and the page says so at the top, with life, biography, and the publishers or authors that go with it. Publishers also keep address, phone, email, contact person and tax code, which who only looks does not see. They are in the reading area too, by letter.
+
+**Filters in sight.** The collection and the wishes are narrowed by author, publisher and genre from three drop-downs you can type in, with how many items each one has.
+
+**Genres.** The tree opens on its first two levels, can be searched, and says how many items are in each. A click narrows the collection to a genre and what is under it. A new one can be made without leaving the form. The starting tree is about literature: non-fiction, comics, children's books, music and films can be added with a click.
+
+**The form.** Genre and Dewey can be chosen a level at a time. New fields: weight, publication date as written, physical description, Library of Congress class and number, OCLC, other call number, label barcode, BCID, LibraryThing work, supplier, addresses of a digital file and of its audio, public comment, notes, how the item came to you. They go out and come back with the full CSV.
+
+### New in 0.4.0
 
 **On the phones at home.** Turn it on in the settings, point a phone at the QR code, and the library opens in its browser, with nothing to install. Whoever comes in can only look, and does not see private notes, prices or who has a book; you choose which devices can also add and make changes. It is off until you turn it on, works while the program is open, and is meant for the network of your home: the data travel unencrypted.
 

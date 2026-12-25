@@ -3,7 +3,9 @@ import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
 import { archives, around, editUnit, unit } from './archives.js';
-import { group, groups, serie } from './groups.js';
+import { group, groups, serie, seriesList } from './groups.js';
+import { namesList, oneName } from './names.js';
+import { genreList, oneGenre } from './genres.js';
 import { view } from './view.js';
 import { covers, paint, turn } from './motion.js';
 import { desk, people, person } from './people.js';
@@ -15,8 +17,8 @@ import { point, timer } from './sessions.js';
 
 const MENU = () => [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
-  ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/raccolte', 'pila', t('Raccolte'), t('I tuoi elenchi e le collane')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
-  ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/archivio', 'gente', t('Autori e generi'), t('Anche editori e collane')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
+  ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/raccolte', 'pila', t('Raccolte'), t('I tuoi elenchi')], ['/collane', 'collane', t('Collane'), t('Serie, cicli e universi')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
+  ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/archivio/autori', 'gente', t('Autori'), t('Chi ha scritto i tuoi libri')], ['/archivio/editori', 'casa_editrice', t('Editori'), t('Case editrici ed etichette')], ['/archivio/generi', 'albero', t('Generi'), t('Come si divide la collezione')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
   // files, keys and copies stay with the computer of the library
   ...(inside.is ? [] : [['/scambio', 'file', t('Importa ed esporta'), t('File, copie, Pinakes web')], ['/impostazioni', 'ruota', t('Impostazioni'), t('Lingua, servizi, cestino')]]),
 ];
@@ -139,9 +141,10 @@ async function home(el, _m, q) {
 // Two areas: one to look at things, one to manage them. The switch is always in the same corner.
 const looks = p => p === '/catalogo' || p.startsWith('/catalogo/') || p.startsWith('/scheda/') || p.startsWith('/c/'), last = { consulta: '/catalogo', gestione: '/' };
 function area() {
-  put($('#area'), h`<a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
+  put($('#area'), h`<button type="button" class="b" id="indietro" hidden title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
     <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form>
     <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>${inside.is ? h`<button type="button" class="b ico" id="esci" aria-label="${t('Esci dalla biblioteca')}" title="${t('Esci dalla biblioteca')}">${icon('esci')}</button>` : ''}`);
+  $('#indietro').onclick = back;
   $('#aree').hidden = inside.looks;
   $('#esci')?.addEventListener('click', () => api('POST', '/net/leave').then(() => location.reload(), fail));
   $$('#aree a').forEach(a => a.addEventListener('click', () => api('PUT', '/settings', { area: a.dataset.area }).catch(fail)));
@@ -172,8 +175,8 @@ function area() {
 let parts = {};
 /** The other things there are to look at besides the catalogue: only the ones that have something in them. */
 function sections(path) {
-  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/archivi', t('Archivi'), parts.archivi]];
-  const at = /^\/catalogo\/(raccolt|serie)/.test(path) ? '/catalogo/raccolte' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
+  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi]];
+  const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
   put($('#parti'), on.length > 1 ? on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`) : '');
 }
 /** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
@@ -181,12 +184,15 @@ function follow(path, target, qs) {
   const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
   document.body.classList.toggle('pieno', front);
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
-  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|raccolta\/\d+|serie\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|collane|raccolta\/\d+|serie\/\d+|genere\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?))$/)?.[1];
+  // whose items these are goes along to the other area
+  const asked = new URLSearchParams(qs), whose = ['/catalogo', '/libri', '/desideri'].includes(path) && ['autore', 'editore', 'genere'].filter(k => asked.get(k)).map(k => `${k}=${asked.get(k)}`).join('&');
+  const names = path.match(/^\/(catalogo|archivio)\/(autori|editori|generi)$/);
   sections(path);
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
     on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
-    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
+    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
   if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
@@ -200,23 +206,54 @@ async function lead(_el, m) {
 }
 const ROUTES = [
   [/^\/c\/([^/]+)$/, lead], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
-  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
-  [/^\/prestiti$/, rest.loans], [/^\/archivio(?:\/(\w+))?$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/prestiti$/, rest.loans], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche$/, rest.stats], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
+
+// The way back. The window of the computer has no arrows of its own: the pages gone through are kept here, each at its place in the history.
+const trail = [];
+let place = 0;
+/** What makes a page another page: searching and sorting inside one is not going elsewhere. */
+const page = target => { const [path, qs] = target.split('?'), q = new URLSearchParams(qs); return [path, ...['autore', 'editore', 'genere', 'collana', 'raccolta'].map(k => q.get(k) || '')].join('|'); };
+const form = target => /\/(modifica|nuova|nuovo)(\?|$)/.test(target);
+function step(target) {
+  const n = history.state?.n;
+  if (n == null) { place = here == null ? 0 : place + 1; trail.length = place; history.replaceState({ n: place }, ''); } else place = n;
+  trail[place] = target;
+}
+/** Takes the place of the page one is on, which one does not come back to. */
+export const instead = target => { history.replaceState(history.state, '', '#' + target); return render(); };
+/** The pages of the menu are where one starts from. */
+const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[0] === target.split('?')[0]) || /^\/catalogo(\/(autori|editori|generi|raccolte|collane|archivi))?$/.test(target.split('?')[0]));
+/** Where a page belongs, for who has opened it directly. */
+function above(target) {
+  const [path, qs] = target.split('?'), look = path.startsWith('/catalogo') || path.startsWith('/scheda'), whose = ['autore', 'editore', 'genere'].find(k => new URLSearchParams(qs).get(k));
+  if (whose && ['/catalogo', '/libri'].includes(path)) return (look ? '/catalogo/' : '/archivio/') + { autore: 'autori', editore: 'editori', genere: 'generi' }[whose];
+  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni' }[p.split('/')[1]];
+  return up ? (look && up !== '/catalogo' ? '/catalogo' : '') + up : look ? '/catalogo' : '/';
+}
+function back() {
+  if ($('#indietro').hidden) return;
+  let n = place;
+  const now = page(trail[n]);
+  while (n > 0 && trail[n] !== undefined && (page(trail[n]) === now || form(trail[n]))) n--;
+  if (n < place && trail[n] !== undefined && page(trail[n]) !== now && !form(trail[n])) history.go(n - place); else go(above(here));
+}
 export async function render() {
   const target = location.hash.slice(1) || '/';
-  if (books.dirty() && target !== here && !await books.leave()) { history.replaceState(null, '', '#' + here); return; }
+  if (books.dirty() && target !== here && !await books.leave()) { history.replaceState({ n: place }, '', '#' + here); return; }
   // who may only look finds nothing else, also by writing the address
-  if (inside.looks && !looks(target.split('?')[0])) return void location.replace('#/catalogo');
+  if (inside.looks && !looks(target.split('?')[0])) return void instead('/catalogo');
+  step(target);
   const same = here?.split('?')[0] === target.split('?')[0], before = here;
   here = target;
   const [path, qs] = target.split('?');
   const el = document.createElement('div'), me = ++shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/prestiti' && /^\/(persone|banco)/.test(path)) || (p === '/raccolte' && /^\/(raccolta|serie)\//.test(path));
+    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/prestiti' && /^\/(persone|banco)/.test(path)) || (p === '/raccolte' && path.startsWith('/raccolta/')) || (p === '/collane' && (path === '/archivio/collane' || path.startsWith('/serie/'))) || (p === '/archivio/autori' && (path === '/archivio')) || (p === '/archivio/generi' && path.startsWith('/genere/'));
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   $('#side').classList.remove('aperto');
@@ -235,6 +272,7 @@ export async function render() {
     if (me !== shown) return;
     $('#main').replaceChildren(el);
     follow(path, target, qs);
+    $('#indietro').hidden = atTop(target);
     $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
   };
   if (before && target !== before && (front || looks(before.split('?')[0])) && !(same && path === '/catalogo')) await turn(item, swap); else swap();
@@ -300,12 +338,13 @@ async function start() {
 }
 export const restart = start;
 document.addEventListener('keydown', e => {
+  if ((e.metaKey && e.key === '[' || e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft' && !e.target.closest?.('input,textarea,select')) && !$('dialog[open]') && $('#indietro')) { e.preventDefault(); back(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input,textarea,select,dialog') || $('dialog[open]') || $('#side').hidden) return;
   if (document.body.classList.contains('pieno')) { if (e.key === '/') { e.preventDefault(); $('#trova input').focus(); } if (e.key !== '?') return; }
   if (e.key === '/') { e.preventDefault(); const s = $('.cerca input'); if (s) s.focus(); else { go('/libri'); setTimeout(() => $('.cerca input')?.focus(), 200); } }
   if (e.key === '?') {
     e.preventDefault();
-    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>m</kbd></dt><dd>${t('Menu con i nomi o solo icone')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
+    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>m</kbd></dt><dd>${t('Menu con i nomi o solo icone')}</dd><dt><kbd>${/Mac/.test(navigator.platform) ? '⌘ [' : 'Alt ←'}</kbd></dt><dd>${t('Torna alla pagina di prima')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
     document.body.append(d); d.showModal(); d.onclose = () => d.remove(); $('button', d).onclick = () => d.close();
   }
   if (e.key === 'm' && $('#stringi').getClientRects().length) { e.preventDefault(); fold(); }

@@ -101,14 +101,12 @@ pub fn series(c: &Connection, top: Option<i64>) -> Res<Vec<Value>> {
         let (n, f) = inside(c, x["id"].as_i64().unwrap_or(0))?;
         x["libri"] = json!(n);
         x["facce"] = f;
+        x["mancano_n"] = json!(volumes(c, x["id"].as_i64().unwrap_or(0), x["volumi"].as_i64())?.1.len());
     }
     Ok(v)
 }
-/// One series: where it stands, what stands in it, its volumes in order and the numbers that are missing.
-pub fn one_series(c: &Connection, id: i64) -> Res<Value> {
-    let mut s = catalog::entity_get(c, "series", id)?;
-    s["sopra"] = json!(rows(c, "WITH RECURSIVE t(id, nome, parent_id, n) AS (SELECT id, nome, parent_id, 0 FROM collane WHERE id = ? UNION ALL SELECT g.id, g.nome, g.parent_id, n + 1 FROM collane g JOIN t ON g.id = t.parent_id WHERE n < 50) SELECT id, nome FROM t WHERE n > 0 ORDER BY n DESC", &[Sql::Integer(id)])?);
-    s["dentro"] = json!(series(c, Some(id))?);
+/// The volumes of a series in their order, and the numbers nobody has at home.
+fn volumes(c: &Connection, id: i64, whole: Option<i64>) -> Res<(Vec<Value>, Vec<i64>)> {
     let v = rows(c, &format!("SELECT m.libro_id AS id, m.numero_serie, l.is_desiderata FROM ({MEMBERS}) m JOIN libri l ON l.id = m.libro_id WHERE m.collana_id = ? AND l.deleted_at IS NULL \
         ORDER BY CASE WHEN m.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(m.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(m.numero_serie AS REAL), m.numero_serie, l.ordine_titolo, l.id"), &[Sql::Integer(id)])?;
     // "12", "12 bis" and "12-13" all say that number twelve is there; a year is not a number to count from one
@@ -118,8 +116,16 @@ pub fn one_series(c: &Connection, id: i64) -> Res<Value> {
         match n[..] { [a, b] if a < b && b - a < 100 && re!(r"\A\s*\d+\s*[-–]\s*\d+\s*\z").is_match(x["numero_serie"].as_str().unwrap_or("")) => has.extend(a..=b), [a, ..] => { has.insert(a); } _ => {} }
     }
     let last = has.last().copied().unwrap_or(0);
-    let to = s["volumi"].as_i64().unwrap_or(if last <= 400 && has.len() as i64 * 4 >= last { last } else { 0 });
+    let to = whole.unwrap_or(if last <= 400 && has.len() as i64 * 4 >= last { last } else { 0 });
     let gaps: Vec<i64> = (1..=to).filter(|n| !has.contains(n)).collect();
+    Ok((v, gaps))
+}
+/// One series: where it stands, what stands in it, its volumes in order and the numbers that are missing.
+pub fn one_series(c: &Connection, id: i64) -> Res<Value> {
+    let mut s = catalog::entity_get(c, "series", id)?;
+    s["sopra"] = json!(rows(c, "WITH RECURSIVE t(id, nome, parent_id, n) AS (SELECT id, nome, parent_id, 0 FROM collane WHERE id = ? UNION ALL SELECT g.id, g.nome, g.parent_id, n + 1 FROM collane g JOIN t ON g.id = t.parent_id WHERE n < 50) SELECT id, nome FROM t WHERE n > 0 ORDER BY n DESC", &[Sql::Integer(id)])?);
+    s["dentro"] = json!(series(c, Some(id))?);
+    let (v, gaps) = volumes(c, id, s["volumi"].as_i64())?;
     s["mancano_n"] = json!(gaps.len());
     s["mancano"] = json!(gaps.into_iter().take(200).collect::<Vec<_>>());
     s["elementi"] = json!(v);

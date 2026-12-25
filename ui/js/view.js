@@ -22,13 +22,13 @@ export async function view(el, m) {
   ]);
   const inSeries = series.items.filter(x => x.id !== id).slice(0, 12), already = new Set(inSeries.map(x => x.id));
   const others = same.items.filter(x => x.id !== id && !already.has(x.id)).slice(0, 12);
-  const who = (a, q) => h`<a href="${to({ ...q, autore: a.id })}">${shown(a)}</a>`, join = l => l.map((x, i) => h`${i ? ', ' : ''}${x}`);
+  const who = a => h`<a href="#/catalogo?autore=${a.id}">${shown(a)}</a>`, join = l => l.map((x, i) => h`${i ? ', ' : ''}${x}`);
   const out = loans.items.find(l => !l.data_restituzione);
   const facts = [b.anno_pubblicazione, b.editori.map(e => e.nome).join(', '), b.numero_pagine && t('{n} pagine', { n: count(b.numero_pagine) }), b.durata_minuti && length(b.durata_minuti)].filter(Boolean);
   const tracks = (b.tracce || '').split('\n').filter(Boolean), quotes = d.appunti.filter(x => x.citazione), notes = d.appunti.filter(x => !x.citazione);
   const rows = [
-    ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(a => who(a, {}))) : null]),
-    [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => h`<a href="${to({ editore: e.id })}">${e.nome}</a>`)) : null],
+    ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(who)) : null]),
+    [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => h`<a href="#/catalogo?editore=${e.id}">${e.nome}</a>`)) : null],
     [t('Anno'), b.anno_pubblicazione], [t('Edizione'), b.edizione], [t('Paese'), b.paese],
     [t('Collana'), b.collana ? join([{ id: b.collana_id, nome: b.collana, numero_serie: b.numero_serie }, ...b.altre_collane].map(s => h`<a href="#/catalogo/serie/${s.id}">${s.nome}</a>${s.numero_serie ? ` · ${s.numero_serie}` : ''}`)) : null],
     [t('Raccolte'), b.raccolte.length ? join(b.raccolte.map(r => h`<a href="#/catalogo/raccolta/${r.id}">${r.nome}</a>`)) : null],
@@ -58,7 +58,7 @@ export async function view(el, m) {
       <div class="dentro"><div class="fronte"><div class="tomo ${kind}" data-id="${id}" style="--pagine:${Math.round(Math.min(46, Math.max(12, (b.numero_pagine || 250) / 14)))}px">${disc ? h`<div class="giro ${disc}" aria-hidden="true"><i ${b.copertina ? h`style="background-image:url('${coverUrl(b, true)}')"` : ''}></i></div>` : ''}${cover(b, true)}</div></div>
       <div class="dire">${kind !== 'libro' || b.genere_percorso.length ? h`<p class="ramo">${join([...(kind === 'libro' ? [] : [h`<a href="${to(media)}">${kindName(kind)}</a>`]), ...b.genere_percorso.map(g => h`<a href="${to({ ...media, genere: g.id })}">${g.nome}</a>`)])}</p>` : ''}
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
-        ${first.length ? h`<p class="firme autori">${join(first.map(a => who(a, media)))}</p>` : ''}
+        ${first.length ? h`<p class="firme autori">${join(first.map(who))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
         <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul></div></div></section>
     <div class="corpo"><article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}

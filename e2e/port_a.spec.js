@@ -215,9 +215,8 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   const { id } = await lib.api('POST', '/books', { titolo: 'Nel genere', genere_id: c });
   await app.open('/archivio/generi');
   await app.getByRole('button', { name: 'Elimina ParentA' }).click();
-  await press(app, 'Elimina');
-  await app.toast('Il genere contiene sottogeneri');
-  await app.getByRole('button', { name: 'Sottogeneri di ParentA' }).click();
+  await expect(app.getByRole('dialog')).toContainText('Spariscono anche i sottogeneri: 1. Restano senza genere: 1.');
+  await press(app, 'Annulla');
   await app.getByRole('button', { name: 'Modifica ChildX' }).click();
   await expect(dlg(app, 'Nome')).toHaveValue('ChildX');
   await expect(dlg(app, 'Dentro').locator('option:checked')).toHaveText('ParentA');
@@ -233,10 +232,13 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   await expect(row).toHaveText('ParentB › ChildY');
   await expect(row.getByRole('link')).toHaveText(['ParentB', 'ChildY']);
   await row.getByRole('link', { name: 'ParentB' }).click();
+  await expect(app).toHaveURL(new RegExp(`genere/${b}$`));
+  await expect(app.locator('.volume')).toHaveCount(1);
+  await app.getByRole('link', { name: 'Filtra la collezione' }).click();
   await expect(app).toHaveURL(new RegExp(`genere=${b}$`));
   await expect(app.locator('.volume')).toHaveCount(1);
-  await expect(app.locator('[data-off=genere]')).toContainText('ParentB');
-  await expect(app.locator('[data-off=genere]')).not.toContainText(String(b));
+  await expect(app.locator('.chips [data-off=genere]')).toContainText('ParentB');
+  await expect(app.locator('.chips [data-off=genere]')).not.toContainText(String(b));
   await app.open(`/libro/${id}/modifica`);
   await expect(box(app, 'Genere')).toHaveValue('ParentB › ChildY');
 });

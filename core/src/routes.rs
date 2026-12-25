@@ -580,7 +580,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
-        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)? })) },
+        ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "collane": c.query_row("SELECT count(*) FROM collane", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)?, "autori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "editori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "generi": c.query_row("SELECT EXISTS (SELECT 1 FROM libri WHERE deleted_at IS NULL AND genere_id IS NOT NULL)", [], |r| r.get::<_, i64>(0))? })) },
         // ---- archives
         ("POST", ["archives", "import"]) => {
             let dry = r.q("esegui") != "1";
@@ -709,6 +709,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["dewey"]) => {
             let l = db::setting(&app.db(), "lingua")?.unwrap_or_default();
+            if r.query.contains_key("dentro") {
+                return ok(json!({ "items": dewey::inside(r.q("dentro"), &l).iter().map(|e| json!({ "codice": e.code, "nome": e.name })).collect::<Vec<_>>() }));
+            }
             ok(json!({ "items": dewey::search(r.q("q"), &l).iter().take(40).map(|e| json!({ "codice": e.code, "nome": e.name })).collect::<Vec<_>>() }))
         }
         ("GET", ["dewey", code]) => {
@@ -737,6 +740,15 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(json!({}))
         }
         // ---- people, publishers, series, shelves, genres
+        ("GET", ["genres", "groups"]) => {
+            let c = app.db();
+            ok(catalog::genre_groups(&c, &db::setting(&c, "lingua")?.unwrap_or_default())?)
+        }
+        ("POST", ["genres", "groups"]) => {
+            let b = r.json()?;
+            let wanted: Vec<&str> = b["gruppi"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            ok(json!({ "aggiunti": tx(app, |c| catalog::genre_groups_add(c, &db::setting(c, "lingua")?.unwrap_or_default(), &wanted))? }))
+        }
         (_, [kind, rest @ ..]) if KINDS.contains(kind) => match (m, rest) {
             ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"), r.q("solo") == "nome")?),
             ("POST", []) => {
@@ -761,6 +773,14 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 tx(app, |c| catalog::entity_merge(c, kind, keep, &others))?;
                 ok(catalog::entity_get(&app.db(), kind, keep)?)
             }
+            // all of them or none, after one copy of the library
+            ("POST", ["delete"]) => {
+                let b = r.json()?;
+                let ids: Vec<i64> = b["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_i64()).collect();
+                copies::make(app, &app.db(), "eliminazione")?;
+                tx(app, |c| ids.iter().try_for_each(|i| catalog::entity_delete(c, kind, *i)))?;
+                ok(json!({ "fatti": ids.len() }))
+            }
             ("GET", [id]) => ok(catalog::entity_get(&app.db(), kind, num(id)?)?),
             ("PUT", [id]) => {
                 let (id, b) = (num(id)?, r.json()?);
@@ -771,7 +791,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             }
             ("DELETE", [id]) => {
                 copies::make(app, &app.db(), "eliminazione")?;
-                tx(app, |c| catalog::entity_delete(c, kind, num(id)?))?;
+                let id = num(id)?;
+                // with all that is under it only when asked in so many words
+                tx(app, |c| if *kind == "genres" && r.q("tutto") == "1" { catalog::genre_uproot(c, id) } else { catalog::entity_delete(c, kind, id) })?;
                 ok(json!({}))
             }
             _ => Err(not_found()),

@@ -1,6 +1,7 @@
 CREATE TABLE editori (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
-  sito_web TEXT, note TEXT
+  sito_web TEXT, note TEXT,
+  indirizzo TEXT, telefono TEXT, email TEXT, referente_nome TEXT, referente_telefono TEXT, referente_email TEXT, codice_fiscale TEXT
 );
 CREATE TABLE autori (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL CHECK (trim(nome) <> ''), pseudonimo TEXT,

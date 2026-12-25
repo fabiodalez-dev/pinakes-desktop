@@ -244,6 +244,6 @@ test('a book found without its title is completed by hand, not added nameless', 
   await expect(app.locator('#ris')).toContainText('Ho trovato altri dati, ma non il titolo.');
   await expect(app.getByRole('button', { name: 'Aggiungi alla biblioteca' })).toHaveCount(0);
   await app.getByRole('button', { name: 'Scrivi il titolo' }).click();
-  await expect(app.getByLabel('Descrizione')).toHaveValue('Solo il testo');
+  await expect(app.getByLabel('Descrizione', { exact: true })).toHaveValue('Solo il testo');
   await expect(app.getByLabel('ISBN-13')).toHaveValue('9780306406157');
 });

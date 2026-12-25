@@ -23,6 +23,8 @@ const FIELDS: [(&str, Kind); 62] = [
     ("piattaforma", Text), ("giocatori", Text), ("personaggi", Text), ("arco", Text),
     ("created_at", Text), ("updated_at", Text),
 ];
+/// What a catalogue notes and a shelf at home seldom needs; they live together in `extra`.
+pub const DETAILS: [&str; 14] = ["data_pubblicazione", "physical_description", "lc_classification", "other_call_number", "lccn", "oclc", "barcode", "bcid", "work_id", "source", "file_url", "audio_url", "comment", "note_varie"];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
 
 pub fn is_date(s: &str) -> bool {
@@ -400,6 +402,19 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
             }
         }
     }
+    if let Some(x) = b.get("extra").and_then(|x| x.as_object()) {
+        // what the form does not show stays as it was
+        let had: String = c.query_row("SELECT extra FROM libri WHERE id = ?", [id], |r| r.get(0))?;
+        let mut all: serde_json::Map<String, Value> = serde_json::from_str(&had).unwrap_or_default();
+        for k in DETAILS {
+            let Some(v) = x.get(k) else { continue };
+            let v = text::trim(v.as_str().unwrap_or(""));
+            if v.chars().count() > if ["comment", "note_varie"].contains(&k) { 20_000 } else { 500 } { return Err(bad("Valore non valido.", &format!("extra_{k}"))); }
+            if k.ends_with("_url") && !v.is_empty() && !(v.starts_with("https://") || v.starts_with("http://")) { return Err(bad("L'indirizzo deve iniziare con http:// o https://", &format!("extra_{k}"))); }
+            if v.is_empty() { all.remove(k); } else { all.insert(k.into(), json!(v)); }
+        }
+        c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
+    }
     if let Some(n) = b.get("identificatori").filter(|n| n.is_object()) { crate::services::save_numbers(c, id, n)?; }
     if let Some(v) = b.get("campi").and_then(Value::as_object) { crate::fields::write(c, id, v)?; }
     if let Some(t) = b.get("tag").filter(|t| t.is_array()) { crate::tags::set(c, id, t)?; }
@@ -766,7 +781,7 @@ pub fn loan_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
 fn entity(kind: &str) -> Res<(&'static str, &'static [&'static str], &'static str)> {
     Ok(match kind {
         "authors" => ("autori", &["nome", "pseudonimo", "data_nascita", "data_morte", "nazionalita", "biografia", "sito_web"], "SELECT count(DISTINCT j.libro_id) FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE j.autore_id = t.id AND l.deleted_at IS NULL"),
-        "publishers" => ("editori", &["nome", "sito_web", "note"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
+        "publishers" => ("editori", &["nome", "sito_web", "note", "indirizzo", "telefono", "email", "referente_nome", "referente_telefono", "referente_email", "codice_fiscale"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
         "series" => ("collane", &["nome", "descrizione", "tipo", "parent_id", "volumi", "ordine"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM collane g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN s ON s.id = j.collana_id)"),
         "shelves" => ("posizioni", &[], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM posizioni g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.posizione_id UNION SELECT k.libro_id FROM copie k JOIN s ON s.id = k.posizione_id)"),
         "genres" => ("generi", &["nome", "parent_id"], "WITH RECURSIVE sotto(id) AS (SELECT t.id UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT count(*) FROM libri l WHERE l.genere_id IN (SELECT id FROM sotto) AND l.deleted_at IS NULL"),
@@ -784,24 +799,66 @@ fn books_of(kind: &str) -> &'static str {
     }
 }
 
+/// The same count without the wishes: what a click on the name then shows.
+fn at_home(count: &str) -> String { count.replace("l.deleted_at IS NULL", "l.deleted_at IS NULL AND l.is_desiderata = 0") }
+/// What each person did, and on how many items: a translator is not an author.
+fn roles_of(c: &Connection, id: Option<i64>) -> Res<std::collections::HashMap<i64, Value>> {
+    let mut out = std::collections::HashMap::<i64, Value>::new();
+    for x in rows(c, "SELECT j.autore_id AS di, j.ruolo AS ruolo, count(*) AS n FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL AND (?1 IS NULL OR j.autore_id = ?1) GROUP BY 1, 2", &[id.map(Sql::Integer).unwrap_or(Sql::Null)])? {
+        if let (Some(di), Some(r)) = (x["di"].as_i64(), x["ruolo"].as_str()) { out.entry(di).or_insert(json!({}))[r] = x["n"].clone(); }
+    }
+    Ok(out)
+}
+
+/// The three items that stand for an author or a publisher in the lists: at home and with a cover first, then the last arrived.
+fn works_of(c: &Connection, kind: &str) -> Res<std::collections::HashMap<i64, Vec<Value>>> {
+    let (t, k) = match kind { "authors" => ("libri_autori", "autore_id"), "publishers" => ("libri_editori", "editore_id"),
+        // the main genres, with what is under them
+        "genres" => ("(WITH RECURSIVE s(di, id) AS (SELECT id, id FROM generi WHERE parent_id IS NULL UNION SELECT s.di, g.id FROM generi g JOIN s ON g.parent_id = s.id) SELECT s.di, x.id AS libro_id FROM libri x JOIN s ON s.id = x.genere_id)", "di"), _ => return Ok(Default::default()) };
+    let mut out = std::collections::HashMap::<i64, Vec<Value>>::new();
+    for mut x in rows(c, &format!("SELECT * FROM (SELECT j.di, l.id, l.titolo, l.copertina, l.tipo_media, row_number() OVER (PARTITION BY j.di ORDER BY l.is_desiderata, l.copertina IS NULL, l.id DESC) AS n FROM (SELECT DISTINCT {k} AS di, libro_id FROM {t}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL) WHERE n <= 3 ORDER BY di, n"), &[])? {
+        let Some(di) = x["di"].as_i64() else { continue };
+        let o = x.as_object_mut().unwrap();
+        o.remove("di"); o.remove("n");
+        out.entry(di).or_default().push(x);
+    }
+    Ok(out)
+}
+
 /// `by_name`: for suggestions, where a nationality or an address would be noise.
 pub fn entities(c: &Connection, kind: &str, q: &str, by_name: bool) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
     let key = if kind == "shelves" { "percorso" } else if kind == "authors" { if by_name { "nome || ' ' || coalesce(pseudonimo, '')" } else { "nome || ' ' || coalesce(pseudonimo, '') || ' ' || coalesce(nazionalita, '') || ' ' || coalesce(sito_web, '')" } } else if kind == "publishers" && !by_name { "nome || ' ' || coalesce(sito_web, '')" } else { "nome" };
-    let mut v = rows(c, &format!("SELECT t.*, {key} AS _k, ({count}) AS libri FROM {t} t"), &[])?;
+    let mut v = rows(c, &format!("SELECT t.*, {key} AS _k, ({count}) AS libri, ({}) AS in_casa FROM {t} t", at_home(count)), &[])?;
     let terms = search::terms(q);
     v.retain(|x| { let k = x["_k"].as_str().unwrap_or(""); search::matches(k, &text::fold(k), &terms) });
     let danish = crate::db::setting(c, "lingua")?.as_deref() == Some("da");
     let sort = |x: &Value| { let k = x[if kind == "shelves" { "_k" } else { "nome" }].as_str().unwrap_or("").to_string(); text::sort_key(&if kind == "authors" { names::invert(&k) } else { k }, danish) };
     v.sort_by_cached_key(sort);
     if kind == "shelves" { let at: std::collections::HashMap<i64, usize> = crate::places::order(c)?.into_iter().enumerate().map(|(n, i)| (i, n)).collect(); v.sort_by_key(|x| at.get(&x["id"].as_i64().unwrap_or(0)).copied()); }
-    for x in &mut v { x.as_object_mut().unwrap().remove("_k"); }
+    let mut parts = if kind == "authors" && !by_name { roles_of(c, None)? } else { Default::default() };
+    let mut works = if by_name { Default::default() } else { works_of(c, kind)? };
+    for x in &mut v {
+        if let Some(l) = x["id"].as_i64().and_then(|i| works.remove(&i)) { x["opere"] = json!(l); }
+        if let Some(r) = x["id"].as_i64().and_then(|i| parts.remove(&i)) { x["ruoli"] = r; }
+        // the letter a name is filed under, which for a person is the one of the surname
+        if ["authors", "publishers"].contains(&kind) && !by_name {
+            let n = x["nome"].as_str().unwrap_or("").to_string();
+            let n = if kind == "authors" { names::invert(&n) } else { n };
+            let own = n.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            let plain = if danish && ["Æ", "Ø", "Å"].contains(&own.as_str()) { own } else { text::fold(&own).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() };
+            x["iniziale"] = json!(if plain.chars().all(char::is_alphabetic) && !plain.is_empty() { plain } else { "#".into() });
+        }
+        x.as_object_mut().unwrap().remove("_k");
+    }
     Ok(json!({ "items": v }))
 }
 
 pub fn entity_get(c: &Connection, kind: &str, id: i64) -> Res<Value> {
     let (t, _, count) = entity(kind)?;
-    Ok(c.query_row(&format!("SELECT t.*, ({count}) AS libri FROM {t} t WHERE id = ?"), [id], row_json)?)
+    let mut x = c.query_row(&format!("SELECT t.*, ({count}) AS libri, ({}) AS in_casa FROM {t} t WHERE id = ?", at_home(count)), [id], row_json)?;
+    if kind == "authors" { x["ruoli"] = roles_of(c, Some(id))?.remove(&id).unwrap_or(json!({})); }
+    Ok(x)
 }
 
 fn genre_depth(c: &Connection, id: i64) -> Res<i64> {
@@ -934,6 +991,52 @@ pub fn entity_delete(c: &Connection, kind: &str, id: i64) -> Res<()> {
     ids.into_iter().try_for_each(|i| reindex(c, i))
 }
 
+/// A genre with everything under it; what was in it stays, without a genre.
+pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
+    entity_get(c, "genres", id)?;
+    let below = "WITH RECURSIVE t(id) AS (SELECT ?1 UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id)";
+    let ids: Vec<i64> = c.prepare(&format!("{below} SELECT id FROM libri WHERE genere_id IN (SELECT id FROM t)"))?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    c.execute(&format!("{below} UPDATE libri SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} UPDATE posizioni SET genere_id = NULL WHERE genere_id IN (SELECT id FROM t)"), [id])?;
+    c.execute(&format!("{below} DELETE FROM generi WHERE id IN (SELECT id FROM t)"), [id])?;
+    ids.into_iter().try_for_each(|i| reindex(c, i))
+}
+
+/// The genres Pinakes installs are the ones of literature. These are the others, group by group: names in the
+/// languages of the program, the first one being the name of the group.
+fn genre_more() -> Res<serde_json::Map<String, Value>> { Ok(serde_json::from_str(include_str!("../data/genres_more.json"))?) }
+fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da"].iter().position(|x| *x == l).unwrap_or(1) }
+fn genre_named(c: &Connection, name: &str, parent: Option<i64>) -> Res<Option<i64>> {
+    let l = rows(c, "SELECT id, nome FROM generi WHERE parent_id IS ?", &[parent.map(Sql::Integer).unwrap_or(Sql::Null)])?;
+    Ok(l.iter().find(|x| x["nome"].as_str().unwrap_or("").to_lowercase() == name.to_lowercase()).and_then(|x| x["id"].as_i64()))
+}
+pub fn genre_groups(c: &Connection, locale: &str) -> Res<Value> {
+    let n = tongue(locale);
+    let mut v = vec![];
+    for (k, l) in genre_more()? {
+        let names: Vec<&str> = l.as_array().into_iter().flatten().filter_map(|x| x[n].as_str()).collect();
+        let top = genre_named(c, names[0], None)?;
+        let mut missing = 0;
+        for x in &names[1..] { if top.is_none() || genre_named(c, x, top)?.is_none() { missing += 1; } }
+        v.push(json!({ "id": k, "nome": names[0], "voci": names[1..], "mancano": missing }));
+    }
+    Ok(json!({ "items": v }))
+}
+/// Adds what is missing of the chosen groups and touches nothing of what is there.
+pub fn genre_groups_add(c: &Connection, locale: &str, wanted: &[&str]) -> Res<i64> {
+    let (n, all) = (tongue(locale), genre_more()?);
+    let mut added = 0;
+    for k in wanted {
+        let l = all.get(*k).and_then(|l| l.as_array()).ok_or_else(|| bad("Valore non valido.", "gruppi"))?;
+        let mut top = None;
+        for x in l.iter().filter_map(|x| x[n].as_str()) {
+            let id = match genre_named(c, x, top)? { Some(i) => i, None => { added += 1; entity_save(c, "genres", None, &json!({ "nome": x, "parent_id": top }))? } };
+            if top.is_none() { top = Some(id); }
+        }
+    }
+    Ok(added)
+}
+
 pub const SERIES: [&str; 9] = ["collana", "serie", "universo", "ciclo", "stagione", "spin_off", "arco", "opera", "altro"];
 /// Whether the series `x` is `top` or stands somewhere inside it.
 fn under(c: &Connection, top: i64, x: i64) -> Res<bool> {
@@ -1062,9 +1165,12 @@ pub fn facet(c: &Connection, kind: &str, r: &Req) -> Res<Value> {
     };
     let mut q = r.query.clone();
     q.remove(kind);
-    q.insert("desiderata".into(), "0".into());
+    // the wishes have the same filters, on their own page
+    q.entry("desiderata".into()).or_insert("0".into());
     let (w, p) = filter(&Req { method: String::new(), path: String::new(), query: q, body: vec![] })?;
-    let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 ORDER BY n DESC, in_ordine(nome)"), &p)?;
+    // who only translated or drew is not an author: found by writing the name, not offered among them
+    let only = if kind == "autore" && r.q("nome").trim().is_empty() { "HAVING max(j.ruolo IN ('principale', 'co-autore'))" } else { "" };
+    let mut v = rows(c, &format!("SELECT {what} FROM libri l {join} {w} GROUP BY 1 {only} ORDER BY n DESC, in_ordine(nome)"), &p)?;
     let terms = search::terms(r.q("nome"));
     v.retain(|x| { let k = ["sopra", "nome", "pseudonimo"].iter().filter_map(|f| x[*f].as_str()).collect::<Vec<_>>().join(" "); search::matches(&k, &text::fold(&k), &terms) });
     let total = v.len();

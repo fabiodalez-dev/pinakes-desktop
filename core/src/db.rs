@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
@@ -52,7 +52,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 }
 
 /// The tables of each version before this one, kept to recognise its files.
-const OLD: [&str; 5] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"), include_str!("../data/schema-5.sql")];
+const OLD: [&str; VERSION as usize - 1] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"), include_str!("../data/schema-5.sql"), include_str!("../data/schema-6.sql")];
 
 /// Brings a library of an older version to this one, all or nothing: every table is made again as in a new
 /// library and takes the rows of the old one, so that an updated file and a new one cannot be told apart.
@@ -69,7 +69,7 @@ fn update(c: &Connection, from: i64) -> Res<()> {
     tx.execute_batch(include_str!("schema.sql"))?;
     for t in texts(&tx, tables)?.iter().filter(|t| had.contains(t)) {
         // the places become a tree: their names alone would not say who stands inside whom
-        if from < 6 && t == "posizioni" { crate::places::convert(&tx)?; continue; }
+        if from < 7 && t == "posizioni" { crate::places::convert(&tx)?; continue; }
         let cols = |t: &str| texts(&tx, &format!("SELECT name FROM pragma_table_info('{t}')"));
         let before = cols(&format!("prima_{t}"))?;
         let both = cols(t)?.into_iter().filter(|x| before.contains(x)).collect::<Vec<_>>().join(", ");
@@ -92,7 +92,7 @@ fn update(c: &Connection, from: i64) -> Res<()> {
             UPDATE prestiti SET copia_id = (SELECT k.id FROM copie k WHERE k.libro_id = prestiti.libro_id) WHERE data_restituzione IS NOT NULL AND (SELECT count(*) FROM copie k WHERE k.libro_id = prestiti.libro_id) = 1")?;
     }
     crate::types::seed(&tx)?;
-    if from < 6 { crate::people::convert(&tx)?; }
+    if from < 7 { crate::people::convert(&tx)?; }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;

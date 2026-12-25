@@ -302,6 +302,10 @@ fn hush(v: &mut Value) {
         _ => {}
     }
 }
+/// How to reach a publisher is for who keeps the library.
+fn contacts(o: &mut serde_json::Map<String, Value>) {
+    for k in ["note", "indirizzo", "telefono", "email", "referente_nome", "referente_telefono", "referente_email", "codice_fiscale"] { o.remove(k); }
+}
 /// Light or dark, and how large the text is, each phone takes from itself.
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
@@ -344,7 +348,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
-        ["books"] | ["loans"] | ["parts"] | ["options"] | ["types"] | ["collections"] | ["series", "tree"] => true,
+        ["books"] | ["loans"] | ["parts"] | ["options"] | ["authors"] | ["publishers"] | ["genres"] | ["types"] | ["collections"] | ["series", "tree"] => true,
         ["books", "near"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
@@ -375,7 +379,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 ["loans"] => for x in v["items"].as_array_mut().into_iter().flatten() {
                     *x = json!({ "id": x["id"], "libro_id": x["libro_id"], "data_prestito": x["data_prestito"], "data_scadenza": x["data_scadenza"], "data_restituzione": x["data_restituzione"] });
                 },
-                ["publishers" | "collections", _] => { v.as_object_mut().map(|o| o.remove("note")); }
+                ["publishers"] => for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { contacts(x); },
+                ["publishers" | "collections", _] => { v.as_object_mut().map(contacts); }
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
                     v["sedute"] = json!([]);

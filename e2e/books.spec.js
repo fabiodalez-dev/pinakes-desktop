@@ -134,7 +134,7 @@ test('authors and publishers are merged, renamed, removed', async ({ app, lib })
   await lib.api('POST', '/books', { titolo: 'Doppione', autori: [{ nome: 'L. Pirandello', ruolo: 'principale' }], editori: ['Feltrinelli Ed.'] });
   await app.open('/archivio/autori?q=pirandello');
   for (const c of await app.locator('tbody input').all()) await c.check();
-  await app.getByRole('button', { name: 'Unisci' }).click();
+  await app.locator('.scelti').getByRole('button', { name: 'Unisci' }).click();
   await app.getByLabel('Voce da tenere').selectOption({ label: /^Luigi/ .test('Luigi') ? await app.getByLabel('Voce da tenere').locator('option', { hasText: 'Luigi' }).textContent() : '' });
   await app.getByRole('dialog').getByRole('button', { name: 'Unisci' }).click();
   await app.toast('Voci unite.');
@@ -151,8 +151,11 @@ test('genres: open the branch, add below, merge', async ({ app }) => {
   await app.getByRole('button', { name: 'Aggiungi sottogenere a Prova uno' }).click();
   await app.getByRole('dialog').getByLabel('Nome').fill('Prova quattro');
   await app.getByRole('dialog').getByRole('button', { name: 'Salva' }).click();
-  await app.getByRole('button', { name: 'Sottogeneri di Prova uno' }).click();
+  // the main branches are open from the start
   await expect(app.getByRole('link', { name: 'Prova quattro' })).toBeVisible();
+  await app.getByRole('button', { name: 'Sottogeneri di Prova uno' }).click();
+  await expect(app.getByRole('link', { name: 'Prova quattro' })).toBeHidden();
+  await app.getByRole('button', { name: 'Sottogeneri di Prova uno' }).click();
   await app.getByRole('button', { name: 'Unisci Prova quattro' }).click();
   await app.getByRole('dialog').getByLabel('Voce da tenere').selectOption({ label: 'Prova uno › Prova due' });
   await app.getByRole('dialog').getByRole('button', { name: 'Unisci' }).click();

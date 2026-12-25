@@ -221,3 +221,32 @@ fn a_library_of_0_4_0_has_the_kinds_and_the_roles_of_today() {
     let b = l.put(&format!("/api/books/{id}"), serde_json::json!({ "tipo_media": "fumetto", "tag": ["Nuovo"], "autori": [{ "nome": "Ada Neri", "ruolo": "letterista" }] }));
     assert_eq!((&b["tipo_media"], &b["tag"][0]["nome"], &b["autori"][0]["ruolo"]), (&"fumetto".into(), &"Nuovo".into(), &"letterista".into()));
 }
+#[test]
+fn a_backup_of_every_version_is_restored() {
+    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db", "library-0.4.1.db"].iter().enumerate() {
+        let f = fixtures().join(old);
+        let v: i64 = Connection::open_with_flags(&f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, n as i64 + 1, "one library for each version of the file");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        z.start_file("biblioteca.db", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&std::fs::read(&f).unwrap()).unwrap();
+        let l = lib();
+        let (s, x) = l.send("/api/restore", &z.finish().unwrap().into_inner());
+        assert_eq!(s, 200, "{old}: {x}");
+        assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")), "{old}");
+        if n == 5 { assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
+    }
+}
+
+#[test]
+fn a_library_of_0_4_1_keeps_how_to_reach_its_publishers() {
+    let f = fixtures().join("library-0.4.1.db");
+    let l = opened_from(&f);
+    let (was, is) = (all(&f), all(&l.1.join("biblioteca.db")));
+    assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")));
+    assert!(was["editori"].iter().any(|e| e["indirizzo"].contains("Biancamano")));
+    assert_eq!(was["editori"], is["editori"]);
+    // the places and the people are made into what they are today from here too
+    assert_eq!(was["posizioni"].is_empty(), is["posizioni"].is_empty());
+    assert!(!was["prestiti"].is_empty() && !is["persone"].is_empty());
+}

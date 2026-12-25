@@ -3,6 +3,8 @@ import { $, $$, api, by, count, cover, get, h, HALVES, HOUSE, icon, inside, MAKE
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
 import { nearly, shelfGrid, table } from './books.js';
+import { heading } from './names.js';
+import { pickBox, wirePicks } from './pick.js';
 
 const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections', tag: 'tags' }, PER = 60;
 const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
@@ -41,8 +43,7 @@ export async function catalogue(el, _m, q) {
     ...(inside.looks ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
   };
   const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
-  const rows = (k, list) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === p[k])}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
-  const box = (k, label, list) => h`<details class="tendina" data-f="${k}"><summary class="${p[k] ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list) : ''}</ul></div></details>`;
+  const box = (k, label, list) => pickBox(k, label, p[k], list);
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const none = h`<div class="vuoto"><h2>${chosen.length || media ? t('Nessun libro corrisponde') : t('Lo scaffale è ancora vuoto')}</h2><p>${chosen.length || media ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : inside.looks ? '' : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
   const draw = l => view === 'lista' ? table(l, null, 'scheda') : shelfGrid(l, null, 'scheda');
@@ -50,9 +51,10 @@ export async function catalogue(el, _m, q) {
   // with nothing chosen, the last arrivals stand in front; a search or a filter goes straight to what it finds
   const faces = chosen.length || !items.length ? [] : (await get('/books', { desiderata: 0, per: 24, ...(media ? { media } : {}) })).items;
   const front = [...faces.filter(b => b.copertina), ...faces.filter(b => !b.copertina)].slice(0, 11);
+  const who = await heading(p, true);
   put(el, h`<h1 class="sr">${t('Catalogo')}</h1>
     ${front.length ? h`<section class="palco" aria-label="${t('Ultimi arrivi')}"><div class="dentro"><div class="insegna"></div><div class="giostra">${front.map(b => h`<a href="#/scheda/${b.id}">${cover(b, true)}</a>`)}</div></div></section>` : ''}
-    <div class="corpo"><nav class="generi-cat" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || o.tipi_presenti.includes(k)).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" data-tipo="${k}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${k ? n : t('Tutti')}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
+    <div class="corpo">${who?.html ?? ''}<nav class="generi-cat" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || o.tipi_presenti.includes(k)).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" data-tipo="${k}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${k ? n : t('Tutti')}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
     <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${T.con_tag || p.tag ? box('tag', t('Tag')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}</div>
       <div class="fila"><div class="chips"><p class="esiti" role="status">${t('Risultati: {n}', { n: count(first.total) })}</p>${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${chosen.length ? h`<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</div>
       <form class="barra"><label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.raccolta ? [['raccolta', t('Ordine della raccolta')]] : []), ...(media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
@@ -61,6 +63,7 @@ export async function catalogue(el, _m, q) {
     <div id="esito">${items.length ? draw(items) : none}</div>
     <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div><div class="quasi"></div></div>`);
   nearly($('.quasi', el), query(at), to, draw);
+  who?.wire(el);
   if (front.length) {
     const key = front.map(b => b.id).join(), at0 = seen.key === key ? seen.on : Math.min(2, Math.floor((front.length - 1) / 2));
     const step = parade(el, front, at0, (b, i) => {
@@ -88,40 +91,7 @@ export async function catalogue(el, _m, q) {
   $$('.generi-cat a', el).forEach(a => a.onclick = e => { e.preventDefault(); set({ media: a.dataset.tipo }, `.generi-cat [data-tipo="${a.dataset.tipo}"]`); });
   $$('[data-off]', el).forEach(b => b.onclick = () => set({ [b.dataset.off]: '', ...(b.dataset.off === 'anno_da' ? { anno_a: '' } : {}) }, '#trova [name=q]'));
 
-  // one box open at a time; Esc or a click elsewhere closes it
-  const boxes = $$('.tendina', el), fill = async (d, nome) => {
-    const k = d.dataset.f, r = await get('/overview/' + k, { ...p, nome });
-    if (!d.isConnected || $('input', d).value.trim() !== nome) return;
-    put($('ul', d), r.items.length ? h`${rows(k, r.items.map(x => [x.id, x.pseudonimo ? `${x.pseudonimo} (${x.nome})` : x.nome, x.n, x.sopra]))}${r.total > r.items.length ? h`<li class="nota">${t('Altri {n}: scrivi per trovarli.', { n: count(r.total - r.items.length) })}</li>` : ''}` : h`<li class="nota">${t('Nessuna voce.')}</li>`);
-  };
-  const shut = () => boxes.forEach(b => { b.open = false; });
-  boxes.forEach(d => {
-    const input = $('input', d);
-    d.ontoggle = () => {
-      if (!d.open) return;
-      boxes.forEach(b => { if (b !== d) b.open = false; });
-      // it never goes past the right edge of the window
-      const panel = $('summary + div', d);
-      panel.style.left = Math.min(0, document.documentElement.clientWidth - 16 - d.getBoundingClientRect().left - panel.offsetWidth) + 'px';
-      // the arrows may already have gone into the list; one already there is still right: any choice draws the page again
-      if (input) { if (!$('ul', d).contains(document.activeElement)) input.focus(); if (!$('li', d)) fill(d, input.value.trim()); }
-    };
-    let wait;
-    if (input) input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => fill(d, input.value.trim()), 150); };
-    d.onkeydown = e => {
-      if (e.key === 'Escape') { e.preventDefault(); d.open = false; $('summary', d).focus(); }
-      const list = $$('li button', d), i = list.indexOf(document.activeElement);
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); d.open = true; const n = i + (e.key === 'ArrowDown' ? 1 : -1); (n < 0 ? input ?? $('summary', d) : list[Math.min(n, list.length - 1)])?.focus(); }
-    };
-    d.onclick = e => {
-      const b = e.target.closest('[data-k]');
-      if (!b) return;
-      const k = b.dataset.k, v = b.dataset.v === now()[k] ? '' : b.dataset.v;
-      d.open = false;
-      set({ [k]: v, ...(k === 'anno_da' ? { anno_a: v && +v + 9 } : {}) }, `[data-f=${k}] summary`);
-    };
-  });
-  el.addEventListener('click', e => { if (!e.target.closest('.tendina')) shut(); });
+  wirePicks(el, { asked: p, now, choose: (k, v) => set({ [k]: v, ...(k === 'anno_da' ? { anno_a: v && +v + 9 } : {}) }, `[data-f=${k}] summary`) });
 
   // the rest arrives while one scrolls
   left = { at, pages, top: left.at === at ? left.top : 0, ids: items.map(x => x.id), more: items.length < first.total };
