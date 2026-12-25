@@ -89,6 +89,29 @@ test('a reading program gets a key, finds the book and is sent away', async ({ a
   await lib.api('PUT', '/net', { accesa: false });
 });
 
+test('an access made for a person finds only what they may see', async ({ app, lib }, info) => {
+  const book = (await lib.api('GET', '/books?q=pinocchio')).items[0].id, anna = await lib.api('POST', '/readers', { nome: 'Anna' });
+  await lib.api('PUT', `/books/${book}/hidden`, { lettori: [anna.id] });
+  const port = 8760 + info.parallelIndex;
+  await lib.api('PUT', '/net', { porta: port }); await lib.api('PUT', '/net', { accesa: true });
+  await app.open('/dispositivi');
+  await app.getByLabel('Nome del programma o del dispositivo').fill('Tablet');
+  await app.locator('#opds').getByLabel('Persona').selectOption('Anna');
+  await app.getByRole('button', { name: 'Crea un accesso' }).click();
+  const key = await app.locator('#chiave').textContent();
+  await app.locator('dialog').getByRole('button', { name: 'Chiudi' }).click();
+  await expect(app.locator('#opds li')).toContainText('di Anna');
+  const ask = async () => (await fetch(`http://127.0.0.1:${port}/opds/books`, { headers: { authorization: 'Basic ' + btoa('pinakes:' + key) } })).text();
+  expect(await ask()).not.toContain('Pinocchio');
+  await lib.api('PUT', `/books/${book}/hidden`, { lettori: [] });
+  expect(await ask()).toContain('Pinocchio');
+  await lib.api('DELETE', '/readers/' + anna.id);
+  await app.open('/dispositivi');
+  await expect(app.locator('#opds li')).toHaveCount(0);
+  await expect(app.locator('#opds').getByLabel('Persona')).toHaveCount(0);
+  await lib.api('PUT', '/net', { accesa: false });
+});
+
 test('a Kobo on the cable is set on the library, takes the books and gives back how far one is', async ({ app, lib }, info) => {
   const root = path.join(lib.dir, 'dischi', 'KOBOeReader', '.kobo', 'Kobo'), conf = path.join(root, 'Kobo eReader.conf');
   fs.mkdirSync(root, { recursive: true });

@@ -130,9 +130,9 @@ fn send(app: &App, book: i64, to: &str) -> Res<Value> {
     let who = b["autori"].as_array().into_iter().flatten().find(|a| a["ruolo"] == "principale").and_then(|a| a["nome"].as_str()).map(|a| format!(" - {a}")).unwrap_or_default();
     let reader = hand(app, to, &from, kind, b["titolo"].as_str().unwrap_or(""), &who)?;
     let c = app.db();
-    c.execute("INSERT INTO invii (libro_id, lettore, modo, formato) VALUES (?, ?, ?, ?)", params![book, reader, if to.starts_with("posta:") { "posta" } else { "cavo" }, kind])?;
+    c.execute("INSERT INTO main.invii (libro_id, lettore, modo, formato) VALUES (?, ?, ?, ?)", params![book, reader, if to.starts_with("posta:") { "posta" } else { "cavo" }, kind])?;
     // the last ones are enough to know where a book is
-    c.execute("DELETE FROM invii WHERE libro_id = ?1 AND id NOT IN (SELECT id FROM invii WHERE libro_id = ?1 ORDER BY id DESC LIMIT 50)", [book])?;
+    c.execute("DELETE FROM main.invii WHERE libro_id = ?1 AND id NOT IN (SELECT id FROM invii WHERE libro_id = ?1 ORDER BY id DESC LIMIT 50)", [book])?;
     Ok(json!({ "invii": of(&c, book)?, "lettore": reader, "formato": kind }))
 }
 /// Writes a copy on the reader. One that is already there is not written again, and another by the same name is never covered.
@@ -216,7 +216,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Value> {
         ("POST", ["ereaders", "server", "test"]) => { let b = letterbox(&app.db())?; if b.server.is_empty() { return Err(Error::new(409, "Imposta prima il server della posta.")); } mail::test(&b)?; }
         ("GET", ["books", id, "send"]) => return ways(app, num(id)?),
         ("POST", ["books", id, "send"]) => return send(app, num(id)?, r.json()?["a"].as_str().unwrap_or("")),
-        ("DELETE", ["books", id, "send", n]) => { let c = app.db(); c.execute("DELETE FROM invii WHERE id = ? AND libro_id = ?", params![num(n)?, num(id)?])?; return Ok(json!({})); }
+        ("DELETE", ["books", id, "send", n]) => { let c = app.db(); c.execute("DELETE FROM main.invii WHERE id = ? AND libro_id = ?", params![num(n)?, num(id)?])?; return Ok(json!({})); }
         _ => return Err(gone()),
     }
     state(app)

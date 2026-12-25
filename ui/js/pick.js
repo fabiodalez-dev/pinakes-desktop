@@ -1,5 +1,5 @@
 // A box with the choices of one filter and how many items each would give: short lists come with the page, long ones when it is opened.
-import { $, $$, count, get, h, icon, put, t } from './lib.js';
+import { $, $$, count, get, h, icon, put, rtl, t } from './lib.js';
 
 const rows = (k, list, on) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === on)}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
 export const pickBox = (k, label, on, list) => h`<details class="tendina" data-f="${k}"><summary class="${on ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list, on) : ''}</ul></div></details>`;
@@ -18,9 +18,10 @@ export function wirePicks(el, { asked, now, choose }) {
     d.ontoggle = () => {
       if (!d.open) return;
       boxes.forEach(b => { if (b !== d) b.open = false; });
-      // it never goes past the right edge of the window
+      // it never goes past the edge of the window
       const panel = $('summary + div', d);
-      panel.style.left = Math.min(0, document.documentElement.clientWidth - 16 - d.getBoundingClientRect().left - panel.offsetWidth) + 'px';
+      const r = d.getBoundingClientRect(), wide = document.documentElement.clientWidth;
+      panel.style.insetInlineStart = Math.min(0, wide - 16 - (rtl() ? wide - r.right : r.left) - panel.offsetWidth) + 'px';
       // the arrows may already have gone into the list; one already there is still right: any choice draws the page again
       if (input) { if (!$('ul', d).contains(document.activeElement)) input.focus(); if (!$('li', d)) fill(d, input.value.trim()); }
     };

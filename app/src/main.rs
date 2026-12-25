@@ -122,6 +122,13 @@ fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
     app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// The pages written for others, in the browser.
+#[tauri::command(async)]
+fn open_site(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
+    let p = pinakes_core::site::first(&lib).ok_or("Operazione non riuscita.")?;
+    app.opener().open_path(p.display().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// The frame of the window, and what is seen before the page is drawn, light or dark as chosen; with no choice, as the system.
 fn dress<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, tema: &str) {
     let _ = w.set_theme(match tema { "chiaro" => Some(Theme::Light), "scuro" => Some(Theme::Dark), _ => None });
@@ -230,8 +237,44 @@ fn digital(lib: &App, uri: &http::Uri, range: &str) -> http::Response<Vec<u8>> {
         Reply::Json(s, _) => no(s),
     }
 }
+/// A command written in a terminal is answered there, without a window.
+fn terminal(args: &[String]) -> i32 {
+    // on Windows a program with a window has no terminal of its own: it takes the one it was called from
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" { fn AttachConsole(process: u32) -> i32; }
+        unsafe { AttachConsole(u32::MAX); }
+    }
+    use pinakes_core::cli;
+    use std::io::{IsTerminal, Write};
+    let first = args.first().map(String::as_str).unwrap_or("");
+    if first == "--version" { println!("{}", env!("CARGO_PKG_VERSION")); return 0; }
+    if first != "search" && first != "add" && first != "export" { print!("{}", cli::HELP); return 0; }
+    let Some(dir) = cli::folder(ID).filter(|d| d.join("biblioteca.db").is_file()) else { eprintln!("There is no library yet: open Pinakes Desktop once, or set PINAKES_DATA_DIR."); return 1 };
+    let mut lang = String::new();
+    let done = App::open(&dir).and_then(|app| {
+        if let Reply::Json(_, s) = app.handle(Req::new("GET", "/api/settings", vec![])) { lang = s["lingua"].as_str().unwrap_or("").into(); }
+        cli::run(&app, args)
+    });
+    match done {
+        // who reads may have gone away: head, for example
+        Ok(b) => {
+            // a file or another program takes the data as they are; a terminal obeys what is written on it
+            let mut out = std::io::stdout();
+            let b = if out.is_terminal() { cli::plain(&String::from_utf8_lossy(&b)).into_bytes() } else { b };
+            let _ = out.write_all(&b);
+            0
+        }
+        Err(e) => { eprintln!("{}", cli::plain(&say(&lang, &e.msg))); 1 }
+    }
+}
+/// As in tauri.conf.json: the folder of the data has this name.
+const ID: &str = "it.fabiodalez.pinakes.desktop";
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if pinakes_core::cli::meant(&args) { std::process::exit(terminal(&args)); }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -265,7 +308,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -289,14 +332,7 @@ fn ready(app: &tauri::AppHandle, lib: App) {
 
 /// The words of the interface, for the messages shown before it.
 fn say(lang: &str, s: &str) -> String {
-    let all = match lang {
-        "en" => include_str!("../../ui/i18n/en.json"),
-        "fr" => include_str!("../../ui/i18n/fr.json"),
-        "de" => include_str!("../../ui/i18n/de.json"),
-        "da" => include_str!("../../ui/i18n/da.json"),
-        _ => "{}",
-    };
-    serde_json::from_str::<Value>(all).ok().and_then(|v| v[s].as_str().map(String::from)).unwrap_or(s.into())
+    serde_json::from_str::<Value>(pinakes_core::words::sheet(lang)).ok().and_then(|v| v[s].as_str().map(String::from)).unwrap_or(s.into())
 }
 
 /// Without its library the window has nothing to show. A damaged one can be put back from its last copy;
@@ -453,7 +489,7 @@ mod tests {
 
     #[test]
     fn the_first_words_are_in_every_language() {
-        for l in ["en", "fr", "de", "da"] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
+        for l in &pinakes_core::words::LANGS[1..] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
         assert_eq!(say("it", "Ripristina"), "Ripristina");
     }
 }

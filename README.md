@@ -7,6 +7,7 @@ There is no server, no account and no database to install. The application goes 
 ## What it does
 
 - **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
+- **A whole shelf from a photograph.** On macOS the titles are read from the spines on this computer, with what the system offers; elsewhere they are typed or pasted. Each line is matched with the catalogues, with how certain the match is, and a book is added only when you confirm it, on the shelf of the photograph.
 - **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
 - **More, with keys of your own.** Films and series from TMDB in your language; the votes of IMDb, Rotten Tomatoes and Metacritic through OMDb; your whole Discogs collection and wantlist, with the prices of each record. All these keys are free for personal use. Every service can be switched off in the settings.
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
@@ -25,6 +26,12 @@ There is no server, no account and no database to install. The application goes 
 - **Periodicals.** Magazines and newspapers with their years and issues: prepare the numbers of a year from how often they come out, mark each one arrived with a click, see what is missing, be warned before a subscription ends, and index the articles with their authors, PDF, citations and RIS.
 - **The camera reads the codes.** Hold a barcode in front of it, or choose a photograph of one.
 - **On the phones at home.** Phones and tablets on the same network open the library in their browser, with a QR code or a password. They only look, unless you let one of them make changes. It is off until you turn it on. The first time, the system may ask whether to accept incoming connections: allow it, or the phones find nothing.
+- **A public page.** The library as a folder of plain pages with search and covers, choosing what stays out. The program only writes the files; publishing them is up to you.
+- **Libraries of friends.** With a personal link on the same network, or the address of their public page, another library is searched together with yours and asked for a loan.
+- **Jellyfin and Mastodon.** Films, series, records and audiobooks that are also on your Jellyfin server open there with a click, after you confirm each match; the start and the end of a book can be told on your Mastodon account, with words you see and change before they leave.
+- **Extensions.** A file adds a catalogue, a list of another program to import, a format to export, a theme or a language. It holds no program: each thing it does is a permission, given one at a time. [How to write one](docs/EXTENSIONS.md).
+- **In your pocket.** The whole list in one file to keep on the phone, readable and searchable without a connection; what is noted in a bookshop is brought home and confirmed there. On iPhone and iPad the file can only be read.
+- **For your own programs.** An API with keys that only read or also write, off until you turn it on, described in the OpenAPI format. From a terminal the program also answers to `search`, `add` and `export`: `pinakes-desktop help` lists them. On a Mac the program is at `/Applications/Pinakes Desktop.app/Contents/MacOS/pinakes-desktop`.
 - **Loans and wishes.** Who has a book and since when, how it left and came back; the people with their contacts and groups; a page to lend and take back by reading codes; the whole history as a spreadsheet; what you want to buy. Renewals, a queue of who asked for it, reminders for the mail program, a calendar, a receipt as PDF, and what you borrowed from others.
 - **A reading diary.** Every reading with its dates, vote and note; quotations with their page; a goal for the year; photographs of your copy.
 - **How it goes.** The point one has reached by page, percentage or minutes, sessions written by hand or timed, how long is left at your own pace, and statistics drawn by month, week and year.
@@ -39,7 +46,7 @@ There is no server, no account and no database to install. The application goes 
 - **On paper.** A PDF catalogue by author, place or genre, and an inventory with the values for an insurer.
 - **Open formats.** The whole library as [JSON](docs/json.md), there and back; a page to read or print; [Markdown notes](docs/markdown.md) for Obsidian, where what you add stays.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match. A slip of the fingers is forgiven: the nearest titles and authors are offered, apart from the results.
-- **In five languages:** Italian, English, French, German and Danish.
+- **In seven languages:** Italian, English, French, German, Spanish, Catalan and Danish. [How to add one](docs/TRANSLATING.md), also from right to left.
 
 ## Moving to Pinakes on the web
 

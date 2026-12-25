@@ -98,7 +98,7 @@ pub fn one(c: &Connection, id: i64) -> Res<Value> {
 
 /// Writes that the day of the return was moved.
 pub(crate) fn noted(c: &Connection, id: i64, from: Option<&str>, to: &str) -> Res<()> {
-    c.execute("INSERT INTO rinnovi (prestito_id, giorno, da, a) VALUES (?, ?, ?, ?)", params![id, today(), from, to])?;
+    c.execute("INSERT INTO main.rinnovi (prestito_id, giorno, da, a) VALUES (?, ?, ?, ?)", params![id, today(), from, to])?;
     Ok(())
 }
 /// Moves the day of the return of several loans: to a day, or some days further than each has. From today, when its day has gone by.
@@ -118,7 +118,7 @@ pub fn renew(c: &Connection, ids: &[i64], b: &Value) -> Res<Value> {
         else if old.is_some_and(|o| *new <= *o) || *new < *x["data_prestito"].as_str().unwrap_or("") { why = Some(bad("La nuova data deve essere successiva a quella attuale.", "scadenza")); }
         else {
             noted(c, *id, old, &new)?;
-            c.execute("UPDATE prestiti SET data_scadenza = ? WHERE id = ?", params![new, id])?;
+            c.execute("UPDATE main.prestiti SET data_scadenza = ? WHERE id = ?", params![new, id])?;
             if x["attesa"].as_i64().unwrap_or(0) > 0 { waited.push(x["titolo"].clone()); }
             done.push(json!({ "id": id, "scadenza": new }));
             continue;
@@ -134,19 +134,19 @@ pub fn unrenew(c: &Connection, id: i64) -> Res<()> {
     if !x["data_restituzione"].is_null() { return Err(Error::new(409, "Il prestito è già chiuso.")); }
     let last = x["storia"].as_array().and_then(|l| l.last()).ok_or_else(gone)?.clone();
     // moved again by hand meanwhile: that day stays, only the line goes
-    if last["a"] == x["data_scadenza"] { c.execute("UPDATE prestiti SET data_scadenza = ? WHERE id = ?", params![last["da"].as_str(), id])?; }
-    c.execute("DELETE FROM rinnovi WHERE id = ?", [last["id"].as_i64()])?;
+    if last["a"] == x["data_scadenza"] { c.execute("UPDATE main.prestiti SET data_scadenza = ? WHERE id = ?", params![last["da"].as_str(), id])?; }
+    c.execute("DELETE FROM main.rinnovi WHERE id = ?", [last["id"].as_i64()])?;
     Ok(())
 }
 /// Notes that somebody was reminded today. The message is sent by the person, not from here.
 pub fn reminded(c: &Connection, ids: &[i64]) -> Res<()> {
-    for i in ids { c.execute("UPDATE prestiti SET sollecitato = ? WHERE id = ? AND data_restituzione IS NULL", params![today(), i])?; }
+    for i in ids { c.execute("UPDATE main.prestiti SET sollecitato = ? WHERE id = ? AND data_restituzione IS NULL", params![today(), i])?; }
     Ok(())
 }
 /// Takes a loan away from the history. One that came back does not make anybody wait again.
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
-    c.execute("DELETE FROM prenotazioni WHERE prestito_id = (SELECT id FROM prestiti WHERE id = ? AND data_restituzione IS NOT NULL)", [id])?;
-    if c.execute("DELETE FROM prestiti WHERE id = ?", [id])? == 0 { return Err(gone()); }
+    c.execute("DELETE FROM main.prenotazioni WHERE prestito_id = (SELECT id FROM prestiti WHERE id = ? AND data_restituzione IS NOT NULL)", [id])?;
+    if c.execute("DELETE FROM main.prestiti WHERE id = ?", [id])? == 0 { return Err(gone()); }
     Ok(())
 }
 
@@ -183,20 +183,20 @@ pub fn book(c: &Connection, b: &Value) -> Res<i64> {
     people::reach(c, who, word(b, "contatto").as_deref())?;
     if c.query_row("SELECT EXISTS (SELECT 1 FROM prestiti WHERE libro_id = ? AND persona_id = ? AND data_restituzione IS NULL)", [item, who], |r| r.get(0))? { return Err(bad("L’elemento è già in prestito a questa persona.", "persona")); }
     // the wait that ended with a loan is no wait
-    c.execute("DELETE FROM prenotazioni WHERE libro_id = ? AND persona_id = ? AND prestito_id IS NOT NULL", [item, who])?;
+    c.execute("DELETE FROM main.prenotazioni WHERE libro_id = ? AND persona_id = ? AND prestito_id IS NOT NULL", [item, who])?;
     if c.query_row("SELECT EXISTS (SELECT 1 FROM prenotazioni WHERE libro_id = ? AND persona_id = ?)", [item, who], |r| r.get(0))? { return Err(Error::new(409, "Questa persona ha già una prenotazione.").with(json!({ "field": "persona" }))); }
-    c.execute("INSERT INTO prenotazioni (libro_id, persona_id, giorno, dal, nota, ordine) VALUES (?1, ?2, ?3, ?4, ?5, (SELECT coalesce(max(ordine), 0) + 1 FROM prenotazioni WHERE libro_id = ?1))", params![item, who, today(), written(b, "dal")?, word(b, "nota")])?;
+    c.execute("INSERT INTO main.prenotazioni (libro_id, persona_id, giorno, dal, nota, ordine) VALUES (?1, ?2, ?3, ?4, ?5, (SELECT coalesce(max(ordine), 0) + 1 FROM prenotazioni WHERE libro_id = ?1))", params![item, who, today(), written(b, "dal")?, word(b, "nota")])?;
     Ok(c.last_insert_rowid())
 }
 pub fn book_edit(c: &Connection, id: i64, b: &Value) -> Res<()> {
     let old = crate::diary::one(c, "prenotazioni", id)?;
     let day = if b.get("dal").is_some() { written(b, "dal")? } else { old["dal"].as_str().map(String::from) };
     let note = if b.get("nota").is_some() { word(b, "nota") } else { old["nota"].as_str().map(String::from) };
-    c.execute("UPDATE prenotazioni SET dal = ?, nota = ? WHERE id = ?", params![day, note, id])?;
+    c.execute("UPDATE main.prenotazioni SET dal = ?, nota = ? WHERE id = ?", params![day, note, id])?;
     Ok(())
 }
 pub fn unbook(c: &Connection, id: i64) -> Res<()> {
-    if c.execute("DELETE FROM prenotazioni WHERE id = ? AND prestito_id IS NULL", [id])? == 0 { return Err(gone()); }
+    if c.execute("DELETE FROM main.prenotazioni WHERE id = ? AND prestito_id IS NULL", [id])? == 0 { return Err(gone()); }
     Ok(())
 }
 /// Who comes first: the ones not named follow as they were.
@@ -205,7 +205,7 @@ pub fn queue(c: &Connection, ids: &[i64]) -> Res<()> {
     let here: Vec<i64> = c.prepare("SELECT id FROM prenotazioni WHERE libro_id = (SELECT libro_id FROM prenotazioni WHERE id = ?) ORDER BY ordine, id")?.query_map([first], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut all: Vec<i64> = vec![];
     for i in ids.iter().filter(|i| here.contains(i)).chain(&here) { if !all.contains(i) { all.push(*i) } }
-    for (n, i) in all.iter().enumerate() { c.execute("UPDATE prenotazioni SET ordine = ? WHERE id = ?", [n as i64 + 1, *i])?; }
+    for (n, i) in all.iter().enumerate() { c.execute("UPDATE main.prenotazioni SET ordine = ? WHERE id = ?", [n as i64 + 1, *i])?; }
     Ok(())
 }
 
@@ -230,7 +230,7 @@ pub fn borrow(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
         if d.is_some_and(|d| !is_date(d) || *d < from) { return Err(bad("Data non valida.", k)); }
     }
     let all = params![title, now("autore"), person, who, from, by, back, now("nota"), id];
-    c.execute(if id.is_some() { "UPDATE presi SET titolo = ?1, autore = ?2, persona_id = ?3, persona = ?4, dal = ?5, entro = ?6, reso = ?7, nota = ?8 WHERE id = ?9" } else { "INSERT INTO presi (titolo, autore, persona_id, persona, dal, entro, reso, nota, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)" }, all)?;
+    c.execute(if id.is_some() { "UPDATE main.presi SET titolo = ?1, autore = ?2, persona_id = ?3, persona = ?4, dal = ?5, entro = ?6, reso = ?7, nota = ?8 WHERE id = ?9" } else { "INSERT INTO main.presi (titolo, autore, persona_id, persona, dal, entro, reso, nota, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)" }, all)?;
     Ok(id.unwrap_or_else(|| c.last_insert_rowid()))
 }
 
@@ -260,6 +260,8 @@ fn words(c: &Connection) -> Res<[&'static str; 14]> {
         Some("en") => ["Due back", "Wanted", "To give back", "Loan receipt", "Lent to", "Out on", "Back by", "Returned on", "Copy", "Condition", "Notes", "Signature of the borrower", "Signature of the lender", "%-d %b %Y"],
         Some("fr") => ["Retour prévu", "Réservé", "À rendre", "Reçu de prêt", "Prêté à", "Sorti le", "Retour avant le", "Rendu le", "Exemplaire", "État", "Notes", "Signature de l’emprunteur", "Signature du prêteur", "%d/%m/%Y"],
         Some("de") => ["Rückgabe fällig", "Vorgemerkt", "Zurückzugeben", "Leihschein", "Verliehen an", "Verliehen am", "Rückgabe bis", "Zurückgegeben am", "Exemplar", "Zustand", "Notizen", "Unterschrift des Entleihers", "Unterschrift des Verleihers", "%d.%m.%Y"],
+        Some("es") => ["Vence", "Reservado", "Por devolver", "Recibo de préstamo", "Prestado a", "Salió el", "Devolución antes del", "Devuelto el", "Ejemplar", "Estado", "Notas", "Firma de quien recibe", "Firma de quien presta", "%d/%m/%Y"],
+        Some("ca") => ["Venç", "Reservat", "Per tornar", "Rebut de préstec", "Prestat a", "Sortit el", "Devolució abans del", "Tornat el", "Exemplar", "Estat", "Notes", "Signatura de qui rep", "Signatura de qui presta", "%d/%m/%Y"],
         Some("da") => ["Skal tilbage", "Reserveret", "Skal afleveres", "Lånekvittering", "Udlånt til", "Udlånt den", "Tilbage senest", "Afleveret den", "Eksemplar", "Stand", "Noter", "Låntagers underskrift", "Udlåners underskrift", "%d.%m.%Y"],
         _ => ["Scadenza", "Prenotato", "Da restituire", "Ricevuta di prestito", "Prestato a", "Uscito il", "Rientro entro il", "Restituito il", "Copia", "Condizioni", "Note", "Firma di chi prende", "Firma di chi presta", "%d/%m/%Y"],
     })

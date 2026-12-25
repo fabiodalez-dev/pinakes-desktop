@@ -1,34 +1,17 @@
 // Every sentence of the interface and of the library exists in every language, with its blanks.
-import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { check, languages, read } from '../tools/translations.mjs';
 
-const root = new URL('..', import.meta.url).pathname, read = p => readFileSync(root + p, 'utf8');
-const all = (re, s) => [...s.matchAll(re)].map(m => m[1].replace(/\\'/g, "'"));
-const keys = new Set();
-for (const f of readdirSync(root + 'ui/js')) {
-  const s = read('ui/js/' + f);
-  all(/\bt\('((?:[^'\\]|\\.)*)'/g, s).forEach(k => keys.add(k));
-  for (const m of s.matchAll(/const (?:STATES|WORDS|MEDIA|MAKER|HOUSE|ROLES|FAM|KIND|SAID|WHY|WEAR|SERIES|LEVELS|ENTITY|AGENT|FORMATS|RELS|ROWS|GAPS|EVENT) = \{(.*?)\};/gs)) all(/'([A-ZÈ][^']*)'/g, m[1]).forEach(k => keys.add(k));
-  for (const m of s.matchAll(/fixed\(\[(.*?)\]/g)) all(/'([^']*)'/g, m[1]).forEach(k => keys.add(k));
-  all(/\|\| '([A-Z]\w+)'/g, s).forEach(k => keys.add(k));
-}
-for (const f of readdirSync(root + 'core/src').filter(f => f.endsWith('.rs'))) {
-  const s = read('core/src/' + f);
-  // the words written in what is printed or exported
-  all(/\.say\("([^"]+)"/g, s).forEach(k => keys.add(k));
-  // messages are the capitalised sentences given to the two error makers, also through an if
-  for (const m of s.matchAll(/(?:Error::new\(\d+,|\(\d{3},|\bbad\(|"avviso":)([^;]{0,400})/g)) all(/"([A-Z][^"\\]*[ ][^"\\]*)"/g, m[1]).filter(k => !/^(SELECT|INSERT|UPDATE|DELETE) /.test(k)).forEach(k => keys.add(k));
-}
-// the messages shown by the window itself, before the interface
-all(/\bt\("([^"]*)"\)/g, read('app/src/main.rs')).forEach(k => keys.add(k));
-const blanks = s => (s.match(/\{\w+\}/g) || []).sort().join();
+for (const l of languages) test(`all sentences are in ${l}`, () => assert.deepEqual(check(JSON.parse(read(`ui/i18n/${l}.json`))), { missing: [], blanks: [], unused: [] }));
 
-for (const l of ['en', 'fr', 'de', 'da']) test(`all sentences are in ${l}`, () => {
-  const w = JSON.parse(read(`ui/i18n/${l}.json`));
-  assert.deepEqual([...keys].filter(k => !w[k]), [], 'missing');
-  assert.deepEqual(Object.keys(w).filter(k => blanks(k) !== blanks(w[k])), [], 'blanks');
-  assert.deepEqual(Object.keys(w).filter(k => !keys.has(k)), [], 'no longer used');
+test('a language is everywhere, not only in its file', () => {
+  const said = [...read('ui/js/lib.js').match(/LANGS = \[(.*)\];/)[1].matchAll(/\['(\w+)'/g)].map(m => m[1]);
+  assert.deepEqual([...said].sort(), ['it', ...languages].sort(), 'the choices of the interface');
+  assert.deepEqual([...read('core/src/words.rs').match(/LANGS: .*= \[(.*)\];/)[1].matchAll(/"(\w+)"/g)].map(m => m[1]), said, 'the list of the library');
+  assert.deepEqual(Object.keys(JSON.parse(read('core/data/genres.json'))).sort(), [...said].sort(), 'the genres of a new library');
+  for (const l of Object.values(JSON.parse(read('core/data/genres_more.json'))).flat()) assert.equal(l.length, said.length, l[0]);
+  for (const l of said) if (l !== 'en') assert.match(read(`app/lang/${l}.strings`), /NSCameraUsageDescription.*\n.*NSLocalNetworkUsageDescription/, 'what the Mac asks in ' + l);
 });
 
 // the program is a tool, not somebody who talks: a text says what happens or what to do, never "I look for", "I keep"

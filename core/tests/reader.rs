@@ -210,3 +210,33 @@ fn a_chapter_that_breaks_while_it_opens_is_counted_too() {
     let r = l.get(&format!("{f}/find?q=laggi%C3%B9"));
     assert_eq!((&r["items"], &r["altri"]), (&json!([]), &json!(true)));
 }
+
+#[test]
+fn each_one_has_their_place_and_their_marks() {
+    let l = lib();
+    let (b, f) = with(&l, "pinocchio.epub", json!({ "titolo": "Pinocchio" }));
+    let mark = |t: &str| l.post(&format!("{f}/marks"), json!({ "tipo": "evidenza", "punto": { "parte": 1, "da": 3, "a": 20 }, "testo": t, "nota": "" }))["segni"].clone();
+    let go = |part: f64| l.put(&format!("{f}/place"), json!({ "punto": { "parte": 1, "da": 7 }, "fatto": part, "secondi": 90 }));
+    mark("Di chi la tiene");
+    go(0.5);
+    let anna = l.post("/api/readers", json!({ "nome": "Anna" }))["id"].clone();
+    let sits = |who: &Value| { l.put("/api/readers/now", json!({ "id": who })); };
+    sits(&anna);
+    let m = l.get(&format!("{f}/marks"));
+    assert_eq!((&m["punto"], &m["fatto"], &m["segni"]), (&json!(null), &json!(null), &json!([])));
+    let mine = mark("Di Anna");
+    assert_eq!((mine.as_array().unwrap().len(), &mine[0]["testo"]), (1, &json!("Di Anna")));
+    go(0.25);
+    let i = l.get(&format!("/api/books/{b}"));
+    assert!(i["stato_lettura"] == "in_lettura" && i["digitali"][0]["fatto"] == 0.25, "{i}");
+    let d = l.get(&format!("/api/books/{b}/diary"));
+    assert_eq!((d["sedute"].as_array().unwrap().len(), d["appunti"].as_array().unwrap().len()), (1, 1), "{d}");
+    sits(&json!(null));
+    let m = l.get(&format!("{f}/marks"));
+    assert_eq!((&m["fatto"], m["segni"].as_array().unwrap().len(), &m["segni"][0]["testo"]), (&json!(0.5), 1, &json!("Di chi la tiene")));
+    // a mark of somebody else is not there to be taken away
+    l.no("DELETE", &format!("{f}/marks/{}", mine[0]["id"]), json!(null));
+    l.del(&format!("/api/readers/{anna}"));
+    let c = l.0.db();
+    assert_eq!(c.query_row("SELECT (SELECT count(*) FROM main.segni) || ' ' || (SELECT count(*) FROM digitali_lettori) || ' ' || (SELECT count(*) FROM main.sedute)", [], |r| r.get::<_, String>(0)).unwrap(), "1 0 1");
+}

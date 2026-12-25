@@ -1,6 +1,6 @@
 //! The doors of the e-readers on the home network: the catalogue their programs read (OPDS), and what a Kobo asks. Every reader has a key of
 //! its own, made here, shown once and taken back when one likes. With no key given the door is not there.
-use crate::{db, home, kobo, opds, App, Error, Reply, Req, Res};
+use crate::{db, readers, home, kobo, opds, App, Error, Reply, Req, Res};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::net::IpAddr;
@@ -13,8 +13,12 @@ const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 
 fn all(c: &Connection) -> Res<Vec<Value>> { Ok(db::setting(c, KEPT)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()) }
 fn store(c: &Connection, l: &[Value]) -> Res<()> { db::set_setting(c, KEPT, &json!(l).to_string()) }
-/// What the page shows of them: never the key, nor what is kept to know it.
-pub fn list(c: &Connection) -> Res<Vec<Value>> { Ok(all(c)?.into_iter().map(|mut a| { a.as_object_mut().map(|o| o.remove("chiave")); a }).collect()) }
+/// What the page shows of them, and whose they are: never the key, nor what is kept to know it.
+pub fn list(c: &Connection) -> Res<Vec<Value>> { all(c)?.into_iter().map(|mut a| {
+    let of = a["lettore"].as_str().map(|k| readers::coded(c, k)).transpose()?.map(|r| r.map_or(Value::Null, |r| r["nome"].clone()));
+    if let Some(o) = a.as_object_mut() { o.remove("chiave"); o.remove("lettore"); if let Some(n) = of { o.insert("persona".into(), n); } }
+    Ok(a)
+}).collect::<Res<_>>() }
 
 /// Twelve letters to type: with few tries a minute nobody finds them by trying.
 fn password() -> Res<String> {
@@ -41,6 +45,8 @@ pub fn add(app: &App, b: &Value) -> Res<String> {
     let mut l = all(&c)?;
     if l.len() >= MOST { return Err(Error::new(409, "Numero massimo di lettori raggiunto.")); }
     let mut a = json!({ "id": home::hex(&home::random::<6>()?), "tipo": if mine { "kobo" } else { "opds" }, "nome": name, "chiave": home::digest(&plain(&key)), "creato": home::now() });
+    // of a person: it finds what they may see, and what is read there is their reading
+    if let Some(i) = b["lettore"].as_i64() { a["lettore"] = readers::get(&c, i)?["codice"].clone(); }
     if mine { a["raccolte"] = json!(lists(&c, b)?); }
     l.push(a);
     store(&c, &l)?;
@@ -73,6 +79,14 @@ pub fn drop(app: &App, id: &str) -> Res<()> {
     store(&c, &l)
 }
 
+/// Who no longer lives here takes their keys away with them.
+pub fn without(c: &Connection, code: &str) -> Res<()> {
+    let (gone, l): (Vec<_>, Vec<_>) = all(c)?.into_iter().partition(|a| a["lettore"] == code);
+    if gone.is_empty() { return Ok(()); }
+    for a in &gone { kobo::forget(c, a["id"].as_str().unwrap_or(""))?; }
+    store(c, &l)
+}
+
 /// Whether an address is of these doors.
 pub fn mine(url: &str) -> bool { let p = url.split('?').next().unwrap_or(""); p == "/opds" || p.starts_with("/opds/") || p.starts_with(KOBO) }
 /// Who is asking. 401 without a key, 403 with a wrong one, 404 when the door is not there.
@@ -98,6 +112,14 @@ pub fn known(app: &App, from: IpAddr, url: &str, auth: &str) -> Res<Value> {
 }
 /// `host` as the reader called it, `token` what a Kobo was told to say the next time. With the answer, what goes in its head.
 pub fn answer(app: &App, a: &Value, host: &str, token: &str, mut r: Req) -> (Reply, String) {
+    let no = |s: u16, e: &str| (Reply::Json(s, json!({ "error": e })), String::new());
+    let who = match a["lettore"].as_str().map(|k| readers::coded(&app.db(), k)) {
+        None => readers::FAR,
+        Some(Ok(Some(r))) => readers::Who { id: r["id"].as_i64().unwrap_or(-1), limited: r["livello"] != "gestisce", away: true },
+        // of somebody this library does not know: nothing, rather than what somebody else sees
+        _ => return no(404, &home::gone().msg),
+    };
+    let _eyes = readers::As::new(who);
     // the same reading of the address as everywhere else
     r.path = format!("/api{}", r.path.trim_end_matches('/'));
     let done = match (r.parts(), a["tipo"].as_str()) {
@@ -106,5 +128,5 @@ pub fn answer(app: &App, a: &Value, host: &str, token: &str, mut r: Req) -> (Rep
         _ => Err(home::gone()),
     };
     // the address of a Kobo has its key in it: it is not written in the log
-    done.unwrap_or_else(|e| { if e.status >= 500 { app.log(&format!("e-reader {}: {} {}", a["nome"], e.msg, e.data["detail"])); } (Reply::Json(e.status, json!({ "error": e.msg })), String::new()) })
+    done.unwrap_or_else(|e| { if e.status >= 500 { app.log(&format!("e-reader {}: {} {}", a["nome"], e.msg, e.data["detail"])); } no(e.status, &e.msg) })
 }

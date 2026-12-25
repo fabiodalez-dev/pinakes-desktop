@@ -111,7 +111,7 @@ pub fn reopen(c: &Connection, id: i64) -> Res<()> {
     let l = crate::diary::one(c, "prestiti", id)?;
     if l["data_restituzione"].is_null() { return Ok(()); }
     if let Some(k) = l["copia_id"].as_i64() { exemplars::free(c, l["libro_id"].as_i64().unwrap_or(0), Some(k))?; }
-    c.execute("UPDATE prestiti SET data_restituzione = NULL, stato_rientro = NULL, nota_rientro = NULL WHERE id = ?", [id])?;
+    c.execute("UPDATE main.prestiti SET data_restituzione = NULL, stato_rientro = NULL, nota_rientro = NULL, chiuso_il = NULL WHERE id = ?", [id])?;
     Ok(())
 }
 
@@ -123,8 +123,8 @@ fn stands(c: &Connection, copy: i64, first: bool) -> Res<Where> {
     Ok(c.query_row(if first { "SELECT l.posizione_id, l.posizione_progressiva FROM libri l JOIN copie k ON k.libro_id = l.id WHERE k.id = ?" } else { "SELECT posizione_id, NULL FROM copie WHERE id = ?" }, [copy], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 fn put(c: &Connection, book: i64, copy: i64, first: bool, (shelf, n): Where) -> Res<()> {
-    if first { c.execute("UPDATE libri SET posizione_id = ?, posizione_progressiva = ?, updated_at = datetime('now') WHERE id = ?", params![shelf, n, book])?; }
-    else { c.execute("UPDATE copie SET posizione_id = ? WHERE id = ?", params![shelf, copy])?; }
+    if first { c.execute("UPDATE main.libri SET posizione_id = ?, posizione_progressiva = ?, updated_at = datetime('now') WHERE id = ?", params![shelf, n, book])?; }
+    else { c.execute("UPDATE main.copie SET posizione_id = ? WHERE id = ?", params![shelf, copy])?; }
     Ok(())
 }
 fn way(c: &Connection, id: Option<i64>) -> Res<Value> {
@@ -150,7 +150,7 @@ pub fn shelve(c: &Connection, b: &Value) -> Res<Value> {
     let mut left: Vec<i64> = vec![];
     if first && was.0.is_some() && was.0 != Some(to) {
         left = c.prepare("SELECT id FROM copie WHERE libro_id = ? AND id <> ? AND posizione_id IS NULL")?.query_map([book, copy], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        for i in &left { c.execute("UPDATE copie SET posizione_id = ? WHERE id = ?", params![was.0, i])?; }
+        for i in &left { c.execute("UPDATE main.copie SET posizione_id = ? WHERE id = ?", params![was.0, i])?; }
     }
     put(c, book, copy, first, now)?;
     let side = |(p, n): Where, w: Value| json!({ "posizione_id": p, "progressiva": n, "percorso": w });
@@ -172,7 +172,7 @@ pub fn back(c: &Connection, moves: &[Value]) -> Res<Value> {
         let (book, first) = (x["libro_id"].as_i64().unwrap_or(0), x["prima"] == 1);
         if stands(c, copy, first)? != to || !there(from.0)? { kept.push(m["titolo"].clone()); continue; }
         put(c, book, copy, first, from)?;
-        for i in m["rimaste"].as_array().into_iter().flatten().filter_map(Value::as_i64) { c.execute("UPDATE copie SET posizione_id = NULL WHERE id = ? AND libro_id = ? AND posizione_id IS ?", params![i, book, from.0])?; }
+        for i in m["rimaste"].as_array().into_iter().flatten().filter_map(Value::as_i64) { c.execute("UPDATE main.copie SET posizione_id = NULL WHERE id = ? AND libro_id = ? AND posizione_id IS ?", params![i, book, from.0])?; }
         done += 1;
     }
     Ok(json!({ "rimessi": done, "lasciati": kept }))

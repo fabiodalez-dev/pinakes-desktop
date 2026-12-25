@@ -1,7 +1,7 @@
 //! Reading a digital book inside the program: its chapters made harmless, its pages, its contents, the search, and
 //! where one is. What a book holds comes from anywhere: of its pages only words, pictures of its own and a few measures
 //! of style are kept, never a script, an address, or a way out of the frame it is shown in.
-use crate::{catalog::{self, rows}, diary, digital::{self, gone}, ebook::{self, Epub, Pack}, markup::{self, El, Node}, news, pdf, routes::tx, text, App, Error, Reply, Req, Res};
+use crate::{catalog::{self, rows}, diary, digital::{self, gone}, ebook::{self, Epub, Pack}, markup::{self, El, Node}, news, pdf, readers, routes::tx, text, App, Error, Reply, Req, Res};
 use rusqlite::{params, types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::SystemTime};
@@ -307,6 +307,15 @@ fn point(v: &Value) -> Value {
     for k in ["parte", "da", "a", "secondo"] { if let Some(n) = v[k].as_f64().filter(|n| (0.0..1e9).contains(n)) { m.insert(k.into(), json!(n as i64)); } }
     Value::Object(m)
 }
+/// Writes where the person of now got to: beside the file for who keeps the library, on their own for the others.
+fn settle(c: &Connection, id: i64, what: &str, v: &[&dyn rusqlite::ToSql]) -> Res<()> {
+    let at = match readers::id() {
+        None => format!("main.digitali SET {what} WHERE id = {id}"),
+        Some(p) => { c.execute("INSERT OR IGNORE INTO digitali_lettori (digitale_id, lettore_id) VALUES (?, ?)", [id, p])?; format!("digitali_lettori SET {what} WHERE digitale_id = {id} AND lettore_id = {p}") }
+    };
+    c.execute(&format!("UPDATE {at}"), v)?;
+    Ok(())
+}
 /// Remembers where one is, counts the minutes and moves the bookmark of the diary. `secondi` are those spent since the last time.
 pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     let (id, book) = (f["id"].as_i64().unwrap_or(0), f["libro_id"].as_i64().unwrap_or(0));
@@ -316,7 +325,7 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
     if id < 0 { news::arrive(c, -id, &at, part)?; return Ok(json!({})); }
     let heard = ebook::heard(f["formato"].as_str().unwrap_or(""));
     // some files do not say how long they last: who plays them knows
-    if heard && f["durata"].is_null() { if let Some(n) = b["durata"].as_f64().filter(|n| (1.0..1e7).contains(n)) { c.execute("UPDATE digitali SET durata = ? WHERE id = ?", params![n.round() as i64, id])?; } }
+    if heard && f["durata"].is_null() { if let Some(n) = b["durata"].as_f64().filter(|n| (1.0..1e7).contains(n)) { c.execute("UPDATE main.digitali SET durata = ? WHERE id = ?", params![n.round() as i64, id])?; } }
     // a page left open does not read by itself: a beat is never longer than two minutes
     let timer = crate::reading::counts(c, book)?;
     // while the timer goes the minutes are its own
@@ -333,15 +342,15 @@ pub fn arrive(c: &Connection, f: &Value, b: &Value) -> Res<Value> {
         let (now, was) = (all / 60, if same { f["secondi"].as_i64().unwrap_or(0) / 60 } else { 0 });
         match sitting {
             // the minutes somebody corrected by hand are not written over
-            Some(s) if now > was => { c.execute("UPDATE sedute SET minuti = min(1440, coalesce(minuti, 0) + ?) WHERE id = ?", params![now - was, s])?; }
-            None if now > 0 => { c.execute("INSERT INTO sedute (libro_id, giorno, minuti) VALUES (?, ?, ?)", params![book, today, now.min(1440)])?; sitting = Some(c.last_insert_rowid()); }
+            Some(s) if now > was => { c.execute("UPDATE main.sedute SET minuti = min(1440, coalesce(minuti, 0) + ?) WHERE id = ?", params![now - was, s])?; }
+            None if now > 0 => { c.execute("INSERT INTO main.sedute (libro_id, giorno, minuti, lettore_id) VALUES (?, ?, ?, ?)", params![book, today, now.min(1440), readers::id()])?; sitting = Some(c.last_insert_rowid()); }
             _ => {}
         }
         // opening a book is not reading it: it begins after a minute, or when it had already begun
         let state = item["stato_lettura"].as_str().unwrap_or("");
         if state == "in_lettura" || state == "da_leggere" && (timer || all >= 60) { if let Some(m) = if heard { listened(c, &item, f, &at, secs)? } else { bookmark(&item, f, &at, part) } { say["segnalibro"] = m["pagina_corrente"].clone(); say["in"] = m.get("avanzamento_in").cloned().unwrap_or(item["avanzamento_in"].clone()); catalog::save(c, Some(book), &Value::Object(m))?; } }
     }
-    c.execute("UPDATE digitali SET punto = ?, fatto = ?, letto_il = ?, secondi = ?, seduta_id = ? WHERE id = ?", params![at.to_string(), part, now(), all, sitting, id])?;
+    settle(c, id, "punto = ?, fatto = ?, letto_il = ?, secondi = ?, seduta_id = ?", params![at.to_string(), part, now(), all, sitting])?;
     Ok(say)
 }
 /// How far one got on a reader. The place, when the chapter it names is in the book. Who had finished stays so.
@@ -354,7 +363,7 @@ pub fn reported(c: &Connection, f: &Value, part: f64, ended: bool, place: Option
         f["fatto"] = json!(part);
         if let Some(m) = bookmark(&item, &f, &json!({}), part) { catalog::save(c, book, &Value::Object(m))?; }
     }
-    c.execute("UPDATE digitali SET punto = coalesce(?, punto), fatto = ?, letto_il = ? WHERE id = ?", params![place.map(|p| p.to_string()), part, when, f["id"].as_i64()])?;
+    settle(c, f["id"].as_i64().unwrap_or(0), "punto = coalesce(?, punto), fatto = ?, letto_il = ?", params![place.map(|p| p.to_string()), part, when])?;
     Ok(())
 }
 /// The place so far inside the chapter another program calls by its file.
@@ -428,12 +437,12 @@ fn put(c: &Connection, f: &Value, b: &Value) -> Res<i64> {
     let (id, book, at) = (f["id"].as_i64().unwrap_or(0), f["libro_id"].as_i64(), point(&b["punto"]));
     if c.query_row("SELECT count(*) FROM segni WHERE digitale_id = ?", [id], |r| r.get::<_, i64>(0))? >= 5000 { return Err(Error::new(409, "Numero massimo di segni per file raggiunto.")); }
     let words: String = b["testo"].as_str().map(text::trim).unwrap_or("").chars().take(10_000).collect();
-    if b["tipo"] == "segnalibro" { c.execute("INSERT INTO segni (digitale_id, tipo, punto, testo) VALUES (?, 'segnalibro', ?, ?)", params![id, at.to_string(), words])?; return Ok(c.last_insert_rowid()); }
+    if b["tipo"] == "segnalibro" { c.execute("INSERT INTO main.segni (digitale_id, tipo, punto, testo, lettore_id) VALUES (?, 'segnalibro', ?, ?, ?)", params![id, at.to_string(), words, readers::id()])?; return Ok(c.last_insert_rowid()); }
     if words.is_empty() || !at["da"].is_i64() || at["a"].as_i64() <= at["da"].as_i64() { return Err(Error::new(422, "Seleziona il testo da evidenziare.")); }
     let page = if f["formato"] == "pdf" { json!((at["parte"].as_i64().unwrap_or(0) + 1).to_string()) } else { Value::Null };
     let quote = diary::note(c, book, None, &json!({ "testo": words, "pagina": page, "citazione": 1 }))?;
-    c.execute("UPDATE appunti SET da_file = 1 WHERE id = ?", [quote])?;
-    c.execute("INSERT INTO segni (digitale_id, appunto_id, tipo, punto, testo, colore) VALUES (?, ?, 'evidenza', ?, ?, ?)", params![id, quote, at.to_string(), words, colour(b)?])?;
+    c.execute("UPDATE main.appunti SET da_file = 1 WHERE id = ?", [quote])?;
+    c.execute("INSERT INTO main.segni (digitale_id, appunto_id, tipo, punto, testo, colore, lettore_id) VALUES (?, ?, 'evidenza', ?, ?, ?, ?)", params![id, quote, at.to_string(), words, colour(b)?, readers::id()])?;
     let m = c.last_insert_rowid();
     if b["nota"].is_string() { note(c, m, b)?; }
     Ok(m)
@@ -445,13 +454,13 @@ fn note(c: &Connection, m: i64, b: &Value) -> Res<()> {
         (Some(n), "") => diary::drop_row(c, "appunti", n)?,
         (None, "") => {}
         (Some(n), s) => { diary::note(c, None, Some(n), &json!({ "testo": s }))?; }
-        (None, s) => { let n = diary::note(c, Some(book), None, &json!({ "testo": s, "pagina": page }))?; c.execute("UPDATE appunti SET da_file = 1 WHERE id = ?", [n])?; c.execute("UPDATE segni SET nota_id = ? WHERE id = ?", [n, m])?; }
+        (None, s) => { let n = diary::note(c, Some(book), None, &json!({ "testo": s, "pagina": page }))?; c.execute("UPDATE main.appunti SET da_file = 1 WHERE id = ?", [n])?; c.execute("UPDATE main.segni SET nota_id = ? WHERE id = ?", [n, m])?; }
     }
     Ok(())
 }
 fn drop_mark(c: &Connection, m: i64) -> Res<()> {
     for (n,) in c.prepare("SELECT appunto_id FROM segni WHERE id = ?1 AND appunto_id IS NOT NULL UNION SELECT nota_id FROM segni WHERE id = ?1 AND nota_id IS NOT NULL")?.query_map([m], |r| Ok((r.get::<_, i64>(0)?,)))?.collect::<Result<Vec<_>, _>>()? { diary::drop_row(c, "appunti", n)?; }
-    c.execute("DELETE FROM segni WHERE id = ?", [m])?;
+    c.execute("DELETE FROM main.segni WHERE id = ?", [m])?;
     Ok(())
 }
 
@@ -494,7 +503,7 @@ pub fn route(app: &App, m: &str, id: i64, p: &[&str], r: &Req) -> Res<Reply> {
             tx(app, |c| {
                 c.query_row("SELECT 1 FROM segni WHERE id = ? AND digitale_id = ?", [n, id], |_| Ok(())).map_err(|_| gone())?;
                 if m == "DELETE" { return drop_mark(c, n); }
-                if b["colore"].is_string() { c.execute("UPDATE segni SET colore = ? WHERE id = ?", params![colour(&b)?, n])?; }
+                if b["colore"].is_string() { c.execute("UPDATE main.segni SET colore = ? WHERE id = ?", params![colour(&b)?, n])?; }
                 if b["nota"].is_string() { note(c, n, &b)?; }
                 Ok(())
             })?;

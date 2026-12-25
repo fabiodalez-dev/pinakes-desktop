@@ -1,28 +1,31 @@
 // The loans: all of them with what one can do to several at once, the page of each, who waits, the days of a month, and what is here and belongs to others.
 import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, kindOptions, locale, native, openLink, photoUrl, put, save, suggest, sure, t, toast, today, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
+import { requestsBox } from './requests.js';
 import { arrows, historyDialog, lendDialog, loanDays, loanTable, status, wireLoans } from './rest.js';
 
 /** The pages of the loans, one beside the other. */
-const pages = k => h`<nav class="chips" aria-label="${t('Prestiti')}">${[['', t('Prestiti')], ['attese', t('Prenotazioni')], ['calendario', t('Calendario')], ['presi', t('Ricevuti in prestito')]].map(([x, l]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/prestiti${x && '/' + x}" ${x === k ? h`aria-current="page"` : ''}>${l}</a>`)}<a class="b" href="#/statistiche/prestiti">${t('Statistiche')}</a></nav>`;
+/** Who only lends has the loans of now: the rest is at the computer. */
+const pages = k => inside.lends ? '' : h`<nav class="chips" aria-label="${t('Prestiti')}">${[['', t('Prestiti')], ['attese', t('Prenotazioni')], ['calendario', t('Calendario')], ['presi', t('Ricevuti in prestito')]].map(([x, l]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/prestiti${x && '/' + x}" ${x === k ? h`aria-current="page"` : ''}>${l}</a>`)}<a class="b" href="#/statistiche/prestiti">${t('Statistiche')}</a></nav>`;
 const days = n => n === 1 ? t('1 giorno') : t('{n} giorni', { n: count(n) });
 const FIELDS = ['stato', 'q', 'persona', 'gruppo', 'media', 'libro', 'dal', 'al', 'rientro_dal', 'rientro_al', 'sort'];
 
 export async function loans(el, _m, q) {
   const p = Object.fromEntries(FIELDS.map(k => [k, q.get(k) || ''])), s = p.stato || 'aperti';
-  const [r, { items: who, gruppi: groups }, { items: wait }, book] = await Promise.all([get('/loans', { ...p, stato: s === 'tutti' ? '' : s }), get('/people'), get('/bookings'), p.libro ? get(`/books/${p.libro}`).catch(() => null) : null]);
+  const [r, { items: who, gruppi: groups = [] }, { items: wait }, book] = await Promise.all([get('/loans', { ...p, stato: s === 'tutti' ? '' : s }), get('/people'), inside.lends ? { items: [] } : get('/bookings'), p.libro ? get(`/books/${p.libro}`).catch(() => null) : null]);
   const to = n => '/prestiti?' + new URLSearchParams(Object.entries({ ...p, stato: s, ...n }).filter(([, v]) => v !== '')), ready = wait.filter(x => x.pronto);
   const dates = ['dal', 'al', 'rientro_dal', 'rientro_al'].some(k => p[k]), only = FIELDS.some(k => p[k] && !['stato', 'sort'].includes(k));
   const pick = (name, label, all, l) => h`<label><span class="sr">${label}</span><select name="${name}">${all ? h`<option value="">${all}</option>` : ''}${l.map(([k, n]) => h`<option value="${k}" ${String(k) === p[name] ? h`selected` : ''}>${n}</option>`)}</select></label>`;
-  put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('Titoli prestati, scadenze e restituzioni.')}</p></div><div class="azioni"><a class="b" href="#/banco">${icon('camera')}${t('Leggi i codici')}</a><a class="b" href="#/persone">${icon('gente')}${t('Persone')}</a>${inside.is ? '' : h`<button class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}<button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div></div>
+  put(el, h`<div class="testa"><div><h1>${t('Prestiti')}</h1><p>${t('Titoli prestati, scadenze e restituzioni.')}</p></div><div class="azioni"><a class="b" href="#/banco">${icon('camera')}${t('Leggi i codici')}</a><a class="b" href="#/persone">${icon('gente')}${t('Persone')}</a>${inside.is ? '' : h`<a class="b" href="#/amici">${icon('casa')}${t('Biblioteche di amici')}</a><button class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}<button class="b p" id="n">${icon('piu')}${t('Nuovo prestito')}</button></div></div>
     ${pages('')}
     ${ready.length ? h`<p class="avviso" id="pronti">${ready.length === 1 ? t('«{t}» è disponibile per {p}.', { p: ready[0].persona, t: ready[0].titolo }) : t('Prenotazioni pronte: {n}.', { n: count(ready.length) })} <a href="#/prestiti/attese">${t('Vedi le prenotazioni')}</a></p>` : ''}
     <div class="chips" id="stati">${[['aperti', t('Fuori')], ['scaduti', t('Scaduti')], ['chiusi', t('Restituiti')], ['tardi', t('Tornati tardi')], ['tutti', t('Tutti')]].map(([k, l]) => h`<a class="b ${k === s ? 'p' : ''}" href="#${to({ stato: k })}" ${k === s ? h`aria-current="true"` : ''}>${l}</a>`)}</div>
     <form class="barra" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca tra i prestiti')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Persona, titolo o nota')}"></label>
       ${who.length ? pick('persona', t('Persona'), t('Tutte le persone'), who.map(x => [x.id, x.nome])) : ''}${groups.length ? pick('gruppo', t('Gruppo'), t('Tutti i gruppi'), groups.map(x => [x.id, x.nome])) : ''}${pick('media', t('Tipo'), t('Tutto'), kindOptions())}${pick('sort', t('Ordina per'), '', [['', t('Rientro previsto')], ['uscita', t('Usciti da poco')], ['persona', t('Persona')], ['titolo', t('Titolo')], ['ritardo', t('Ritardo')], ['durata', t('Giorni fuori')]])}
       <details class="date" ${dates ? h`open` : ''}><summary>${t('Date')}</summary><div class="griglia">${field('dal', t('Usciti dal'), p.dal, { type: 'date' })}${field('al', t('Usciti fino al'), p.al, { type: 'date' })}${field('rientro_dal', t('Attesi dal'), p.rientro_dal, { type: 'date' })}${field('rientro_al', t('Attesi fino al'), p.rientro_al, { type: 'date' })}</div></details></form>
-    <p role="status">${t('Risultati: {n}', { n: count(r.items.length) })}${book ? h` · <a class="link" href="#/libro/${book.id}">${book.titolo}</a>` : ''}${only ? h` · <a class="link" href="#/prestiti?stato=${s}">${t('Rimuovi tutti i filtri')}</a>` : ''}</p>
-    ${r.items.length ? loanTable(r.items, true, true) : h`<div class="vuoto"><h2>${only ? t('Nessun prestito corrisponde') : s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}<div class="scelti" hidden></div>`);
+    <div id="chieste"></div><p role="status">${t('Risultati: {n}', { n: count(r.items.length) })}${book ? h` · <a class="link" href="#/libro/${book.id}">${book.titolo}</a>` : ''}${only ? h` · <a class="link" href="#/prestiti?stato=${s}">${t('Rimuovi tutti i filtri')}</a>` : ''}</p>
+    ${r.items.length ? loanTable(r.items, true, !inside.lends) : h`<div class="vuoto"><h2>${only ? t('Nessun prestito corrisponde') : s === 'aperti' ? t('Tutti i libri sono a casa') : t('Nessun prestito')}</h2><p></p></div>`}<div class="scelti" hidden></div>`);
+  await requestsBox($('#chieste', el));
   $('#n', el).onclick = async () => { if (await lendDialog()) render(); };
   $('#storico', el)?.addEventListener('click', () => historyDialog());
   const f = $('form', el), set = () => go(to(Object.fromEntries(Object.entries(values(f)).map(([k, v]) => [k, v.trim()]))));
@@ -116,6 +119,7 @@ export async function loan(el, m) {
 // ---- who waits ---------------------------------------------------------------
 /** The people who wait for an item, in order: on its page and on the one of its loan. */
 export async function queue(b, items) {
+  if (inside.lends) return '';
   items ??= (await get('/bookings', { libro: b.id })).items;
   return h`<div class="testa"><h2>${t('Prenotazioni')}</h2>${b.is_desiderata || b.non_prestare ? '' : h`<button type="button" class="b" data-aspetta>${icon('piu')}${t('Nuova prenotazione')}</button>`}</div>${items.length ? lineTable(items) : h`<p>${t('Nessuna prenotazione. Alla restituzione viene indicata la prima persona in attesa.')}</p>`}`;
 }

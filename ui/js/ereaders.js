@@ -33,19 +33,22 @@ export function wireSend(el, b, redraw) {
 }
 
 /** Who has a key, when it was last used, and the button that takes it back. */
-const keys = (l, more = () => '') => l.length ? h`<ul class="righe">${l.map(a => h`<li><div><b>${a.nome}</b><br><small>${a.visto ? t('Ultima visita: {d}', { d: moment(a.visto) }) : t('Mai usato')}</small>${more(a)}</div><div class="azioni">${a.tipo === 'kobo' ? h`<button type="button" class="b" data-scelta="${a.id}" aria-label="${t('Modifica')}: ${a.nome}">${t('Modifica')}</button>` : ''}<button type="button" class="b" data-revoca="${a.id}" aria-label="${t('Revoca')}: ${a.nome}">${t('Revoca')}</button></div></li>`)}</ul>` : '';
+const keys = (l, more = () => '') => l.length ? h`<ul class="righe">${l.map(a => h`<li><div><b>${a.nome}</b><br><small>${a.visto ? t('Ultima visita: {d}', { d: moment(a.visto) }) : t('Mai usato')}${a.persona ? ` · ${t('di {p}', { p: a.persona })}` : a.persona === null ? ` · ${t('La persona non è in questa biblioteca: l’accesso non funziona.')}` : ''}</small>${more(a)}</div><div class="azioni">${a.tipo === 'kobo' ? h`<button type="button" class="b" data-scelta="${a.id}" aria-label="${t('Modifica')}: ${a.nome}">${t('Modifica')}</button>` : ''}<button type="button" class="b" data-revoca="${a.id}" aria-label="${t('Revoca')}: ${a.nome}">${t('Revoca')}</button></div></li>`)}</ul>` : '';
 const needsHome = s => s.rete ? '' : h`<p class="avviso">${t('Funziona con la rete di casa accesa.')} <a href="#/impostazioni">${t('Apri le impostazioni')}</a></p>`;
-const catalogue = s => { const l = s.accessi.filter(a => a.tipo === 'opds'); return h`<section class="sez" id="opds"><h2>${t('Catalogo OPDS')}</h2><p>${t('KOReader, Thorium, Moon+ Reader e gli altri programmi che leggono un catalogo OPDS trovano i libri digitali per titolo, autore, collana, tag, raccolta e scaffale, e li scaricano. Il catalogo è spento finché non esiste un accesso.')}</p>
+const catalogue = (s, p) => { const l = s.accessi.filter(a => a.tipo === 'opds'); return h`<section class="sez" id="opds"><h2>${t('Catalogo OPDS')}</h2><p>${t('KOReader, Thorium, Moon+ Reader e gli altri programmi che leggono un catalogo OPDS trovano i libri digitali per titolo, autore, collana, tag, raccolta e scaffale, e li scaricano. Il catalogo è spento finché non esiste un accesso.')}</p>
       ${needsHome(s)}${l.length && s.rete ? h`<p>${t('Indirizzo:')} ${s.indirizzi.map((u, i) => h`${i ? ', ' : ''}<b class="indirizzo">${u}/opds</b>`)}</p>` : ''}${keys(l)}
-      <form id="opds-nuovo" class="griglia" novalidate>${field('nome', t('Nome del programma o del dispositivo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}<div class="azioni"><button class="b">${t('Crea un accesso')}</button></div></form>
+      <form id="opds-nuovo" class="griglia" novalidate>${field('nome', t('Nome del programma o del dispositivo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}${whose(p)}<div class="azioni"><button class="b">${t('Crea un accesso')}</button></div></form>
       <p><small>${t('Un accesso vede tutti i libri con un file EPUB, PDF, MOBI, AZW3, CBZ o FB2 senza DRM, anche se i file sono chiusi agli altri dispositivi di casa. Sulla rete i dati passano in chiaro.')}</small></p></section>`; };
+/** Whose the reader is, when more than one lives here. */
+const whose = p => p.length ? field('lettore', t('Persona'), '', { options: [['', t('Nessuna: tutti i libri')], ...p.map(x => [x.id, x.nome])], help: t('Con una persona, il dispositivo trova solo i libri che quella persona può vedere, e il punto di lettura è il suo.') }) : '';
+const person = f => +f.elements.lettore?.value || null;
 /** Which collections a Kobo takes; none is all. */
 const picks = (lists, on = []) => lists.length ? h`<fieldset><legend>${t('Raccolte da inviare')}</legend>${lists.map(r => h`<label class="check"><input type="checkbox" data-raccolta="${r.id}" ${on.includes(r.id) ? 'checked' : ''}> ${r.nome}</label>`)}<p><small>${t('Senza una scelta vengono inviati tutti gli EPUB e tutte le raccolte.')}</small></p></fieldset>` : '';
 const picked = f => $$('[data-raccolta]:checked', f).map(x => +x.dataset.raccolta);
 const what = (a, lists) => { const l = lists.filter(x => a.raccolte.includes(x.id)).map(x => x.nome); return a.raccolte.length ? l.join(', ') || t('Nessuna raccolta') : t('Tutti gli EPUB'); };
-const kobos = (s, lists) => { const l = s.accessi.filter(a => a.tipo === 'kobo'), on = s.cavo.filter(r => r.su_pinakes); return h`<section class="sez" id="kobo"><h2>${t('Sincronizzazione Kobo')}</h2><p>${t('Un Kobo riceve dalla rete di casa gli EPUB e le raccolte. Pinakes riceve dal Kobo la percentuale letta e lo stato di lettura.')}</p>
+const kobos = (s, lists, p) => { const l = s.accessi.filter(a => a.tipo === 'kobo'), on = s.cavo.filter(r => r.su_pinakes); return h`<section class="sez" id="kobo"><h2>${t('Sincronizzazione Kobo')}</h2><p>${t('Un Kobo riceve dalla rete di casa gli EPUB e le raccolte. Pinakes riceve dal Kobo la percentuale letta e lo stato di lettura.')}</p>
       ${needsHome(s)}${keys(l, a => h`<br><small>${t('Invio: {r}', { r: what(a, lists) })}</small>`)}
-      <form id="kobo-nuovo" class="griglia" novalidate>${field('nome', t('Nome del Kobo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}<div class="azioni"><button class="b">${t('Aggiungi un Kobo')}</button></div></form>
+      <form id="kobo-nuovo" class="griglia" novalidate>${field('nome', t('Nome del Kobo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}${whose(p)}<div class="azioni"><button class="b">${t('Aggiungi un Kobo')}</button></div></form>
       ${on.map(r => h`<p>${t('Il Kobo collegato con il cavo è impostato su una biblioteca Pinakes.')}</p><div class="azioni"><button type="button" class="b" data-negozio="${r.id}">${t('Ripristina il negozio Kobo')}</button></div>`)}
       <p><small>${t('Finché il Kobo è impostato su Pinakes, il negozio e gli acquisti Kobo non si sincronizzano. PDF, fumetti, audiolibri e file con DRM non vengono inviati. Le raccolte si modificano da Pinakes: i cambiamenti fatti sul Kobo restano sul Kobo.')}</small></p></section>`; };
 /** The address to write on the reader: by itself with the cable, or by hand. */
@@ -66,7 +69,7 @@ const told = (s, name) => ask({ title: t('Accesso per {n}', { n: name }), ok: t(
 
 /** The page of the readers: those on a cable, those with an address, and the server the mail goes out from. */
 export async function devices(el) {
-  const [s, { items: lists }] = await Promise.all([get('/ereaders'), get('/collections')]), m = s.server;
+  const [s, { items: lists }, { items: people }] = await Promise.all([get('/ereaders'), get('/collections'), get('/readers')]), m = s.server;
   const again = () => devices(el), done = p => p.then(() => { toast(t('Salvato.')); return again(); }).catch(fail);
   put(el, h`<div data-sopra="/impostazioni" class="testa"><div><h1>${t('Lettori e dispositivi')}</h1><p>${t('I file della biblioteca su un lettore di e-book. L’invio parte dalla scheda di ogni libro.')}</p></div></div>
     <section class="sez" id="cavo"><div class="testa"><h2>${t('Con il cavo')}</h2><button type="button" class="b" id="aggiorna">${t('Cerca di nuovo')}</button></div>
@@ -79,7 +82,7 @@ export async function devices(el) {
     <section class="sez" id="smtp"><h2>${t('Server della posta')}</h2><p>${t('I messaggi partono dal tuo indirizzo. I dati si trovano nelle istruzioni del tuo servizio di posta, alla voce SMTP. Restano su questo computer e non entrano nelle copie.')}</p>
       <form id="server" class="griglia" novalidate>${field('server', t('Server'), m.server, { ph: 'smtp.example.com', attrs: 'autocomplete="off" spellcheck="false"' })}${field('porta', t('Porta'), m.porta, { attrs: 'inputmode="numeric" autocomplete="off"' })}${field('mittente', t('Indirizzo del mittente'), m.mittente, { type: 'email', attrs: 'autocomplete="off"' })}${field('utente', t('Nome utente'), m.utente, { attrs: 'autocomplete="off" spellcheck="false"' })}${field('password', t('Password'), '', { type: 'password', ph: m.password ? t('Salvata') : '', attrs: 'autocomplete="new-password"' })}
         <div class="azioni"><button class="b p">${t('Salva')}</button>${m.server ? h`<button type="button" class="b" id="prova">${t('Prova la connessione')}</button><button type="button" class="b" id="via-server">${t('Togli')}</button>` : ''}</div></form></section>
-    ${catalogue(s)}${kobos(s, lists)}`);
+    ${catalogue(s, people)}${kobos(s, lists, people)}`);
   $('#aggiorna', el).onclick = () => again().catch(fail);
   $('#cartella', el)?.addEventListener('click', async () => {
     if (!native) return void (await ask({ title: t('Cartella del lettore'), body: field('cartella', t('Cartella'), ''), submit: v => api('PUT', '/ereaders/folder', v) }) && again().catch(fail));
@@ -93,7 +96,7 @@ export async function devices(el) {
   $('#opds-nuovo', el).onsubmit = async e => {
     e.preventDefault();
     const f = e.target, nome = f.elements.nome.value;
-    try { const v = await api('POST', '/ereaders/access', { nome }); await told(v, nome); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); }
+    try { const v = await api('POST', '/ereaders/access', { nome, lettore: person(f) }); await told(v, nome); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); }
   };
   $('#kobo-nuovo', el).onsubmit = async e => {
     e.preventDefault();
@@ -101,7 +104,7 @@ export async function devices(el) {
     if (!nome) { fail(new Error(t('Scrivi il nome.'))); return void f.elements.nome.focus(); }
     let raccolte = [];
     if (lists.length && !await ask({ title: t('Libri per {n}', { n: nome }), ok: t('Continua'), body: picks(lists), submit: (_, d) => { raccolte = picked(d); } })) return;
-    try { await setKobo(await api('POST', '/ereaders/access', { tipo: 'kobo', nome, raccolte }), nome); await again(); } catch (x) { fail(x); }
+    try { await setKobo(await api('POST', '/ereaders/access', { tipo: 'kobo', nome, raccolte, lettore: person(f) }), nome); await again(); } catch (x) { fail(x); }
   };
   $$('[data-scelta]', el).forEach(x => { x.onclick = async () => {
     const a = s.accessi.find(y => y.id === x.dataset.scelta);

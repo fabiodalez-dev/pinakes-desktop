@@ -1,0 +1,41 @@
+{
+  "formato": "pinakes-estensione",
+  "versione": 1,
+  "id": "sepia",
+  "nome": "Sepia",
+  "autore": "Pinakes Desktop",
+  "descrizione": "Warm paper by day, dark wood by night.",
+  "rilascio": "1",
+  "parti": [
+    {
+      "tipo": "tema",
+      "nome": "Sepia",
+      "chiaro": {
+        "fondo": "#fbf6ec",
+        "barra": "#f5eddd",
+        "tenue": "#efe5d1",
+        "scheda": "#fffaf0",
+        "bordo": "#ddcfb4",
+        "campo": "#8a7a5c",
+        "titoli": "#2b2115",
+        "forte": "#3a2e1f",
+        "testo": "#594a35",
+        "minore": "#64543c",
+        "accento": "#9a3412"
+      },
+      "scuro": {
+        "fondo": "#1b1611",
+        "barra": "#211b15",
+        "tenue": "#2e261d",
+        "scheda": "#292119",
+        "bordo": "#443828",
+        "campo": "#94866c",
+        "titoli": "#f6ecdb",
+        "forte": "#e2d5bf",
+        "testo": "#c4b59b",
+        "minore": "#b5a68b",
+        "accento": "#f0a35e"
+      }
+    }
+  ]
+}

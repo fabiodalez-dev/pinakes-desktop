@@ -33,7 +33,7 @@ fn date(e: &Value, p: &str) -> Option<String> {
 /// The beginning of the page on Wikipedia: in the language asked for, else in one of the others the programme speaks.
 fn story(web: &dyn Fetch, e: &Value, l: &str) -> Got<Option<(String, String)>> {
     let mut seen = vec![];
-    for l in [l, "en", "it", "fr", "de", "da"] {
+    for l in [l, "en", "it", "fr", "de", "es", "ca", "da"] {
         let page = s(&e["sitelinks"][format!("{l}wiki")]["title"]);
         if page.is_empty() || seen.contains(&l) { continue }
         seen.push(l);

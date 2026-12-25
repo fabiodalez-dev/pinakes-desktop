@@ -1,6 +1,6 @@
 // Archives: papers, photographs and recordings in a tree, with the people, the activities and the places around them.
 // One area puts them in order; the other shows only what is not kept back.
-import { $, $$, api, ask, checkbox, count, fail, fileUrl, field, get, h, icon, names, native, openFile, put, save, showError, suggest, sure, t, toast, upload, values } from './lib.js';
+import { $, $$, api, arrow, ask, checkbox, count, fail, fileUrl, field, get, h, icon, names, native, openFile, put, save, showError, suggest, sure, t, toast, upload, values } from './lib.js';
 import { go, render } from './app.js';
 import { arrows, sortable } from './rest.js';
 import { outside } from './services.js';
@@ -147,7 +147,7 @@ function gallery(l, i) {
     $('[data-c]', d).onclick = () => d.close();
   };
   const turn = n => { i = (i + n + l.length) % l.length; draw(); $(`[data-d="${n}"]`, d)?.focus(); };
-  d.onkeydown = e => { const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (n && l.length > 1) { e.preventDefault(); turn(n); } };
+  d.onkeydown = e => { const n = arrow(e); if (n && l.length > 1) { e.preventDefault(); turn(n); } };
   d.onclose = () => { d.remove(); };
   draw(); d.showModal();
 }

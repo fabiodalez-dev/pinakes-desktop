@@ -35,7 +35,7 @@ pub fn seed(c: &Connection) -> Res<()> {
 /// A file made by others may lack a kind, or have an item of a kind that is not there.
 pub fn mend(c: &Connection) -> Res<()> {
     seed(c)?;
-    c.execute_batch("UPDATE libri SET tipo_media = 'altro' WHERE tipo_media NOT IN (SELECT codice FROM tipi); UPDATE campi SET tipo_media = NULL WHERE tipo_media NOT IN (SELECT codice FROM tipi)")?;
+    c.execute_batch("UPDATE main.libri SET tipo_media = 'altro' WHERE tipo_media NOT IN (SELECT codice FROM tipi); UPDATE campi SET tipo_media = NULL WHERE tipo_media NOT IN (SELECT codice FROM tipi)")?;
     Ok(())
 }
 
@@ -99,7 +99,7 @@ pub fn delete(c: &Connection, code: &str, to: &str) -> Res<()> {
     if n > 0 && to.is_empty() { return Err(Error::new(409, "Ci sono elementi di questo tipo, anche nel cestino: scegli dove metterli.").with(json!({ "n": n }))); }
     if !to.is_empty() {
         if to == code || rows(c, "SELECT codice FROM tipi WHERE codice = ?", &[Sql::Text(to.into())])?.is_empty() { return Err(Error::new(422, "Valore non valido.").with(json!({ "field": "sposta" }))); }
-        c.execute("UPDATE libri SET tipo_media = ?, updated_at = datetime('now') WHERE tipo_media = ?", [to, code])?;
+        c.execute("UPDATE main.libri SET tipo_media = ?, updated_at = datetime('now') WHERE tipo_media = ?", [to, code])?;
     }
     // what was written in the fields of this kind follows the items; a field nobody used goes with it
     c.execute("DELETE FROM campi WHERE tipo_media = ? AND NOT EXISTS (SELECT 1 FROM campi_valori v WHERE v.campo_id = campi.id)", [code])?;

@@ -1,4 +1,4 @@
-import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
 import { catalogue } from './catalogue.js';
@@ -25,8 +25,15 @@ import { figures } from './figures.js';
 import { entrance } from './home.js';
 import { kinds as kindsPage } from './kinds.js';
 import { point, timer } from './sessions.js';
+import { chooser, wishes } from './readers.js';
+import { pocket } from './pocket.js';
+import { site } from './site.js';
+import { friends } from './friends.js';
+import { extensions } from './extensions.js';
+import { spines } from './spines.js';
+import { jellyfin, linked, propose } from './linked.js';
 
-const MENU = () => [
+const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], ['/persone', 'gente', t('Persone'), t('A chi presti')], ['/banco', 'camera', t('Presta e riprendi'), t('Leggi i codici')]] : [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
   ['/desideri', 'cuore', t('Desideri'), t('Da comprare')], ['/raccolte', 'pila', t('Raccolte'), t('I tuoi elenchi')], ['/collane', 'collane', t('Collane'), t('Serie, cicli e universi')], ['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], null,
   ['/archivi', 'carte', t('Archivi'), t('Carte, fotografie, documenti')], ['/emeroteca', 'giornale', t('Emeroteca'), t('Riviste, giornali, articoli')], ['/archivio/autori', 'gente', t('Autori'), t('Chi ha scritto i tuoi libri')], ['/archivio/editori', 'casa_editrice', t('Editori'), t('Case editrici ed etichette')], ['/archivio/generi', 'albero', t('Generi'), t('Come si divide la collezione')], ['/scaffali', 'luogo', t('Scaffali'), t('Dove sta ogni libro')], ['/sistemare', 'spunta', t('Da sistemare'), t('Doppioni e dati mancanti')], ['/statistiche', 'grafico', t('Statistiche'), t('Letture e collezione')], null,
@@ -145,19 +152,22 @@ async function home(el, _m, q) {
     try {
       const end = point(b)[1] && p >= point(b)[1];
       await api('PUT', `/books/${id}`, { pagina_corrente: f.p.value, ...(end ? { stato_lettura: 'letto' } : {}) });
-      toast(end ? t('Libro finito.') : t('Segnalibro salvato.')); home(el, _m, q);
+      toast(end ? t('Libro finito.') : t('Segnalibro salvato.')); home(el, _m, q); if (end) propose(id, b.stato_lettura);
     } catch (x) { fail(x); }
   });
 }
 
 // Two areas: one to look at things, one to manage them. The switch is always in the same corner.
 const looks = p => p === '/catalogo' || p.startsWith('/catalogo/') || p.startsWith('/scheda/') || p.startsWith('/c/'), last = { consulta: '/catalogo', gestione: '/' };
+/** Where somebody who only looks may go, and somebody who lends. */
+const allowed = p => !inside.looks || looks(p) || inside.lends && /^\/(prestiti|persone|banco)(\/|$)/.test(p);
 function area() {
-  put($('#area'), h`<button type="button" class="b" id="indietro" hidden title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
-    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form>
+  put($('#area'), h`<button type="button" class="b" id="indietro" hidden aria-label="${t('Indietro')}" title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
+    <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form><div id="lettore"></div>
     <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>${inside.is ? h`<button type="button" class="b ico" id="esci" aria-label="${t('Esci dalla biblioteca')}" title="${t('Esci dalla biblioteca')}">${icon('esci')}</button>` : ''}`);
   $('#indietro').onclick = back;
-  $('#aree').hidden = inside.looks;
+  $('#aree').hidden = inside.looks && !inside.lends;
+  chooser($('#lettore')).catch(fail);
   $('#esci')?.addEventListener('click', () => api('POST', '/net/leave').then(() => location.reload(), fail));
   $$('#aree a').forEach(a => a.addEventListener('click', () => api('PUT', '/settings', { area: a.dataset.area }).catch(fail)));
   const form = $('#trova');
@@ -187,8 +197,8 @@ function area() {
 let parts = {};
 /** The other things there are to look at besides the catalogue: only the ones that have something in them. */
 function sections(path) {
-  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi], ['/catalogo/emeroteca', t('Emeroteca'), parts.emeroteca]];
-  const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/emeroteca') ? '/catalogo/emeroteca' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
+  const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi], ['/catalogo/emeroteca', t('Emeroteca'), parts.emeroteca], ['/catalogo/desideri', t('Desideri'), inside.looks && inside.name], ['/catalogo/tasca', t('In tasca'), inside.is]];
+  const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : ['/catalogo/desideri', '/catalogo/tasca'].includes(path) ? path : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/emeroteca') ? '/catalogo/emeroteca' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
   put($('#parti'), on.length > 1 ? on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`) : '');
 }
 /** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
@@ -206,7 +216,7 @@ function follow(path, target, qs) {
   $$('#aree a').forEach(a => {
     const on = (a.dataset.area === 'consulta') === front;
     on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
-    a.href = '#' + (on ? target : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
+    a.href = '#' + (on ? target : inside.lends ? last[a.dataset.area] : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
   if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
@@ -220,11 +230,11 @@ async function lead(_el, m) {
 }
 const ROUTES = [
   [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(-?\d+)$/, reader], [/^\/notizie$/, news], [/^\/dispositivi$/, devices], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/libro\/(\d+)\/file\/(\d+)\/modifica$/, editBook], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
-  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
+  [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/catalogo\/desideri$/, wishes], [/^\/catalogo\/tasca$/, pocket], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],
   [/^\/emeroteca\/mancano$/, papers.gaps], [/^\/emeroteca\/abbonamenti$/, papers.subscriptions], [/^\/emeroteca\/(?:nuova|(\d+)\/modifica)$/, papers.editMasthead], [/^\/emeroteca\/fascicolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editIssue], [/^\/emeroteca\/articolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editArticle],
-  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
 
@@ -242,14 +252,14 @@ function step(target) {
 /** Takes the place of the page one is on, which one does not come back to. */
 export const instead = target => { history.replaceState(history.state, '', '#' + target); return render(); };
 /** The pages of the menu are where one starts from. */
-const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[0] === target.split('?')[0]) || /^\/catalogo(\/(autori|editori|generi|raccolte|collane|archivi|emeroteca))?$/.test(target.split('?')[0]));
+const atTop = target => page(target).endsWith('|||||') && (MENU().some(m => m?.[0] === target.split('?')[0]) || /^\/catalogo(\/(autori|editori|generi|raccolte|collane|archivi|emeroteca|desideri))?$/.test(target.split('?')[0]));
 /** Where a page belongs, for who has opened it directly. */
 function above(target) {
   const own = $('#main [data-sopra]')?.dataset.sopra;
   if (own && target === here) return own;
   const [path, qs] = target.split('?'), look = path.startsWith('/catalogo') || path.startsWith('/scheda'), whose = ['autore', 'editore', 'genere'].find(k => new URLSearchParams(qs).get(k));
   if (whose && ['/catalogo', '/libri'].includes(path)) return (look ? '/catalogo/' : '/archivio/') + { autore: 'autori', editore: 'editori', genere: 'generi' }[whose];
-  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche' }[p.split('/')[1]];
+  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', estensioni: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche', pagina: '/scambio', amici: '/prestiti', collegati: path === '/collegati' ? '/impostazioni' : '/collegati' }[p.split('/')[1]];
   return up ? (look && up !== '/catalogo' ? '/catalogo' : '') + up : look ? '/catalogo' : '/';
 }
 export function back() {
@@ -263,7 +273,7 @@ export async function render() {
   const target = location.hash.slice(1) || '/';
   if (books.dirty() && target !== here && !await books.leave()) { history.replaceState({ n: place }, '', '#' + here); return; }
   // who may only look finds nothing else, also by writing the address
-  if (inside.looks && !looks(target.split('?')[0]) && !target.startsWith('/leggi/')) return void instead('/catalogo');
+  if (!allowed(target.split('?')[0]) && !target.startsWith('/leggi/')) return void instead(inside.lends && target.startsWith('/libro/') ? target.replace(/^\/libro\/(\d+).*/, '/scheda/$1') : '/catalogo');
   step(target);
   const same = here?.split('?')[0] === target.split('?')[0], before = here;
   here = target;
@@ -299,12 +309,11 @@ export async function render() {
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';
   // not `autofocus`, which a browser may follow late; and never away from who is already writing
   if (!same && !$('#trova')?.contains(document.activeElement) && !el.contains(document.activeElement)) { ($('[data-primo]', el) ?? $('#main')).focus({ preventScroll: true }); }
-  if (!inside.looks) late().catch(() => {});
+  if (!inside.looks || inside.lends) late().catch(() => {});
   if (front) get('/parts').then(r => { parts = r; if (me === shown) sections(path); }).catch(() => {});
 }
 export const go = p => { if (location.hash === '#' + p) render(); else location.hash = p; };
 
-const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['da', 'Dansk']];
 /** On a phone at home the first thing is the door: the code in the address opens it, or the password does. */
 async function letIn() {
   const code = location.hash.match(/^#\/entra\/(\w+)$/)?.[1];
@@ -330,7 +339,9 @@ async function letIn() {
 }
 async function start() {
   const s = await letIn();
-  inside.is = !!s.rete; inside.looks = s.rete === 'guarda';
+  inside.is = !!s.rete; inside.lends = s.rete === 'presta'; inside.looks = inside.lends || s.rete === 'guarda'; inside.name = s.persona ?? '';
+  if (inside.lends) last.gestione = '/prestiti';
+  document.documentElement.classList.toggle('presta', inside.lends);
   document.documentElement.classList.toggle('fuori', inside.is);
   window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {

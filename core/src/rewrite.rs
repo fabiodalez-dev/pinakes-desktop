@@ -66,7 +66,7 @@ pub fn adopt(app: &App, f: &Value, make: impl FnOnce(&Path) -> Res<()>) -> Res<(
         std::fs::rename(&part, &to)?;
         let c = app.db();
         // somebody else may have changed it in the meantime
-        let n = c.execute("UPDATE digitali SET originale = coalesce(originale, posto), posto = ?, collegato = 0, dimensione = ?, impronta = ? WHERE id = ? AND posto = ?", params![name, seen.size as i64, seen.print, f["id"].as_i64(), f["posto"].as_str()])?;
+        let n = c.execute("UPDATE main.digitali SET originale = coalesce(originale, posto), posto = ?, collegato = 0, dimensione = ?, impronta = ? WHERE id = ? AND posto = ?", params![name, seen.size as i64, seen.print, f["id"].as_i64(), f["posto"].as_str()])?;
         if n == 0 { return Err(Error::new(409, "Il file è stato modificato nel frattempo: riapri la pagina.")); }
         digital::sweep(app, &c)
     });
@@ -81,8 +81,8 @@ pub fn original(app: &App, f: &Value, back: bool) -> Res<()> {
         let link = !digital::is_file(was);
         let p = if link { was.into() } else { digital::folder(app).join(was) };
         let seen = digital::look(&p, "x.epub")?;
-        app.db().execute("UPDATE digitali SET posto = originale, collegato = ?, originale = NULL, dimensione = ?, impronta = ? WHERE id = ?", params![link, seen.size as i64, seen.print, id])?;
-    } else { app.db().execute("UPDATE digitali SET originale = NULL WHERE id = ?", [id])?; }
+        app.db().execute("UPDATE main.digitali SET posto = originale, collegato = ?, originale = NULL, dimensione = ?, impronta = ? WHERE id = ?", params![link, seen.size as i64, seen.print, id])?;
+    } else { app.db().execute("UPDATE main.digitali SET originale = NULL WHERE id = ?", [id])?; }
     digital::sweep(app, &app.db())
 }
 

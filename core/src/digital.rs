@@ -127,7 +127,7 @@ pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Val
         From::Link(p) => (linked(p)?, true),
     };
     let c = app.db();
-    let done = c.execute("INSERT INTO digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta, protetto, durata) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT count(*) FROM digitali WHERE libro_id = ?1) < ?10",
+    let done = c.execute("INSERT INTO main.digitali (libro_id, posto, collegato, nome, formato, dimensione, impronta, protetto, durata) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT count(*) FROM digitali WHERE libro_id = ?1) < ?10",
         params![book, posto, link, called(name, seen.kind), seen.kind, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, MOST]);
     match done {
         Ok(1) => { let id = c.last_insert_rowid(); if ebook::heard(seen.kind) { hours(&c, book, seen.info.secs.unwrap_or(0))?; } one(&c, id).map(told) }
@@ -139,7 +139,7 @@ pub fn add(app: &App, book: i64, name: &str, from: From, seen: &Seen) -> Res<Val
 fn hours(c: &Connection, book: i64, new: i64) -> Res<()> {
     let all = seconds(c, book)?;
     let mins = |s: i64| if s > 0 { ((s + 30) / 60).max(1) } else { 0 };
-    c.execute("UPDATE libri SET durata_minuti = ? WHERE id = ? AND tipo_media = 'audiolibro' AND coalesce(durata_minuti, 0) = ? AND ? > 0", params![mins(all), book, mins(all - new), all])?;
+    c.execute("UPDATE main.libri SET durata_minuti = ? WHERE id = ? AND tipo_media = 'audiolibro' AND coalesce(durata_minuti, 0) = ? AND ? > 0", params![mins(all), book, mins(all - new), all])?;
     Ok(())
 }
 fn seconds(c: &Connection, book: i64) -> Res<i64> {
@@ -182,7 +182,7 @@ pub fn create(app: &App, path: &Path, name: &str, from: From) -> Res<Value> {
     let id = crate::routes::save_book(app, None, &Value::Object(seen.info.item.clone()))?["id"].as_i64().unwrap_or(0);
     if seen.kind != "opf" {
         // without its file the item would be one more thing to undo by hand
-        if let Err(e) = add(app, id, name, from, &seen) { let c = app.db(); c.execute("DELETE FROM libri WHERE id = ?", [id])?; return Err(e); }
+        if let Err(e) = add(app, id, name, from, &seen) { let c = app.db(); c.execute("DELETE FROM main.libri WHERE id = ?", [id])?; return Err(e); }
     }
     // a cover that cannot be used does not stop the rest
     if let Some(b) = &seen.info.cover { let _ = crate::routes::set_cover(app, id, b); }
@@ -317,15 +317,15 @@ pub fn tidy_up(c: &Connection) -> Res<()> {
     own_originals(c)?;
     for x in rows(c, "SELECT id, posto, collegato, nome, formato FROM digitali", &[])? {
         let (id, k, link) = (x["id"].as_i64(), x["formato"].as_str().unwrap_or(""), x["collegato"] != 0);
-        if !ebook::FORMATS.iter().any(|f| f.0 == k) || !link && !is_file(x["posto"].as_str().unwrap_or("")) { c.execute("DELETE FROM digitali WHERE id = ?", [id])?; continue; }
-        c.execute("UPDATE digitali SET nome = ?, collegato = ? WHERE id = ?", params![called(x["nome"].as_str().unwrap_or(""), k), if link { 2 } else { 0 }, id])?;
+        if !ebook::FORMATS.iter().any(|f| f.0 == k) || !link && !is_file(x["posto"].as_str().unwrap_or("")) { c.execute("DELETE FROM main.digitali WHERE id = ?", [id])?; continue; }
+        c.execute("UPDATE main.digitali SET nome = ?, collegato = ? WHERE id = ?", params![called(x["nome"].as_str().unwrap_or(""), k), if link { 2 } else { 0 }, id])?;
     }
     Ok(())
 }
 /// Where a corrected file was linked from is of this computer only: no copy says it, and none is believed.
 pub fn own_originals(c: &Connection) -> Res<()> {
     if c.query_row("SELECT count(*) FROM pragma_table_info('digitali') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
-    for x in rows(c, "SELECT id, originale FROM digitali WHERE originale IS NOT NULL", &[])? { if !is_file(x["originale"].as_str().unwrap_or("")) { c.execute("UPDATE digitali SET originale = NULL WHERE id = ?", [x["id"].as_i64()])?; } }
+    for x in rows(c, "SELECT id, originale FROM digitali WHERE originale IS NOT NULL", &[])? { if !is_file(x["originale"].as_str().unwrap_or("")) { c.execute("UPDATE main.digitali SET originale = NULL WHERE id = ?", [x["id"].as_i64()])?; } }
     Ok(())
 }
 /// The paths that who sits here had already chosen, in the library that is being replaced, need not be chosen again.
@@ -333,7 +333,7 @@ pub fn known(here: &Connection, from: &Connection) -> Res<()> {
     for x in rows(here, "SELECT DISTINCT posto, formato FROM digitali WHERE collegato = 1", &[])? {
         let p = x["posto"].as_str().unwrap_or("");
         if !Path::new(p).is_absolute() || p.starts_with("\\\\") || p.starts_with("//") || device(Path::new(p)) { continue; }
-        from.execute("UPDATE digitali SET collegato = 1 WHERE collegato = 2 AND posto = ? AND formato = ?", params![p, x["formato"].as_str()])?;
+        from.execute("UPDATE main.digitali SET collegato = 1 WHERE collegato = 2 AND posto = ? AND formato = ?", params![p, x["formato"].as_str()])?;
     }
     Ok(())
 }
@@ -366,18 +366,18 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             let f = one(&c, num(id)?)?;
             let n = said(b["nome"].as_str().unwrap_or(""));
             if n.is_empty() { return Err(Error::new(422, "Il nome è obbligatorio.").with(json!({ "field": "nome" }))); }
-            c.execute("UPDATE digitali SET nome = ? WHERE id = ?", params![called(&n, f["formato"].as_str().unwrap_or("")), num(id)?])?;
+            c.execute("UPDATE main.digitali SET nome = ? WHERE id = ?", params![called(&n, f["formato"].as_str().unwrap_or("")), num(id)?])?;
             ok(json!({}))
         }
         // a linked one is only let go of; one of ours stays until no copy of the library names it
-        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM digitali WHERE id = ?", [f["id"].as_i64()])?; sweep(app, &c)?; ok(json!({})) }
+        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM main.digitali WHERE id = ?", [f["id"].as_i64()])?; sweep(app, &c)?; ok(json!({})) }
         // a linked file that is elsewhere now, or was of another computer: where the reading got to stays
         ("POST", [id, "link"]) => {
             let (p, name, came) = source(app, &r.json()?)?;
             let (f, seen) = (one(&app.db(), num(id)?)?, look(&p, &name)?);
             if came || f["collegato"] == 0 { return Err(Error::new(409, "Questo file è già nella biblioteca.")); }
             if f["formato"] != seen.kind { return Err(Error::new(422, "Il file scelto ha un formato diverso.")); }
-            app.db().execute("UPDATE digitali SET posto = ?, collegato = 1, dimensione = ?, impronta = ?, protetto = ?, durata = ? WHERE id = ?", params![linked(&p)?, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, num(id)?])?;
+            app.db().execute("UPDATE main.digitali SET posto = ?, collegato = 1, dimensione = ?, impronta = ?, protetto = ?, durata = ? WHERE id = ?", params![linked(&p)?, seen.size as i64, seen.print, seen.info.locked, seen.info.secs, num(id)?])?;
             ok(json!({}))
         }
         // a linked file comes to stay
@@ -385,7 +385,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             let f = one(&app.db(), num(id)?)?;
             if f["collegato"] == 0 { return Err(Error::new(409, "Questo file è già nella biblioteca.")); }
             let n = keep(app, f["libro_id"].as_i64().unwrap_or(0), f["formato"].as_str().unwrap_or(""), &there(app, &f)?)?;
-            app.db().execute("UPDATE digitali SET posto = ?, collegato = 0 WHERE id = ?", params![n, num(id)?])?;
+            app.db().execute("UPDATE main.digitali SET posto = ?, collegato = 0 WHERE id = ?", params![n, num(id)?])?;
             ok(json!({}))
         }
         // what the file and the library say of the same book, and which of the two is right

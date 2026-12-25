@@ -1,14 +1,16 @@
 //! The library on the phones and tablets at home. Shut until the person opens it, and then only for the local network:
 //! who comes in looks at things, and changes them only from a device that was allowed to.
-use crate::{archives, db, doors, App, Error, Reply, Req, Res};
+use crate::{api, archives, borrow, db, doors, readers::{self, Who}, App, Error, Reply, Req, Res};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256, Sha512};
-use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, SocketAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
+use std::{collections::HashMap, io::{BufRead, BufReader, Read, Write}, net::{IpAddr, TcpListener, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, Weak}, time::{Duration, Instant}};
 use subtle::ConstantTimeEq;
 
 pub const PORT: u16 = 8470;
 const ROUNDS: u32 = 210_000;
 const INVITE: Duration = Duration::from_secs(15 * 60);
+/// An invitation sent to somebody by message waits for them a day.
+const SENT: Duration = Duration::from_secs(24 * 3600);
 const DEVICES: usize = 50;
 /// Connections at the same time: in all, and from the same address.
 const MOST: usize = 96;
@@ -22,7 +24,8 @@ pub struct Home {
     app: OnceLock<Weak<App>>,
     files: OnceLock<Files>,
     open: Mutex<Option<Door>>,
-    invite: Mutex<Option<Invite>>,
+    /// One for a device, and one for each person of the house: each opens once.
+    invites: Mutex<Vec<Invite>>,
     /// Wrong passwords of each address: how many, and until when it has to wait.
     wrong: Mutex<HashMap<IpAddr, (u32, Instant)>>,
     here: Mutex<HashMap<IpAddr, usize>>,
@@ -32,8 +35,9 @@ pub struct Home {
     /// To open a book is work: whoever asks from the network waits for their turn.
     pages: Mutex<()>,
 }
-struct Door { port: u16, shut: Arc<AtomicBool> }
-struct Invite { code: String, manages: bool, until: Instant }
+/// `wide`: for the whole house. Otherwise only the programs of this computer reach it, and only with a key (api.rs).
+struct Door { port: u16, wide: bool, shut: Arc<AtomicBool>, there: std::thread::JoinHandle<()> }
+struct Invite { code: String, manages: bool, reader: Option<String>, until: Instant }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|p| p.into_inner()) }
 pub(crate) fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
@@ -73,59 +77,82 @@ pub fn local(ip: IpAddr) -> bool {
 pub fn attach(app: &Arc<App>, files: Files) {
     let _ = app.home.app.set(Arc::downgrade(app));
     let _ = app.home.files.set(files);
-    if on(app) {
-        if let Err(e) = open(app) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
+    if on(app) || api::on(app) {
+        if let Err(e) = open(app, on(app)) { app.log(&format!("home network: {} {}", e.msg, e.data)); }
     }
 }
+pub(crate) fn is_open(app: &App) -> bool { lock(&app.home.open).as_ref().is_some_and(|d| d.wide) }
+/// Opens, narrows or shuts the door, as the settings now say.
+pub(crate) fn settle(app: &App) -> Res<()> {
+    if on(app) || api::on(app) { return open(app, on(app)); }
+    close(app);
+    Ok(())
+}
+/// The address of this library for a program: at home the one the other devices use too.
+pub(crate) fn place(app: &App) -> String { format!("http://{}:{}/", addresses().first().filter(|_| is_open(app)).map_or("127.0.0.1".into(), |i| i.to_string()), port(app)) }
 pub(crate) fn on(app: &App) -> bool { get(app, "rete_accesa") == "1" }
 fn get(app: &App, k: &str) -> String { db::setting(&app.db(), k).ok().flatten().unwrap_or_default() }
 fn port(app: &App) -> u16 { get(app, "rete_porta").parse().unwrap_or(PORT) }
 
-fn open(app: &App) -> Res<()> {
+fn open(app: &App, wide: bool) -> Res<()> {
     let port = port(app);
     let mut door = lock(&app.home.open);
-    if door.as_ref().is_some_and(|d| d.port == port) { return Ok(()); }
+    if door.as_ref().is_some_and(|d| d.port == port && d.wide == wide) { return Ok(()); }
     let me = app.home.app.get().cloned().ok_or_else(|| Error::new(500, "Qui la rete di casa non si può accendere."))?;
+    // the same place cannot be held twice: the one there is goes first
+    if door.as_ref().is_some_and(|d| d.port == port) { if let Some(d) = door.take() { shut(d); } }
     // the one just shut may still be letting go of its place
     let mut tried = 0;
     let bound = loop {
-        match TcpListener::bind(("0.0.0.0", port)) {
+        match TcpListener::bind((if wide { "0.0.0.0" } else { "127.0.0.1" }, port)) {
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && tried < 10 => { tried += 1; std::thread::sleep(Duration::from_millis(50)); }
             r => break r,
         }
     };
     let server = bound.map_err(|e| Error::new(409, "La porta è già usata da un altro programma: scegline un'altra.").with(json!({ "field": "porta", "detail": e.to_string() })))?;
+    server.set_nonblocking(true)?;
     if let Some(d) = door.take() { shut(d); }
     let flag = Arc::new(AtomicBool::new(false));
     let mine = flag.clone();
     // a thread that cannot start is an error to say, not a reason to fall
-    std::thread::Builder::new().spawn(move || {
-        for s in server.incoming() {
-            if flag.load(Ordering::SeqCst) { return; }
-            // out of handles for a moment: it must not turn round without rest
-            let Ok(s) = s else { std::thread::sleep(Duration::from_millis(100)); continue };
+    let there = std::thread::Builder::new().spawn(move || {
+        // it looks up by itself instead of waiting to be called: whoever shuts it need not reach it, which a firewall, or
+        // another program standing in front on this computer, may not allow. Right after somebody it looks up more often
+        let mut last = Instant::now();
+        loop {
+            if flag.load(Ordering::SeqCst) || me.strong_count() == 0 { return; }
+            let s = match server.accept() {
+                Ok((s, _)) => s,
+                Err(e) => { std::thread::sleep(Duration::from_millis(if e.kind() == std::io::ErrorKind::WouldBlock && last.elapsed() < Duration::from_secs(5) { 3 } else { 50 })); continue }
+            };
+            last = Instant::now();
+            // on some systems it takes after the door, and would not wait for what is on its way
+            if s.set_nonblocking(false).is_err() { continue; }
             let Some(app) = me.upgrade() else { return };
             let Ok(from) = s.peer_addr().map(|a| a.ip()) else { continue };
             if !local(from) || !enter(&app, from) { continue; }
             let (shut, them) = (flag.clone(), app.clone());
             let started = std::thread::Builder::new().spawn(move || {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&s, from, port, &them, &shut)));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&s, from, (port, wide), &them, &shut)));
                 leave(&them, from);
             });
             if started.is_err() { leave(&app, from); }
         }
     })?;
-    *door = Some(Door { port, shut: mine });
+    *door = Some(Door { port, wide, shut: mine, there });
     Ok(())
 }
-fn shut(d: Door) {
-    d.shut.store(true, Ordering::SeqCst);
-    // it is waiting for somebody: this wakes it up
-    let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], d.port)), Duration::from_secs(1));
-}
+/// Comes back when the place is free: the one at the door looks up within a moment.
+fn shut(d: Door) { d.shut.store(true, Ordering::SeqCst); let _ = d.there.join(); }
 fn close(app: &App) {
     if let Some(d) = lock(&app.home.open).take() { shut(d); }
-    *lock(&app.home.invite) = None;
+    lock(&app.home.invites).clear();
+}
+/// A person who is no longer of the house: their devices, their e-readers and their invitations go with them.
+pub(crate) fn forget(app: &App, code: &str) -> Res<()> {
+    lock(&app.home.invites).retain(|i| i.reader.as_deref() != Some(code));
+    change(app, |l| { l.retain(|d| d["lettore"] != code); Ok(()) })?;
+    doors::without(&app.db(), code)
 }
 fn enter(app: &App, ip: IpAddr) -> bool {
     let mut h = lock(&app.home.here);
@@ -161,8 +188,15 @@ fn change<T>(app: &App, f: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
 }
 fn status(app: &App) -> Value {
     let port = port(app);
-    let seen: Vec<Value> = devices(app).into_iter().map(|mut d| { d.as_object_mut().map(|o| o.remove("chiave")); d }).collect();
-    json!({ "accesa": on(app), "aperta": lock(&app.home.open).is_some(), "porta": port, "password": !get(app, "rete_password").is_empty(), "file": get(app, "rete_file") == "1",
+    let people = readers::list(&app.db()).unwrap_or_default();
+    let seen: Vec<Value> = devices(app).into_iter().map(|mut d| {
+        let p = people.iter().find(|p| p["codice"] == d["lettore"]);
+        d["persona"] = p.map_or(Value::Null, |p| p["nome"].clone());
+        if let Some(p) = p { d["livello"] = p["livello"].clone(); }
+        d.as_object_mut().map(|o| { o.remove("chiave"); o.remove("lettore") });
+        d
+    }).collect();
+    json!({ "accesa": on(app), "aperta": is_open(app), "porta": port, "password": !get(app, "rete_password").is_empty(), "file": get(app, "rete_file") == "1",
         "indirizzi": addresses().iter().map(|i| format!("http://{i}:{port}/")).collect::<Vec<_>>(), "dispositivi": seen })
 }
 /// A code to be read with a phone, as the outline of its black squares.
@@ -180,6 +214,8 @@ fn qr(text: &str) -> Res<Value> {
     let d: String = (0..n).flat_map(|y| (0..n).map(move |x| (x, y))).filter(|(x, y)| q.get_module(*x, *y)).map(|(x, y)| format!("M{x} {y}h1v1h-1z")).collect();
     Ok(json!({ "url": text, "lato": n, "disegno": d }))
 }
+/// A page of this computer as every address of it, each to be read with a phone.
+pub(crate) fn codes(app: &App, page: &str) -> Res<Vec<Value>> { let port = port(app); addresses().iter().map(|i| qr(&format!("http://{i}:{port}/{page}"))).collect() }
 pub(crate) fn name(s: &str) -> String { crate::text::collapse(s).chars().filter(|c| !c.is_control()).take(60).collect() }
 pub(crate) fn gone() -> Error { Error::new(404, "Elemento non trovato.") }
 
@@ -192,9 +228,9 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
                 if !(1024..=65535).contains(&p) { return Err(Error::new(422, "La porta va da 1024 a 65535.").with(json!({ "field": "porta" }))); }
                 let old = port(app);
                 db::set_setting(&app.db(), "rete_porta", &p.to_string())?;
-                if on(app) && old as i64 != p {
+                if (on(app) || api::on(app)) && old as i64 != p {
                     // the door stays where it was if the other place is taken
-                    if let Err(e) = open(app) { db::set_setting(&app.db(), "rete_porta", &old.to_string())?; return Err(e); }
+                    if let Err(e) = open(app, on(app)) { db::set_setting(&app.db(), "rete_porta", &old.to_string())?; return Err(e); }
                 }
             } else if !b["porta"].is_null() { return Err(Error::new(422, "La porta va da 1024 a 65535.").with(json!({ "field": "porta" }))); }
             if let Some(p) = b["password"].as_str() {
@@ -204,19 +240,32 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
             }
             if let Some(yes) = b["file"].as_bool() { db::set_setting(&app.db(), "rete_file", if yes { "1" } else { "" })?; }
             if let Some(yes) = b["accesa"].as_bool() {
-                if yes { open(app)?; } else { close(app); }
-                db::set_setting(&app.db(), "rete_accesa", if yes { "1" } else { "" })?;
+                if yes { open(app, true)?; db::set_setting(&app.db(), "rete_accesa", "1")?; } else {
+                    // off is written before anything that can fail, and the wide door is shut before the narrow one is tried
+                    let kept = db::set_setting(&app.db(), "rete_accesa", "");
+                    close(app);
+                    kept?;
+                    if api::on(app) { open(app, false)?; }
+                }
             }
         }
-        // a code good for one device and for a quarter of an hour
+        // a code good for one device: for a quarter of an hour, or a day when it goes to somebody by message
         ("POST", ["invite"]) => {
-            if lock(&app.home.open).is_none() { return Err(Error::new(409, "La rete di casa è spenta.")); }
+            if !is_open(app) { return Err(Error::new(409, "La rete di casa è spenta.")); }
             let code = hex(&random::<16>()?);
-            *lock(&app.home.invite) = Some(Invite { code: code.clone(), manages: r.json()?["gestisce"] == true, until: Instant::now() + INVITE });
-            let port = port(app);
-            return Ok(json!({ "minuti": INVITE.as_secs() / 60, "codici": addresses().iter().map(|i| qr(&format!("http://{i}:{port}/#/entra/{code}"))).collect::<Res<Vec<_>>>()? }));
+            let b = r.json()?;
+            let person = b["lettore"].as_i64().map(|i| readers::get(&app.db(), i)).transpose()?;
+            let reader = person.as_ref().and_then(|p| p["codice"].as_str()).map(String::from);
+            let lasts = if b["giorno"] == true && reader.is_some() { SENT } else { INVITE };
+            {
+                let mut all = lock(&app.home.invites);
+                all.retain(|i| i.reader != reader && i.until > Instant::now());
+                all.push(Invite { code: code.clone(), manages: reader.is_none() && b["gestisce"] == true, reader, until: Instant::now() + lasts });
+            }
+            return Ok(json!({ "minuti": lasts.as_secs() / 60, "codici": codes(app, &format!("#/entra/{code}"))? }));
         }
-        ("DELETE", ["invite"]) => *lock(&app.home.invite) = None,
+        // the ones sent to a person stay good until they are used, or until they end
+        ("DELETE", ["invite"]) => lock(&app.home.invites).retain(|i| i.reader.is_some()),
         ("PUT", ["devices", id]) => {
             let b = r.json()?;
             change(app, |l| {
@@ -234,7 +283,12 @@ pub(crate) fn route(app: &App, m: &str, path: &[&str], r: &Req) -> Res<Value> {
 
 // ---- who comes in --------------------------------------------------------------
 
-struct Guest { id: String, manages: bool }
+/// A device, and the person it is of when somebody was invited by name: then what they may do is the person's.
+struct Guest { id: String, manages: bool, reader: Option<Value> }
+impl Guest {
+    fn who(&self) -> Who { self.reader.as_ref().and_then(|r| r["id"].as_i64()).map_or(readers::FAR, |id| Who { id, limited: !self.manages, away: true }) }
+    fn lends(&self) -> bool { self.reader.as_ref().is_some_and(|r| r["livello"] == "presta") }
+}
 
 fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
     let key = cookie.split(';').filter_map(|c| c.trim().strip_prefix("pinakes=")).find(|k| k.len() == 64)?;
@@ -246,49 +300,17 @@ fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
     if d["visto"].as_str().is_none_or(|v| v.get(..16) != t.get(..16)) || d["ip"] != from.to_string() {
         let _ = change(app, |l| { if let Some(d) = l.iter_mut().find(|d| d["id"] == *id) { d["visto"] = json!(t); d["ip"] = json!(from.to_string()); } Ok(()) });
     }
-    Some(Guest { id, manages: d["gestisce"] == true })
+    let reader = match d["lettore"].as_str() {
+        // of somebody this library does not know: nobody comes in, rather than somebody else
+        Some(k) => Some(readers::coded(&app.db(), k).ok()??),
+        None => None,
+    };
+    Some(Guest { id, manages: reader.as_ref().map_or(d["gestisce"] == true, |r| r["livello"] == "gestisce"), reader })
 }
 /// What a browser says it is, in one word.
 fn kind_of(agent: &str) -> &'static str {
     ["iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"].into_iter().find(|k| agent.contains(k)).map_or("Browser", |k| if k == "Macintosh" { "Mac" } else { k })
 }
-/// The password, or the code of an invitation: gives the key the device keeps from now on.
-fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) -> Res<String> {
-    let _one = lock(&app.home.busy);
-    waits(app, from)?;
-    let code = b["codice"].as_str().unwrap_or("");
-    let manages = if !code.is_empty() {
-        let mut i = lock(&app.home.invite);
-        let good = i.as_ref().filter(|i| i.until > Instant::now() && same(&i.code, code)).map(|i| i.manages);
-        if good.is_some() { *i = None; }
-        good
-    } else {
-        let sealed = get(app, "rete_password");
-        // from the password one only looks: to manage, the person at the computer has to say so
-        (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some(false)
-    };
-    let Some(manages) = manages else {
-        missed(app, from);
-        return Err(Error::new(403, if code.is_empty() { "Password sbagliata." } else { "Questo codice non vale più: fanne un altro dal computer della biblioteca." }));
-    };
-    lock(&app.home.wrong).remove(&from);
-    let (key, id) = (hex(&random::<32>()?), hex(&random::<6>()?));
-    let called = b["nome"].as_str().map(name).filter(|n| !n.is_empty()).unwrap_or_else(|| kind_of(agent).into());
-    change(app, |l| {
-        // the same device that comes in again does not become two, and does not lose what it was allowed
-        let before = old.as_ref().and_then(|o| l.iter().position(|d| d["id"] == *o.id)).map(|i| l.remove(i));
-        let manages = manages || before.as_ref().is_some_and(|d| d["gestisce"] == true);
-        while l.len() >= DEVICES {
-            // who came in with the password does not send away who was chosen to manage
-            let far = (0..l.len()).filter(|i| l[*i]["gestisce"] != true).min_by_key(|i| l[*i]["visto"].as_str().unwrap_or("").to_string()).ok_or_else(|| Error::new(409, "Ci sono già troppi dispositivi: togline qualcuno dal computer della biblioteca."))?;
-            l.remove(far);
-        }
-        l.push(json!({ "id": id, "nome": called, "gestisce": manages, "chiave": digest(&key), "creato": now(), "visto": now(), "ip": from.to_string() }));
-        Ok(())
-    })?;
-    Ok(key)
-}
-
 fn waits(app: &App, from: IpAddr) -> Res<()> {
     if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) { return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto.")); }
     Ok(())
@@ -300,17 +322,81 @@ fn missed(app: &App, from: IpAddr) {
     w.0 += 1;
     w.1 = Instant::now() + Duration::from_secs(60 << w.0.saturating_sub(5).min(4));
 }
+/// Who borrows comes in with their link, and finds only what is of it: see borrow.rs. The code goes in a cookie
+/// that is sent to those addresses alone, so that it is in no address and in no log.
+fn borrower(app: &App, from: IpAddr, cookie: &str, r: Req) -> Out {
+    let enter = r.method == "POST" && r.path == "/api/borrower/enter";
+    let code = if enter { r.json().ok().and_then(|b| b["codice"].as_str().map(String::from)) } else { cookie.split(';').find_map(|c| c.trim().strip_prefix("prestito=")).map(String::from) };
+    if let Err(e) = waits(app, from) { return error(e); }
+    let Some(k) = code.as_deref().and_then(|c| borrow::known(app, c)) else {
+        if code.is_some() { missed(app, from); }
+        return say(401, json!({ "error": "Il collegamento non è più valido.", "data": { "lingua": get(app, "lingua"), "nome": get(app, "nome") } }));
+    };
+    if enter {
+        let mut o = say(200, json!({}));
+        o.more += &format!("Set-Cookie: prestito={}; Path=/api/borrower; Max-Age=34560000; HttpOnly; SameSite=Strict\r\n", code.unwrap_or_default());
+        return o;
+    }
+    let mut o = carried(borrow::door(app, &k, r), false);
+    if o.mime.starts_with("image/") { o.more = "Cache-Control: private, max-age=3600\r\n".into(); }
+    o
+}
+/// The password, or the code of an invitation: gives the key the device keeps from now on.
+fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) -> Res<String> {
+    let _one = lock(&app.home.busy);
+    waits(app, from)?;
+    let code = b["codice"].as_str().unwrap_or("");
+    let good = if !code.is_empty() {
+        let mut all = lock(&app.home.invites);
+        all.iter().position(|i| i.until > Instant::now() && same(&i.code, code)).map(|n| all.remove(n)).map(|i| (i.manages, i.reader))
+    } else {
+        let sealed = get(app, "rete_password");
+        // from the password one only looks: to manage, the person at the computer has to say so
+        (!sealed.is_empty() && b["password"].as_str().is_some_and(|p| p.len() <= 1000 && opens(p, &sealed))).then_some((false, None))
+    };
+    let Some((manages, reader)) = good else {
+        missed(app, from);
+        return Err(Error::new(403, if code.is_empty() { "Password sbagliata." } else { "Questo codice non vale più: fanne un altro dal computer della biblioteca." }));
+    };
+    lock(&app.home.wrong).remove(&from);
+    let (key, id) = (hex(&random::<32>()?), hex(&random::<6>()?));
+    let called = b["nome"].as_str().map(name).filter(|n| !n.is_empty()).unwrap_or_else(|| kind_of(agent).into());
+    change(app, |l| {
+        // the same device that comes in again does not become two, and does not lose what it was allowed
+        let before = old.as_ref().and_then(|o| l.iter().position(|d| d["id"] == *o.id)).map(|i| l.remove(i));
+        let reader = reader.or_else(|| before.as_ref().and_then(|d| d["lettore"].as_str().map(String::from)));
+        let manages = reader.is_none() && (manages || before.as_ref().is_some_and(|d| d["gestisce"] == true));
+        while l.len() >= DEVICES {
+            // who came in with the password does not send away who was chosen to manage
+            let far = (0..l.len()).filter(|i| l[*i]["gestisce"] != true).min_by_key(|i| l[*i]["visto"].as_str().unwrap_or("").to_string()).ok_or_else(|| Error::new(409, "Ci sono già troppi dispositivi: togline qualcuno dal computer della biblioteca."))?;
+            l.remove(far);
+        }
+        let mut d = json!({ "id": id, "nome": called, "gestisce": manages, "chiave": digest(&key), "creato": now(), "visto": now(), "ip": from.to_string() });
+        if let Some(r) = reader { d["lettore"] = json!(r); }
+        l.push(d);
+        Ok(())
+    })?;
+    Ok(key)
+}
 
-/// What nobody but its owner reads: private notes, money, and who has what.
-fn hush(v: &mut Value) {
+/// What nobody but its owner reads: private notes, money, and who has what. `mine`: the private note is of who asks.
+fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
-            for k in ["private_comment", "prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file",
+            if !mine { o.remove("private_comment"); }
+            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file", "non_pubblicare",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
-            o.values_mut().for_each(hush);
+            o.values_mut().for_each(|v| hush(v, mine));
         }
-        Value::Array(l) => l.iter_mut().for_each(hush),
+        Value::Array(l) => l.iter_mut().for_each(|v| hush(v, mine)),
+        _ => {}
+    }
+}
+fn strip(v: &mut Value, k: &str) {
+    match v {
+        Value::Object(o) => { o.remove(k); o.values_mut().for_each(|v| strip(v, k)); }
+        Value::Array(l) => l.iter_mut().for_each(|v| strip(v, k)),
         _ => {}
     }
 }
@@ -321,23 +407,25 @@ fn contacts(o: &mut serde_json::Map<String, Value>) {
 /// Light or dark, and how large the text is, each phone takes from itself.
 fn settings(app: &App, g: &Guest) -> Value {
     let have = |k: &str| json!(if get(app, k).is_empty() { "" } else { "1" });
-    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "copertine": get(app, "copertine"), "densita": get(app, "densita"), "accento": get(app, "accento"), "sotto_copertina": get(app, "sotto_copertina"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
-        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else { "guarda" } })
+    json!({ "lingua": get(app, "lingua"), "nome": get(app, "nome"), "vista": get(app, "vista"), "copertine": get(app, "copertine"), "densita": get(app, "densita"), "accento": get(app, "accento"), "colori": crate::extensions::colours(&app.db()).unwrap_or_default(), "sotto_copertina": get(app, "sotto_copertina"), "giorni_prestito": get(app, "giorni_prestito"), "primi_passi": "visti", "ultimo_backup": crate::catalog::today(),
+        "discogs_token": have("discogs_token"), "tmdb_key": have("tmdb_key"), "comicvine_key": have("comicvine_key"), "google_key": have("google_key"), "area": "consulta", "versione": env!("CARGO_PKG_VERSION"), "rete": if g.manages { "gestisce" } else if g.lends() { "presta" } else { "guarda" }, "persona": g.reader.as_ref().map(|r| r["nome"].clone()) })
 }
 
 /// Whether a picture or a diary is of something who only looks may see: not of what is in the bin, of papers kept back, of a loan.
-fn shown(app: &App, p: &[&str], v: &str) -> bool {
+fn shown(app: &App, g: &Guest, p: &[&str], v: &str) -> bool {
     let c = app.db();
     let one = |sql: &str, x: &str| c.query_row(sql, [x], |r| r.get::<_, i64>(0)).ok();
     let book = |id: i64| crate::catalog::get(&c, id).is_ok();
     match p {
         ["covers", id] if id.starts_with('a') => one("SELECT unita_id FROM archivio_file WHERE file = ?", v).is_some_and(|u| archives::kind("units").and_then(|k| archives::get(&c, k, u, true)).is_ok()),
         // the face of a person is for who manages the library
-        ["covers", id] if id.starts_with('p') => false,
+        ["covers", id] if id.starts_with('p') => g.lends(),
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
         ["covers", id] if id.starts_with('r') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
         ["covers", id] if id.starts_with('e') => one("SELECT 1 FROM emeroteca_testate WHERE logo = ?1 UNION SELECT 1 FROM emeroteca_fascicoli WHERE copertina = ?1", v).is_some(),
-        ["covers", id] | ["books", id, "diary"] => id.parse().is_ok_and(book),
+        ["covers", id] | ["books", id, ..] if id.parse::<i64>().is_ok() || p[0] == "covers" => id.parse().is_ok_and(book),
+        ["loans", id, ..] if id.parse::<i64>().is_ok() => one("SELECT libro_id FROM prestiti WHERE id = ?", id).is_some_and(book),
+        ["digital", id, ..] => one("SELECT libro_id FROM digitali WHERE id = ?", id).is_some_and(book),
         _ => true,
     }
 }
@@ -357,25 +445,42 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("GET", ["settings"]) => return Reply::Json(200, settings(app, g)),
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
-        ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle(r); }
-        (_, ["net" | "program" | "ereaders" | "folders" | "news" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "update", ..]) => return no(),
+        ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
+        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "program" | "ereaders" | "folders" | "news" | "site" | "update", ..]) => return no(),
+        // whom the computer calls, with the keys it was given
+        (_, ["friends" | "jellyfin" | "mastodon", ..]) => return no(),
+        // what is added to the program, and what it may do
+        (_, ["extensions", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
         (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
-        // the programs of this computer are started only from it
-        // an issue of the news, which the reader opens as a file
+        // an issue of the news, which the reader opens as a file; and the programs of this computer, started only from it
         (_, ["digital", id, ..]) if id.starts_with('-') => return no(),
         (_, ["digital", _, "convert" | "editor", ..] | ["books", _, "send", ..]) => return no(),
+        // who lives here, and what is kept from whom, is decided at the computer
+        (_, ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
+        // so is a tag that keeps something from somebody
+        ("DELETE", ["tags", id]) if app.db().query_row("SELECT EXISTS (SELECT 1 FROM main.nascosti_tag WHERE tag_id = CAST(? AS INTEGER))", [id], |r| r.get(0)).unwrap_or(true) => return no(),
         _ => {}
     }
+    // from here on the library is as this person sees it
+    let _eyes = readers::As::new(g.who());
     if g.manages {
         // a file of this computer is chosen only by who sits at it
         if p[0] == "digital" && r.method == "POST" && r.json().is_ok_and(|b| !b["percorso"].is_null()) { return no(); }
-        return match app.handle(r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+    }
+    // what they would like to have: the title and whose it is, and nothing more
+    if g.reader.is_some() && r.method == "POST" && p[..] == ["books"] {
+        let Ok(Value::Object(mut b)) = r.json() else { return Reply::Json(422, json!({ "error": "Dati non validi." })) };
+        b.retain(|k, _| ["titolo", "sottotitolo", "autori", "editori", "isbn13", "isbn10", "ean", "anno_pubblicazione", "tipo_media"].contains(&k.as_str()));
+        b.insert("is_desiderata".into(), json!(1));
+        r.body = Value::Object(b).to_string().into_bytes();
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { hush(&mut v, true); if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
     }
     // one by one, so that what is added tomorrow stays shut until somebody thinks about it
     let looks = r.method == "GET" && match &p[..] {
         ["books"] | ["loans"] | ["parts"] | ["options"] | ["authors"] | ["publishers"] | ["genres"] | ["types"] | ["collections"] | ["series", "tree"] => true,
-        ["books", "near"] => true,
+        ["books", "near"] | ["pocket"] | ["words"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
         ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
@@ -394,22 +499,43 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         }
         _ => false,
     };
-    if !looks || r.q("cestino") == "1" { return no(); }
-    if !shown(app, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
+    // somebody with a name here has a diary, votes and wishes of their own, and nothing else to change
+    let own = g.reader.is_some() && match (r.method.as_str(), &p[..]) {
+        ("GET" | "POST", ["timer"]) | ("GET", ["stats"] | ["stats", "reading"]) | ("PUT", ["goal", _] | ["books", _, "wish"]) => true,
+        ("POST", ["books", _, "readings" | "sessions" | "notes"]) | ("PUT" | "DELETE", ["readings" | "sessions" | "notes", _]) => true,
+        ("PUT", ["books", _]) => r.json().ok().and_then(|b| b.as_object().map(|b| b.keys().all(|k| k != "desidera" && readers::OWN.iter().any(|x| x.0 == k)))).unwrap_or(false),
+        _ => false,
+    };
+    let lends = g.lends() && match (r.method.as_str(), &p[..]) {
+        ("GET", ["loans"] | ["loans", "people"] | ["people"] | ["owned"]) | ("POST", ["loans"] | ["desk"] | ["people"]) => true,
+        // a mistake of their own of a moment ago is taken back; the history is of who keeps the library. The hour and the
+        // hand are written by the library, never by who asks
+        ("DELETE", ["loans", id]) => app.db().query_row("SELECT data_restituzione IS NULL AND created_at >= datetime('now', '-1 day') FROM prestiti WHERE id = ? AND lettore_id = ?", rusqlite::params![id, g.who().id], |r| r.get(0)).unwrap_or(false),
+        // one that is over is put right only for a day: after that it is history, in its words too
+        ("PUT", ["loans", id]) | ("POST", ["loans", id, "return" | "reopen"]) => match app.db().query_row("SELECT data_restituzione IS NULL OR coalesce(chiuso_il >= datetime('now', '-1 day'), 0) FROM prestiti WHERE id = ?", [id], |r| r.get(0)) { Ok(fresh) => fresh, Err(_) => return Reply::Json(404, json!({ "error": gone().msg })) },
+        ("GET" | "PUT", ["people", id]) => id.parse::<i64>().is_ok(),
+        _ => false,
+    };
+    if !(looks || own || lends) || r.q("cestino") == "1" { return no(); }
+    if !shown(app, g, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
+    // who lends has to know who has what; the rest of what is private stays so
+    if lends && p[0] != "books" {
+        return match app.handle_as(g.who(), r) { Reply::Json(s, mut v) => { for k in ["prezzo", "value"] { strip(&mut v, k); } if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f };
+    }
     // the names of who has a book are not shown, so they cannot be searched for either
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
     // how fast somebody reads is theirs to know
-    r.query.remove("ore");
+    if g.reader.is_none() { r.query.remove("ore"); }
     if ["archives", "books", "overview"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
-    match app.handle(r) {
+    match app.handle_as(g.who(), r) {
         // nor is it said that a card is of somebody
-        Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
+        Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" && !g.lends() => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
         Reply::Json(s, mut v) => {
             // the files of a book are for the others only when its owner says so, and never where the reading got to
             let files = if p[0] == "books" && p.len() == 2 && get(app, "rete_file") == "1" { v["digitali"].take() } else { Value::Null };
             // what was highlighted in a file is somebody's reading, and words of a file that may be shut
-            if let (["books", _, "diary"], Some(l)) = (&p[..], v["appunti"].as_array_mut()) { l.retain(|x| x["da_file"] == 0); }
-            hush(&mut v);
+            if let (true, ["books", _, "diary"], Some(l)) = (g.reader.is_none(), &p[..], v["appunti"].as_array_mut()) { l.retain(|x| x["da_file"] == 0); }
+            hush(&mut v, g.reader.is_some());
             if let Value::Array(l) = files { v["digitali"] = l.iter().map(|f| json!({ "id": f["id"], "nome": f["nome"], "formato": f["formato"], "dimensione": f["dimensione"], "protetto": f["protetto"], "ascolto": f["ascolto"], "si_legge": f["si_legge"], "quando": f["quando"], "durata": f["durata"] })).collect(); }
             match &p[..] {
                 ["loans"] => for x in v["items"].as_array_mut().into_iter().flatten() {
@@ -417,6 +543,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 },
                 ["publishers"] => for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { contacts(x); },
                 ["publishers" | "collections", _] => { v.as_object_mut().map(contacts); }
+                ["stats"] => { v["totali"].as_object_mut().map(|o| o.remove("valore")); }
+                ["books", _, "diary"] if s == 200 && g.reader.is_some() => if let Some(l) = v["foto"].as_array_mut() { l.retain(|x| x["prestito_id"].is_null()); },
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
                     v["sedute"] = json!([]);
@@ -458,7 +586,7 @@ impl Write for &Until<'_> {
     fn flush(&mut self) -> std::io::Result<()> { (&mut &*self.s).flush() }
 }
 
-fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -> std::io::Result<()> {
+fn serve(s: &TcpStream, from: IpAddr, (port, wide): (u16, bool), app: &App, shut: &AtomicBool) -> std::io::Result<()> {
     let slow = Until { s, end: std::cell::Cell::new(Instant::now() + Duration::from_secs(15)) };
     let mut r = BufReader::new(&slow);
     let mut line = || -> std::io::Result<String> { let mut l = String::new(); r.by_ref().take(LINE).read_line(&mut l)?; Ok(l) };
@@ -480,7 +608,7 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
         // the e-readers, each with its key: see doors.rs. They are programs, and do not say where they come from
         else if doors::mine(url) {
             let origin = h("origin");
-            let who = if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
+            let who = if !wide { Err(gone()) } else if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
                 else { waits(app, from).and_then(|()| doors::known(app, from, url, h("authorization")).map_err(|e| { if e.status == 403 { missed(app, from); return Error::new(401, &e.msg); } e })) };
             let len: u64 = h("content-length").parse().unwrap_or(0);
             match who {
@@ -499,6 +627,27 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
                 }
             }
         }
+        else if url.starts_with("/api/v1/") {
+            // a key is in no cookie: a page of another site has none to send. A program does not say where it comes from
+            let origin = h("origin");
+            let key = if !origin.is_empty() && !own(origin, h("host"), method) { Err(Error::new(403, "Indirizzo non valido.")) }
+                else if !api::on(app) { Err(gone()) }
+                else { waits(app, from).and_then(|()| api::known(app, h("authorization")).ok_or_else(|| { if !h("authorization").is_empty() { missed(app, from); } Error::new(401, "La chiave manca o non è valida.") })) };
+            let len: u64 = h("content-length").parse().unwrap_or(0);
+            match key {
+                Err(e) => { if len <= 16 << 20 { std::io::copy(&mut r.by_ref().take(len), &mut std::io::sink())?; } let mut o = error(e); if o.status == 401 { o.more += "WWW-Authenticate: Bearer\r\n"; } o }
+                Ok(_) if len > 16 << 20 => error(Error::new(413, "Il file è troppo grande.")),
+                Ok(k) => {
+                    slow.more(300);
+                    let mut body = vec![];
+                    r.by_ref().take(len).read_to_end(&mut body)?;
+                    if (body.len() as u64) < len { return Ok(()); }
+                    carried(api::door(app, &k, Req::new(method, url, body)), false)
+                }
+            }
+        }
+        // with the house shut, the door is only for who has a key
+        else if !wide { error(gone()) }
         else if !own(h("origin"), h("host"), method) { error(Error::new(403, "Indirizzo non valido.")) }
         else if url.starts_with("/api/") {
             let guest = known(app, h("cookie"), from);
@@ -515,7 +664,8 @@ fn serve(s: &TcpStream, from: IpAddr, port: u16, app: &App, shut: &AtomicBool) -
                 let mut body = vec![];
                 r.by_ref().take(len).read_to_end(&mut body)?;
                 if (body.len() as u64) < len { return Ok(()); }
-                reply(app, from, h("user-agent"), guest, Req::new(method, url, body))
+                let r = Req::new(method, url, body);
+                if r.path == "/api/borrower" || r.path.starts_with("/api/borrower/") { borrower(app, from, h("cookie"), r) } else { reply(app, from, h("user-agent"), guest, r) }
             }
         } else if method != "GET" { say(405, json!({ "error": "Dati non validi." })) }
         else { page(app, url) };
@@ -598,7 +748,7 @@ mod tests {
         app.db().execute("INSERT INTO impostazioni (chiave, valore) VALUES ('rete_file', '1')", []).unwrap();
         let req = |what: &str| Req::new("GET", &format!("/api/digital/1/{what}"), vec![]);
         for manages in [false, true] {
-            let g = Guest { id: String::new(), manages };
+            let g = Guest { id: String::new(), manages, reader: None };
             for what in ["book", "part/0", "asset", "page/0", "words/0", "find", "chapters"] {
                 let turn = lock(&app.home.pages);
                 std::thread::scope(|s| {

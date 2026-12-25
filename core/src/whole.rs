@@ -1,6 +1,6 @@
 //! The whole library as one JSON file, there and back. Which tables and columns there are is read from the library
 //! itself, so that what is added to it tomorrow is in the file by itself: see `docs/json.md`.
-use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, re, scrape, App, Error, Reply, Res};
+use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, readers, re, scrape, App, Error, Reply, Res};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -14,6 +14,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[("digitali", "books and recordings weigh
     ("consegne", "what the readers of this house were given: the readers are of this computer"),
     ("notizie_numeri", "news to read and throw away: their files are in no copy"),
     ("notizie_viste", "which articles were already taken: a feed tells them again"),
+    ("digitali_lettori", "where each one got to in those files"),
     ("segni", "places inside those files: the words highlighted and the notes are in the diary, which is here")];
 /// What is worked out again from the rest: (table, column), `*` for any table.
 pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("autori", "chiave"), ("persone", "chiave"),
@@ -57,6 +58,7 @@ fn tables(c: &Connection) -> Res<Vec<Table>> {
 // ---- out ---------------------------------------------------------------------
 
 pub fn export(app: &App, pictures: bool) -> Res<Reply> {
+    let _all = readers::As::new(readers::ALL);
     let c = app.db();
     let mut out = vec![];
     let head = json!({ "formato": NAME, "versione": FORMAT, "schema": db::VERSION, "programma": env!("CARGO_PKG_VERSION"), "quando": catalog::today() });
@@ -65,7 +67,7 @@ pub fn export(app: &App, pictures: bool) -> Res<Reply> {
     for (i, t) in tables(&c)?.iter().enumerate() {
         write!(out, "{}\n{}: [", if i > 0 { "," } else { "" }, json!(t.name))?;
         let cols: Vec<String> = t.cols.iter().filter(|x| !derived(&t.name, x)).map(|x| format!("\"{x}\"")).collect();
-        let only = if t.name == "impostazioni" { format!("WHERE chiave NOT IN ({})", exchange::KEYS) } else { String::new() };
+        let only = if t.name == "impostazioni" { format!("WHERE NOT {}", exchange::of_here()) } else { String::new() };
         for (i, r) in catalog::rows(&c, &format!("SELECT {} FROM \"{}\" {only}", cols.join(", "), t.name), &[])?.iter().enumerate() { write!(out, "{}\n{r}", if i > 0 { "," } else { "" })?; }
         write!(out, "]")?;
     }
@@ -128,7 +130,8 @@ fn read(v: &Value) -> Res<(Connection, Vec<String>)> {
     if let Some(t) = c.query_row("SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1", [], |r| r.get::<_, String>(0)).optional()? {
         return Err(Error::new(422, "Il file contiene un dato che la biblioteca non accetta.").with(json!({ "tabella": t, "detail": "foreign key" })));
     }
-    c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({})", exchange::KEYS), [])?;
+    c.execute(&format!("DELETE FROM impostazioni WHERE {}", exchange::of_here()), [])?;
+    readers::by_code(&c)?;
     // a number once used is not given to another item
     for (t, n) in v["numeri"].as_object().into_iter().flatten() { c.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?", params![n.as_i64().unwrap_or(0).clamp(0, 1 << 52), t])?; }
     // whoever writes the file by hand may say how many copies there are and nothing else
@@ -168,6 +171,7 @@ impl Pictures<'_> {
 /// Takes in a file. In an empty library it comes back as it was; in one with something in it, what is new is added and
 /// what is there stays as it is. Without `run` nothing changes, and the answer says what would.
 pub fn import(app: &App, bytes: &[u8], run: bool) -> Res<Value> {
+    let _all = readers::As::new(readers::ALL);
     let _one = app.files();
     if bytes.len() > LARGEST { return Err(Error::new(413, "Il file è troppo grande.")); }
     let v: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).map_err(|_| odd())?;
@@ -197,10 +201,11 @@ fn fill(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
     for t in tables(src)? { new.insert(t.name.clone(), json!(src.query_row(&format!("SELECT count(*) FROM \"{}\"", t.name), [], |r| r.get::<_, i64>(0))?)); }
     if run {
         for n in copies::covers_of(src)? { pics.put(&n, &n)?; }
-        let mine = catalog::rows(&app.db(), &format!("SELECT chiave, valore FROM impostazioni WHERE chiave NOT IN ({})", exchange::KEYS), &[])?;
+        let mine = catalog::rows(&app.db(), &format!("SELECT chiave, valore FROM impostazioni WHERE NOT {}", exchange::of_here()), &[])?;
         exchange::replace(app, src)?;
         // what the file does not say stays as it was chosen here
         for x in mine { app.db().execute("INSERT OR IGNORE INTO impostazioni (chiave, valore) VALUES (?, ?)", params![x["chiave"].as_str(), x["valore"].as_str()])?; }
+        readers::orphans(&app.db())?;
     }
     Ok(json!({ "aggiunti": new, "gia": 0, "errori": [] }))
 }
@@ -282,7 +287,8 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 if let Some(first) = owners.first() {
                     // it belongs to an item: it comes in with a new one, or to put an old one in something new
                     let on = match owners.iter().find(|o| o.0 == "libri") { Some(b) => b.2 || first.0 != "libri" && first.2, None => first.2 };
-                    if !on { continue; }
+                    // but what a person must not see is kept from them also when all is already here
+                    if !on && !t.name.starts_with("nascosti") { continue; }
                     // a code two things cannot share stays with the one that was here
                     for u in t.unique.iter().filter(|u| u.len() == 1) {
                         if !row[&u[0]].is_null() && tx.query_row(&format!("SELECT count(*) FROM \"{}\" WHERE \"{}\" = ?", t.name, u[0]), [sql(&row[&u[0]])], |r| r.get::<_, i64>(0))? > 0 { row[&u[0]] = Value::Null; }
@@ -290,7 +296,12 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 } else if t.id {
                     match twin(&tx, src, t, &row, old, &fresh) {
                         Ok(None) => {}
-                        Ok(Some(i)) => { map.entry(t.name.clone()).or_default().insert(old, (i, false)); here += (t.name == "libri") as i64; continue; }
+                        Ok(Some(i)) => {
+                            // what one of the two keeps out of the public page stays out
+                            for (of, k) in [("tag", "fuori_pagina"), ("libri", "non_pubblicare")] { if t.name == of && row[k] == 1 { tx.execute(&format!("UPDATE main.{of} SET {k} = 1 WHERE id = ?"), [i])?; } }
+                            // nor does an age the file knows and this library does not
+                            for (of, k) in [("lettori", "eta"), ("libri", "classificazione_eta")] { if t.name == of && !row[k].is_null() { tx.execute(&format!("UPDATE main.{of} SET {k} = coalesce({k}, ?) WHERE id = ?"), params![sql(&row[k]), i])?; } }
+                            map.entry(t.name.clone()).or_default().insert(old, (i, false)); here += (t.name == "libri") as i64; continue; }
                         // its codes are those of two items
                         Err(e) if e.status == 409 => { wrong.push(json!({ "titolo": row["titolo"], "errore": e.msg })); continue; }
                         Err(e) => return Err(e),
@@ -316,6 +327,15 @@ fn join(app: &App, src: &Connection, pics: &mut Pictures, run: bool) -> Res<Valu
                 }
             }
         }
+    }
+    // the tags of an item that was here do not come in, but from whom they kept it, and off the page, it stays
+    let on = |r: &Value| map.get("libri").and_then(|m| m.get(&r["libro_id"].as_i64()?)).filter(|x| !x.1).map(|x| x.0);
+    for r in catalog::rows(src, "SELECT n.lettore_id, j.libro_id FROM main.nascosti_tag n JOIN main.libri_tag j ON j.tag_id = n.tag_id", &[])? {
+        let Some((l, b)) = r["lettore_id"].as_i64().and_then(|l| map.get("lettori")?.get(&l)).zip(on(&r)) else { continue };
+        readers::Held { from: vec![l.0], out: false }.stay(&tx, b)?;
+    }
+    for r in catalog::rows(src, "SELECT j.libro_id FROM main.libri_tag j JOIN main.tag t ON t.id = j.tag_id WHERE t.fuori_pagina = 1", &[])? {
+        if let Some(b) = on(&r) { readers::Held { from: vec![], out: true }.stay(&tx, b)?; }
     }
     crate::places::mend(&tx)?;
     for (i, _) in map.get("libri").into_iter().flat_map(HashMap::values).filter(|x| x.1) { catalog::reindex(&tx, *i)?; }

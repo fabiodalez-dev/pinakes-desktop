@@ -1,14 +1,14 @@
 //! Languages: the native names Pinakes stores, and its aliases (CsvImportController::validateLanguage).
 use crate::text;
 
-pub const NATIVE: [&str; 26] = [
+pub const NATIVE: [&str; 27] = [
     "Italiano", "English", "Français", "Deutsch", "Español", "Português", "Русский", "中文", "日本語", "العربية",
     "Nederlands", "Svenska", "Norsk", "Dansk", "Suomi", "Polski", "Čeština", "Magyar", "Română", "Ελληνικά",
-    "Türkçe", "עברית", "हिन्दी", "한국어", "ไทย", "Latina",
+    "Türkçe", "עברית", "हिन्दी", "한국어", "ไทย", "Latina", "Català",
 ];
 
 /// native, ISO 639-1, Italian name, English name, ISO 639-2 codes the catalogues send
-const ALIASES: [(&str, &[&str]); 26] = [
+const ALIASES: [(&str, &[&str]); 27] = [
     ("Italiano", &["it", "italiano", "italian", "ita"]),
     ("English", &["en", "inglese", "english", "eng"]),
     ("Français", &["fr", "francese", "french", "fre", "fra"]),
@@ -35,6 +35,7 @@ const ALIASES: [(&str, &[&str]); 26] = [
     ("한국어", &["ko", "coreano", "korean", "kor"]),
     ("ไทย", &["th", "thai", "tha"]),
     ("Latina", &["la", "latino", "latin", "lat"]),
+    ("Català", &["ca", "catalano", "catalan", "cat", "valenciano"]),
 ];
 
 /// Comma-separated list to native names; unknown languages are kept in title case.

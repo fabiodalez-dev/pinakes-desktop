@@ -203,7 +203,7 @@ fn told(f: &Value, e: &mut Epub) -> Value {
 /// Highlights are kept by where they are and by what they say: when the words before them change, they are looked for nearby.
 fn follow(c: &Connection, id: i64, words: &HashMap<usize, Vec<char>>) -> Res<()> {
     const NEAR: usize = 20_000;
-    for m in rows(c, "SELECT id, punto, testo FROM segni WHERE digitale_id = ? AND tipo = 'evidenza'", &[Sql::Integer(id)])? {
+    for m in rows(c, "SELECT id, punto, testo FROM main.segni WHERE digitale_id = ? AND tipo = 'evidenza'", &[Sql::Integer(id)])? {
         let mut p: Value = serde_json::from_str(m["punto"].as_str().unwrap_or("")).unwrap_or_default();
         let (Some(now), Some(at)) = (p["parte"].as_u64().and_then(|n| words.get(&(n as usize))), p["da"].as_u64().map(|n| n as usize)) else { continue };
         let want: Vec<char> = m["testo"].as_str().unwrap_or("").chars().filter(|c| !reader::blank(*c)).collect();
@@ -213,7 +213,7 @@ fn follow(c: &Connection, id: i64, words: &HashMap<usize, Vec<char>>) -> Res<()>
         let Some(new) = (0..=NEAR).flat_map(|d| [at.checked_sub(d), Some(at + d)]).flatten().filter(|i| *i <= last).find(|i| is(*i)) else { continue };
         if new == at { continue; }
         p["da"] = json!(new); p["a"] = json!(new + want.len());
-        c.execute("UPDATE segni SET punto = ? WHERE id = ?", params![p.to_string(), m["id"].as_i64()])?;
+        c.execute("UPDATE main.segni SET punto = ? WHERE id = ?", params![p.to_string(), m["id"].as_i64()])?;
     }
     Ok(())
 }

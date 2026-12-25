@@ -601,12 +601,12 @@ test('a narrow window: a word without end wraps, nothing is lost', async ({ app,
 });
 
 // full-test 11.1 21.1-21.4, multilang-install-i18n: each language whole, no sentence of another in it
-test('21.1-21.4 five languages, none mixed', async ({ app, lib }) => {
-  test.setTimeout(90000);
+test('21.1-21.4 every language, none mixed', async ({ app, lib }) => {
+  test.setTimeout(150000);
   const { id } = await lib.api('POST', '/books', { titolo: 'Zzz', isbn13: '9780306406157', copie_totali: 2, review: 'Zzz', rating: 3 });
   await lib.api('POST', '/loans', { libro_id: id, persona: 'Zzz', data_prestito: '2026-01-01', data_scadenza: '2026-02-01' });
-  const LABEL = { en: ['Language', 'Condition'], fr: ['Langue', 'État'], de: ['Sprache', 'Zustand'], da: ['Sprog', 'Stand'] };
-  for (const l of ['fr', 'en', 'de', 'da']) {
+  const LABEL = { en: ['Language', 'Condition'], fr: ['Langue', 'État'], de: ['Sprache', 'Zustand'], da: ['Sprog', 'Stand'], es: ['Idioma', 'Estado'], ca: ['Llengua', 'Estat'] };
+  for (const l of ['fr', 'en', 'de', 'da', 'es', 'ca']) {
     await app.open('/impostazioni');
     await app.locator('[name=lingua]').selectOption(l); await app.locator('main form button.p').click();
     await expect(app.locator('html')).toHaveAttribute('lang', l);

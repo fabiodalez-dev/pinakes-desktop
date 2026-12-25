@@ -43,7 +43,7 @@ const HEADERS_MORE: [(&str, &[&str]); 2] = [
     ("is_desiderata", &["is_desiderata", "desiderata", "wanted", "wunschbuch", "recherché", "ønsket"]),
 ];
 /// Columns of a list kept at home, which Pinakes on the web does not read.
-const HOME: [(&str, &[&str]); 60] = [
+const HOME: [(&str, &[&str]); 61] = [
     ("titolo", &["album", "film", "opera", "titolo del libro", "book title", "name"]), ("autori", &["artista", "artisti", "artist", "regia", "regista", "director", "autore/i", "scrittore", "forfatter", "kunstner"]), ("editore", &["casa editrice", "etichetta", "label", "etichetta discografica", "forlag"]),
     ("isbn13", &["codice isbn", "isbn/ean", "ean/isbn", "codice a barre", "isbn code"]), ("anno_pubblicazione", &["anno di pubblicazione", "anno pubblicazione", "år"]), ("tipo_media", &["tipo", "supporto", "kind"]),
     ("stanza", &["stanza", "room", "pièce", "zimmer", "rum"]), ("scaffale", &["scaffale", "libreria", "posizione", "collocazione", "bookcase", "shelf", "location", "étagère", "regal", "reol"]), ("mensola", &["mensola", "ripiano", "tablette", "fach", "hylde"]),
@@ -53,7 +53,7 @@ const HOME: [(&str, &[&str]); 60] = [
     ("durata_minuti", &["durata_minuti", "durata", "duration"]), ("paese", &["paese", "country"]),
     ("date_started", &["date_started", "iniziato il", "date started"]), ("condition_lt", &["condition_lt", "condizioni", "condition"]), ("value", &["value", "valore"]),
     ("pagina_corrente", &["pagina_corrente"]), ("avanzamento_in", &["avanzamento_in"]),
-    ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]),
+    ("proprietario", &["proprietario", "di chi è", "owner"]), ("firmata", &["firmata", "autografata", "autografato", "signed"]), ("dedica", &["dedica", "inscription"]), ("non_prestare", &["non_prestare", "non prestare"]), ("non_pubblicare", &["non_pubblicare", "non pubblicare"]),
     ("sceneggiatore", &["sceneggiatore", "sceneggiatura", "scriptwriter", "scénariste"]), ("disegnatore", &["disegnatore", "disegni", "penciller", "penciler", "dessinateur"]), ("inchiostratore", &["inchiostratore", "chine", "inker", "encreur"]), ("letterista", &["letterista", "lettering", "letterer", "lettreur"]),
     ("piattaforma", &["piattaforma", "platform", "plateforme", "plattform"]), ("giocatori", &["giocatori", "players", "joueurs", "spieler", "spillere"]), ("personaggi", &["personaggi", "characters", "personnages", "figuren", "figurer"]), ("arco", &["arco", "arco narrativo", "story arc"]),
     ("classificazione_eta", &["classificazione_eta", "età consigliata", "età", "age"]), ("tag", &["tag", "i miei tag"]),
@@ -148,7 +148,7 @@ const FAMILIES: [(&str, &[&str]); 23] = [
     ("anno", &["anno_pubblicazione"]), ("lingua", &["lingua", "original_languages"]), ("edizione", &["edizione"]), ("pagine", &["numero_pagine"]), ("formato", &["formato", "tipo_media"]),
     ("prezzo", &["prezzo", "value"]), ("collana", &["collana", "numero_serie"]), ("dewey", &["classificazione_dewey"]),
     ("posizione", &["posizione_id"]), ("supporto", &["numero_catalogo", "tracce", "interpreti", "durata_minuti", "paese", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta"]), ("tag", &["tag"]), ("campi", &["campi"]),
-    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "pagina_corrente", "avanzamento_in", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare"]),
+    ("personali", &["stato_lettura", "rating", "date_read", "date_started", "pagina_corrente", "avanzamento_in", "review", "private_comment", "data_acquisizione", "from_where", "condition_lt", "preferito", "proprietario", "firmata", "dedica", "non_prestare", "non_pubblicare"]),
 ];
 
 impl Families {
@@ -237,7 +237,7 @@ pub fn csv_row(c: &Cells) -> Res<Row> {
     }
     for k in ["date_read", "date_started", "data_acquisizione"] { if let Some(d) = get(k).and_then(date) { r.book.insert(k.into(), json!(d)); } }
     if let Some(s) = get("stato_lettura").and_then(reading).or(r.book.contains_key("date_read").then_some("letto")) { r.book.insert("stato_lettura".into(), json!(s)); }
-    for k in ["preferito", "firmata", "non_prestare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
+    for k in ["preferito", "firmata", "non_prestare", "non_pubblicare"] { if get(k).is_some_and(yes) { r.book.insert(k.into(), json!(1)); } }
     if let Some(p) = catalog::price(get("value").unwrap_or("")).ok().flatten() { r.book.insert("value".into(), json!(p)); }
     let place = ["stanza", "scaffale", "mensola"].map(|k| text::collapse(get(k).unwrap_or("")));
     if place.iter().any(|s| !s.is_empty()) { r.shelf = Some(place); }
@@ -512,7 +512,7 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     if let Some(Value::Object(x)) = extra {
         let mut all = old.as_ref().and_then(|o| o["extra"].as_object().cloned()).unwrap_or_default();
         all.extend(x);
-        c.execute("UPDATE libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
+        c.execute("UPDATE main.libri SET extra = ? WHERE id = ?", params![Value::Object(all).to_string(), id])?;
     }
     if let Some(Loan { who, from, due, back }) = &r.loan {
         let same: i64 = c.query_row("SELECT count(*) FROM prestiti x LEFT JOIN persone pe ON pe.id = x.persona_id WHERE x.libro_id = ?1 AND (lower(x.persona) = lower(?2) OR pe.chiave = ?5) AND (?3 IS NULL OR x.data_prestito = ?4)", params![id, who, from, from, crate::people::key(who)], |r| r.get(0))?;
@@ -525,7 +525,11 @@ fn apply(c: &Connection, r: &Row, existing: Option<i64>, fam: &Families) -> Res<
     Ok(id)
 }
 
-type Line = (u64, Option<Vec<String>>);
+pub(crate) type Line = (u64, Option<Vec<String>>);
+/// The names of the columns, and the rows with their number in the file.
+pub(crate) type Table = (Vec<String>, Vec<Line>);
+/// Whether a word is the name this program gives to a column it reads.
+pub fn field(k: &str) -> bool { known(k) && header(k) == k }
 
 fn named(r: &[String]) -> bool {
     is_librarything(r) || r.iter().any(|h| ["titolo", "isbn13", "isbn10", "ean"].contains(&header(h).as_str()))
@@ -539,7 +543,7 @@ fn codes_only(rows: &[Line]) -> Option<Vec<String>> {
 }
 
 /// Excel and OpenDocument: the first sheet that looks like a list, wherever its header is.
-fn workbook(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
+fn workbook(bytes: &[u8], named: &dyn Fn(&[String]) -> bool) -> Res<Table> {
     use calamine::{Data, Reader};
     let bad = |_| Error::new(422, "Il foglio di calcolo non si apre: salvalo di nuovo come .xlsx o CSV.");
     let mut w = calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(bad)?;
@@ -564,8 +568,10 @@ fn workbook(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
     plain.ok_or_else(|| Error::new(422, "Nel file manca la colonna del titolo o dell'ISBN."))
 }
 
-fn table(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
-    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return workbook(bytes); }
+fn table(bytes: &[u8]) -> Res<Table> { table_with(bytes, &named) }
+/// `named` says whether a row is the one with the names of the columns.
+fn table_with(bytes: &[u8], named: &dyn Fn(&[String]) -> bool) -> Res<Table> {
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) { return workbook(bytes, named); }
     let src = decode(bytes);
     // one column has no separator to recognise: it must at least be a list of codes or titles
     let d = delimiter(&src);
@@ -585,8 +591,13 @@ fn table(bytes: &[u8]) -> Res<(Vec<String>, Vec<Line>)> {
 
 /// Reads a spreadsheet, a CSV or a TSV. With `run` false nothing is kept: the same code runs and is
 /// rolled back, so the preview says exactly what the import will do.
-pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Value> {
-    let (raw, lines) = table(bytes)?;
+pub fn import(c: &Connection, bytes: &[u8], fam: &Families, run: bool) -> Res<Value> { import_as(c, bytes, fam, run, "") }
+/// The same, for the columns of another program: `way` is the extension that says what they are.
+pub fn import_as(c: &Connection, bytes: &[u8], fam: &Families, run: bool, way: &str) -> Res<Value> {
+    let (raw, lines) = if way.is_empty() { table(bytes)? } else {
+        let w = crate::extensions::way(c, way)?;
+        crate::extensions::turn(&w, table_with(bytes, &|h| crate::extensions::reads(&w, h))?)?
+    };
     let raw: Vec<String> = raw.iter().map(|s| unescape_formula(s.trim()).to_string()).collect();
     let lt = is_librarything(&raw);
     let has_series = raw.iter().any(|h| h.eq_ignore_ascii_case("series"));
@@ -696,7 +707,7 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
     let full = r.q("formato") == "completo";
     let wanted = wanted || full;
     if wanted { head.push("is_desiderata"); }
-    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "pagina_corrente", "avanzamento_in", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto").chain(["tipo_acquisizione", "original_languages", "issn", "peso", "dimensioni"]).chain(catalog::DETAILS)); }
+    if full { head.extend(["luogo_pubblicazione", "tipo_supporto", "numero_catalogo", "paese", "durata_minuti", "interpreti", "tracce", "stanza", "scaffale", "mensola", "stato_lettura", "rating", "date_read", "review", "private_comment", "preferito", "data_acquisizione", "from_where", "date_started", "pagina_corrente", "avanzamento_in", "condition_lt", "value", "proprietario", "firmata", "dedica", "non_prestare", "non_pubblicare", "sceneggiatore", "disegnatore", "inchiostratore", "letterista", "piattaforma", "giocatori", "personaggi", "arco", "classificazione_eta", "tag", "raccolte", "altre_copie"].into_iter().filter(|k| *k != "tipo_supporto").chain(["tipo_acquisizione", "original_languages", "issn", "peso", "dimensioni"]).chain(catalog::DETAILS)); }
     let mut of: std::collections::HashMap<i64, String> = Default::default();
     // a kind made at home has a name that means something elsewhere, not a code
     let kinds: HashMap<String, String> = types::list(c)?.iter().filter(|t| t["di_serie"] == 0).map(|t| (cell(&t["codice"]), cell(&t["nome"]))).collect();
@@ -1011,26 +1022,30 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
     types::mend(c)?;
     // nor hold genres that stand under one another in a ring
     let lost = "id NOT IN (WITH RECURSIVE t(id) AS (SELECT id FROM generi WHERE parent_id IS NULL UNION SELECT g.id FROM generi g JOIN t ON g.parent_id = t.id) SELECT id FROM t)";
-    c.execute_batch(&format!("UPDATE OR IGNORE generi SET parent_id = NULL WHERE {lost}; DELETE FROM generi WHERE {lost};"))?;
+    c.execute_batch(&format!("UPDATE OR IGNORE main.generi SET parent_id = NULL WHERE {lost}; DELETE FROM main.generi WHERE {lost};"))?;
     crate::emeroteca::mend(c)?;
     crate::places::mend(c)
 }
 
 /// Puts `src` in place of the library in use, which is copied first. What belongs to this computer stays.
 pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
+    let _all = crate::readers::As::new(crate::readers::ALL);
     let mut c = app.db();
     let before = copies::make(app, &c, "ripristino")?;
-    let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE chiave IN ({KEYS})"), &[])?;
+    let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE {}", of_here()), &[])?;
     rusqlite::backup::Backup::new(src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
-    c.execute(&format!("DELETE FROM impostazioni WHERE chiave IN ({KEYS})"), [])?;
+    c.execute(&format!("DELETE FROM impostazioni WHERE {}", of_here()), [])?;
     for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
+    crate::readers::orphans(&c)?;
     let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
     Ok(json!({ "libri": n, "copia_precedente": before }))
 }
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'cartelle_seguite', 'calibre_programma', 'lettori_cartella', 'lettori_posta', 'lettori_accessi', 'posta_server', 'posta_porta', 'posta_utente', 'posta_password', 'posta_mittente', 'cartelle_lette', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'rete_porta', 'rete_password', 'rete_dispositivi', 'rete_file', 'cronometro'";
+pub const KEYS: &str = "'estensioni', 'cartelle_seguite', 'calibre_programma', 'lettori_cartella', 'lettori_posta', 'lettori_accessi', 'posta_server', 'posta_porta', 'posta_utente', 'posta_password', 'posta_mittente', 'cartelle_lette', 'rete_file', 'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi', 'jellyfin', 'mastodon'";
+/// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
+pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%' OR chiave LIKE 'mastodon@%')") }
 
 fn cover_file(app: &App, n: &str) -> Option<Vec<u8>> {
     std::fs::read(app.dir.join("copertine").join(Some(n).filter(|n| safe_name(n))?)).ok()

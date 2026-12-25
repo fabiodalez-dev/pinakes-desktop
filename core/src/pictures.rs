@@ -36,12 +36,14 @@ pub fn small(app: &App, name: &str) -> Option<Vec<u8>> {
 }
 
 /// A cover as large as it is on paper, with its measures.
-pub fn tiny(app: &App, name: &str) -> Option<(Vec<u8>, u32, u32)> {
+pub fn tiny(app: &App, name: &str) -> Option<(Vec<u8>, u32, u32)> { sized(app, name, 160) }
+/// No wider than this, always as a JPEG.
+pub fn sized(app: &App, name: &str, wide: u32) -> Option<(Vec<u8>, u32, u32)> {
     if !crate::exchange::safe_name(name) { return None; }
     let b = small(app, name).or_else(|| std::fs::read(app.dir.join("copertine").join(name)).ok())?;
     let _one = turn(std::io::Cursor::new(&b));
     let i = decode(std::io::Cursor::new(&b))?;
-    let i = if i.width() > 160 { i.resize(160, 480, image::imageops::FilterType::Triangle) } else { i };
+    let i = if i.width() > wide { i.resize(wide, wide * 3, image::imageops::FilterType::Triangle) } else { i };
     let (w, h) = (i.width(), i.height());
     Some((jpeg(i, 80)?, w, h))
 }

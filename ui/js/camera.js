@@ -11,13 +11,15 @@ async function light(from, w, h_, most) {
   canvas.getContext('2d').drawImage(from, 0, 0, canvas.width, canvas.height);
   return new Promise(ok => canvas.toBlob(ok, 'image/jpeg', .88));
 }
+/** A photograph no larger than `most`, and turned as it was taken. */
+export async function picture(f, most) {
+  try { const b = await createImageBitmap(f), pic = await light(b, b.width, b.height, most); b.close(); return pic; } catch { return f; /* as it is: the library says what is wrong with it */ }
+}
 /** Every code in some photographs, each once. */
 export async function inPhotos(files) {
   const all = [];
   for (const f of files) {
-    let pic = f;
-    try { const b = await createImageBitmap(f); pic = await light(b, b.width, b.height, 3200); b.close(); } catch { /* sent as it is: the library says what is wrong with it */ }
-    for (const c of (await upload('/scan?molti=1', pic)).codici) if (!all.includes(c)) all.push(c);
+    for (const c of (await upload('/scan?molti=1', await picture(f, 3200))).codici) if (!all.includes(c)) all.push(c);
   }
   return all;
 }

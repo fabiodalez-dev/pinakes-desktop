@@ -79,7 +79,7 @@ node tools/screenshots.js /tmp
 ### How changes are made here
 
 - For a defect: first a test that fails because of it, then the correction.
-- A new text of the interface is written in Italian in the code and translated in `ui/i18n/{en,fr,de,da}.json`. `e2e/i18n.test.mjs` fails when one is missing.
+- A new text of the interface is written in Italian in the code and translated in every file of `ui/i18n`. `e2e/i18n.test.mjs` fails when one is missing, `tools/translations.mjs` says which: see `docs/TRANSLATING.md`.
 - The look is that of Pinakes. New pages use the classes already in `ui/app.css`.
 - A new catalogue answer goes in `core/tests/fixtures`, so the tests never need the network.
 - Commits, release notes and documents are in English, in the first person singular, and signed by the owner only.
@@ -203,13 +203,22 @@ The other differences from the web are in [TEST-MATRIX.md](TEST-MATRIX.md), unde
 
 - **Files** (`digital.rs`, `ui/js/digital.js`, folder `digitali/`). A row of `digitali` for each file of an item. `collegato` is 0 for a file copied here, 1 for one that stays where it is, 2 for one that was linked on another computer and has to be found again; `originale` names the copy kept before a file was changed, or where a linked one still is. A file with DRM is recognised, said and never opened. The full copy holds the copied files unless `copia_digitali` is `no`; the weekly one never does; linked files are in none, and a restore tells how many are missing.
 - **Reading a file** (`markup.rs`, `ebook.rs`). Every archive goes through `Pack`, which counts entries, bytes and paths. `markup` never fails and never follows anything. CBR is not read: there is no free reader of RAR.
-- **The reader** (`reader.rs`, `ui/js/reader.js`). The page of a book goes in a frame with `sandbox="allow-same-origin"` and no scripts; what reaches it is only what `KEEP` lists, and the style only what a list of names lets through. PDF pages are drawn by `hayro`. Highlights and position are in `segni`; what is written in a book is also a note of the diary, marked with `da_file`, that a looker on the network does not see.
+- **The reader** (`reader.rs`, `ui/js/reader.js`). The page of a book goes in a frame with `sandbox="allow-same-origin"` and no scripts; what reaches it is only what `KEEP` lists, and the style only what a list of names lets through. PDF pages are drawn by `hayro`. Highlights and position are in `segni`; what is written in a book is also a note of the diary, marked with `da_file`, that a looker on the network does not see. Each person has their own place (`digitali_lettori`) and marks (`segni.lettore_id`); the columns in `digitali` are of who keeps the library.
 - **Audiobooks** (`audio.rs`, `ui/js/player.js`): sound goes by ranges, in the window through the scheme `libro`.
 - **From elsewhere**: `calibre.rs` reads the library of Calibre without writing in it; `followed.rs` looks at folders and never writes in them. The paths of this computer leave neither with a copy nor with an export.
 - **Changing a file** (`edit.rs`, `ui/js/edit.js`): only when asked, and with the first original kept beside. **Conversion** (`program.rs`) needs Calibre installed: its `ebook-convert` gets a copy, never a path chosen from outside.
-- **Readers** (`ereaders.rs`, `mail.rs`): by cable, or by mail with the server of the owner. **OPDS and Kobo** (`doors.rs`, `opds.rs`, `kobo.rs`): each device has its own access, revocable, told once; `lettori_accessi` keeps only fingerprints. They pass before the check on who is asking, in `home.rs`, and see only what `opds::HAS` and `kobo::wanted` give: **a new rule on who may see what must be added there too.**
+- **Readers** (`ereaders.rs`, `mail.rs`): by cable, or by mail with the server of the owner. **OPDS and Kobo** (`doors.rs`, `opds.rs`, `kobo.rs`): each device has its own access, revocable, told once; `lettori_accessi` keeps only fingerprints. An access can be of a person: then `doors::answer` runs with their eyes (`readers::As`), so what is kept from them is in no list, file or cover, and what a Kobo reports is their reading. Without a person it sees every item. They pass before the check on who is asking, in `home.rs`, and see only what `opds::HAS` and `kobo::wanted` give: **a new rule on who may see what must be added there too.**
 - **Whatever is written on a reader goes through `crate::anew`**, which never follows a link.
 - **News** (`news.rs`, `ui/js/news.js`, folder `notizie/`). Issues are EPUB with a negative number for the reader, in no copy and in no export; the sources are in both. Every letter is counted before it is copied (`Broom`), and what is thrown away counts too.
+
+## People of the house, sharing, extensions (library file 7)
+
+- **People of the house** (`readers.rs`). Each has a level: looks, lends, manages. What one person must not see is filtered by temporary views with the names of the tables, set by `see()` for the thread of the request: whoever reads needs nothing, whoever writes must name `main.<table>`. A new table with `libro_id` is filtered by itself; one that joins names to other things wants a line in `papers`. Settings of one person go through `readers::mine(c, key)`. At the computer nobody is limited.
+- **The network** (`home.rs`). `answer()` is the only door and the roles are decided there. An address that makes the computer call another machine (friends, Jellyfin, Mastodon, extensions) is closed to phones. `outside.rs` is the way to addresses chosen by the owner, which may be at home: with limits, and no redirect to another host.
+- **API** (`api.rs`). Off until turned on; the keys are kept as hashes, shown once, and act as somebody who is far away.
+- **Public page** (`site.rs`) and **the list on the phone** (`pocket.rs`) are files: a page in clear on the home network cannot run a service worker. The public page never touches a folder it did not make, and follows no links in it.
+- **Extensions** (`extensions.rs`, [EXTENSIONS.md](EXTENSIONS.md)) are descriptions, never programs. Everything is in the setting `estensioni`, which stays on this computer. A translation can come from one of them: escape `w.say()` as if it were written by a stranger, and use `w.file()` in the name of a file. The address of a cover carries `#solo=host,host`, and `scrape::walk` holds every redirect to it.
+- **Photograph of a shelf** (`spines.rs`). The words are read by Vision, on macOS only; elsewhere `eyes::ready()` says no and the page asks for the titles. Windows has an OCR of its own that I have not been able to try, so it is not there. The picture of the tests is drawn, not taken.
 
 ## Traps already met
 

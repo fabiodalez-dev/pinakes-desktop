@@ -81,4 +81,4 @@ function show(c) {
   });
 }
 /** Asks the library whether the timer is going: when the program opens, and after something else may have stopped it. */
-export const timer = async () => { if (!inside.looks) show((await get('/timer').catch(() => ({}))).cronometro); };
+export const timer = async () => { if (!inside.looks || inside.name) show((await get('/timer').catch(() => ({}))).cronometro); };

@@ -394,3 +394,67 @@ fn what_is_not_for_a_reader_is_not_there() {
     c.execute("UPDATE digitali SET protetto = 1 WHERE id = ?", [file]).unwrap();
     assert_eq!((h.page(&key, &format!("/opds/file/{file}")).0, h.page(&key, &format!("/opds/cover/{a}")).0), (404, 404));
 }
+
+#[test]
+fn a_reader_of_a_person_finds_what_they_may_see_and_keeps_their_place() {
+    let h = house(18652);
+    let (b, hidden) = (h.item("pinocchio.epub", Value::Null), h.item("dante.pdf", json!({ "titolo": "Da non dire", "autori": [{ "nome": "Autrice Nascosta" }], "collana": "Riservata" })));
+    h.item("fumetto.cbz", json!({ "titolo": "Per grandi", "classificazione_eta": "18+" }));
+    let leo = h.ask("POST", "/api/readers", json!({ "nome": "Leo", "eta": 10 }))["id"].clone();
+    h.ask("PUT", &format!("/api/books/{hidden}/hidden"), json!({ "lettori": [leo] }));
+    assert_eq!(h.raw("POST", "/api/ereaders/access", json!({ "nome": "x", "lettore": 999 })).0, 404);
+    let v = h.ask("POST", "/api/ereaders/access", json!({ "nome": "Tablet", "lettore": leo }));
+    let (his, a) = (v["chiave"].as_str().unwrap().to_string(), v["accessi"][0].clone());
+    // the page says whose it is, and not the code they are known by
+    assert!(a["persona"] == "Leo" && a.get("lettore").is_none() && a.get("chiave").is_none(), "{a}");
+    let (all, _) = h.key("Di tutti");
+    let mut seen = vec![];
+    for w in ["books", "recent", "authors", "series", "tags", "collections", "shelves", "books?q=dire", "books?q=grandi"] {
+        let (s, x) = h.page(&his, &format!("/opds/{w}"));
+        assert!(s == 200 && ["Da non dire", "Nascosta", "Riservata", "Per grandi"].iter().all(|n| !x.contains(n)), "{w}: {x}");
+        seen.push(h.page(&all, &format!("/opds/{w}")).1);
+    }
+    assert!(h.page(&his, "/opds/books").1.contains("Pinocchio"));
+    for n in ["Da non dire", "Nascosta", "Riservata", "Per grandi"] { assert!(seen.iter().any(|x| x.contains(n)), "{n}"); }
+    // nor by asking for it: the file and the cover are as those that do not exist
+    let x = h.page(&all, "/opds/books").1;
+    let links: Vec<String> = regex::Regex::new(r#"href="(/opds/(?:file|cover)[^"]+)""#).unwrap().captures_iter(&x).map(|m| m[1].replace("&amp;", "&")).collect();
+    assert!(links.len() >= 3, "{x}");
+    for u in &links {
+        let open = h.page(&his, "/opds/books").1.contains(&u.replace('&', "&amp;"));
+        assert_eq!((h.wire("GET", u, &basic(&all)).0, h.wire("GET", u, &basic(&his)).0), (200, if open { 200 } else { 404 }), "{u}");
+    }
+    // who sits at the computer does not change what a reader sees
+    h.ask("PUT", "/api/readers/now", json!({ "id": leo }));
+    assert!(h.page(&all, "/opds/books").1.contains("Da non dire"));
+    h.ask("PUT", "/api/readers/now", json!({ "id": null }));
+
+    // a Kobo of theirs: their books, their place
+    let second = h.ask("POST", "/api/books", json!({ "titolo": "Poi nascosto" }))["id"].clone();
+    h.ask("POST", "/api/digital", json!({ "libro_id": second, "percorso": fixture("pinocchio.epub") }));
+    let v = h.ask("POST", "/api/ereaders/access", json!({ "tipo": "kobo", "nome": "Kobo di Leo", "lettore": leo }));
+    let mut k = Kobo { h: &h, at: format!("/kobo/{}", v["chiave"].as_str().unwrap()), token: String::new() };
+    let l = k.sync();
+    let id = |t: &str| l.iter().map(|x| &x["NewEntitlement"]).find(|e| e["BookMetadata"]["Title"] == t).map(|e| e["BookEntitlement"]["Id"].as_str().unwrap().to_string());
+    assert_eq!(kinds(&l), ["NewEntitlement"; 2]);
+    let title = h.ask("GET", &format!("/api/books/{b}"), Value::Null)["titolo"].as_str().unwrap().to_string();
+    let (one, two) = (id(&title).unwrap(), id("Poi nascosto").unwrap());
+    let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let (s, _, v) = k.send("PUT", &format!("/v1/library/{one}/state"), json!({ "ReadingStates": [{ "LastModified": at, "CurrentBookmark": { "ProgressPercent": 40 }, "StatusInfo": { "Status": "Reading" } }] }));
+    assert_eq!(s, 200, "{v}");
+    let i = h.ask("GET", &format!("/api/books/{b}"), Value::Null);
+    assert!(i["stato_lettura"] == "da_leggere" && i["digitali"][0]["fatto"].is_null(), "{i}");
+    h.ask("PUT", "/api/readers/now", json!({ "id": leo }));
+    let i = h.ask("GET", &format!("/api/books/{b}"), Value::Null);
+    assert!(i["stato_lettura"] == "in_lettura" && i["digitali"][0]["fatto"] == 0.4, "{i}");
+    h.ask("PUT", "/api/readers/now", json!({ "id": null }));
+    // hidden later, it goes from the reader and cannot be asked for
+    h.ask("PUT", &format!("/api/books/{second}/hidden"), json!({ "lettori": [leo] }));
+    for p in [format!("/v1/library/{two}/metadata"), format!("/v1/library/{two}/state"), format!("/download/{two}/epub")] { assert_eq!(k.send("GET", &p, Value::Null).0, 404, "{p}"); }
+    let l = k.sync();
+    assert!(l.len() == 1 && l[0]["ChangedEntitlement"]["BookEntitlement"]["IsRemoved"] == true, "{l:?}");
+    // who no longer lives here has no reader here
+    h.ask("DELETE", &format!("/api/readers/{leo}"), Value::Null);
+    assert_eq!(h.ask("GET", "/api/ereaders", Value::Null)["accessi"].as_array().unwrap().len(), 1);
+    assert_eq!((h.page(&his, "/opds/books").0, h.page(&all, "/opds/books").0, k.send("GET", "/v1/library/sync", Value::Null).0), (401, 200, 404));
+}

@@ -84,7 +84,7 @@ pub fn route(app: &App, p: &[&str], r: &Req) -> Res<Reply> {
             // the cover of what the catalogue does not show is not there
             let there: bool = app.db().query_row(&format!("SELECT EXISTS (SELECT 1 FROM libri l WHERE l.id = ? AND l.deleted_at IS NULL AND {HAS})"), [num(id)?], |r| r.get(0))?;
             if !there { return Err(home::gone()); }
-            return Ok(app.handle(Req::new("GET", &format!("/api/covers/{}{}", num(id)?, if r.q("mini") == "1" { "?mini=1" } else { "" }), vec![])));
+            return Ok(app.handle_as(crate::readers::who(), Req::new("GET", &format!("/api/covers/{}{}", num(id)?, if r.q("mini") == "1" { "?mini=1" } else { "" }), vec![])));
         }
         ["file", id] => return give(app, num(id)?),
         ["search"] => return Ok(sheet("application/opensearchdescription+xml;charset=utf-8", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OpenSearchDescription xmlns=\"http://a9.com/-/spec/opensearch/1.1/\"><ShortName>Pinakes</ShortName><Description>Pinakes</Description><InputEncoding>UTF-8</InputEncoding><Url type=\"{BOOKS}\" template=\"/opds/books?q={{searchTerms}}\"/></OpenSearchDescription>"))),

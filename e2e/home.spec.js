@@ -180,7 +180,7 @@ test('the Discogs token: where to get it, and whether it is good', async ({ app 
 test('settings and the other languages', async ({ app }) => {
   await app.open('/impostazioni');
   await app.getByLabel('Token di Discogs').fill('abc'); await app.getByLabel('Nome della biblioteca').fill('Casa Rossi');
-  for (const [l, w] of [['de', 'Bibliothek'], ['fr', 'bibliothèque'], ['da', 'bibliotek'], ['en', 'library'], ['it', 'biblioteca']]) {
+  for (const [l, w] of [['de', 'Bibliothek'], ['fr', 'bibliothèque'], ['da', 'bibliotek'], ['es', 'biblioteca'], ['ca', 'biblioteca'], ['en', 'library'], ['it', 'biblioteca']]) {
     await app.locator('[name=lingua]').selectOption(l);
     await app.locator('form button.p').click();
     await expect(app.locator('html')).toHaveAttribute('lang', l);

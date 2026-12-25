@@ -110,7 +110,7 @@ pub fn scan(app: &App) -> Res<Value> {
         let c = app.db();
         c.execute("INSERT INTO seguiti (percorso, dimensione, modificato, impronta) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET dimensione = ?2, modificato = ?3, impronta = ?4, ignorato = 0", params![p, size, when, print])?;
         // somebody has corrected a linked file: it is still the same one
-        c.execute("UPDATE digitali SET impronta = ?, dimensione = ? WHERE collegato = 1 AND posto = ? AND impronta <> ?", params![print, size, p, print])?;
+        c.execute("UPDATE main.digitali SET impronta = ?, dimensione = ? WHERE collegato = 1 AND posto = ? AND impronta <> ?", params![print, size, p, print])?;
         read += 1;
     }
     let mut moved = 0;
@@ -125,7 +125,7 @@ pub fn scan(app: &App) -> Res<Value> {
             for new in rows(&c, "SELECT percorso FROM seguiti WHERE impronta = ? ORDER BY percorso", &[Sql::Text(x["impronta"].as_str().unwrap_or("").into())])? {
                 let new = new["percorso"].as_str().unwrap_or("");
                 if !seen.contains_key(new) || !ebook::kind(Path::new(new), new).is_ok_and(|n| n == k) { continue; }
-                c.execute("UPDATE digitali SET posto = ? WHERE id = ?", params![new, x["id"].as_i64()])?;
+                c.execute("UPDATE main.digitali SET posto = ? WHERE id = ?", params![new, x["id"].as_i64()])?;
                 moved += 1;
                 break;
             }
