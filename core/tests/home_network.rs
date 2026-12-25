@@ -322,6 +322,10 @@ fn how_somebody_reads_is_not_for_guests() {
     for (m, u) in [("GET", "/api/timer"), ("POST", "/api/timer"), ("POST", "/api/books/1/sessions"), ("PUT", "/api/sessions/1"), ("DELETE", "/api/sessions/1"), ("GET", "/api/stats/reading")] {
         assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
     }
+    // the colours of the library go to the phones; light or dark, and how large the text is, they know by themselves
+    ask(&app, "PUT", "/api/settings", json!({ "accento": "#1f5fc4", "tema": "scuro" }));
+    let s = p.get("/api/settings").1;
+    assert!(s["accento"] == "#1f5fc4" && s.get("tema").is_none(), "{s}");
     let m = invited(&app, 18541, true);
     assert_eq!(m.get(&format!("/api/books/{b}/diary")).1["sedute"][0]["pagine"], 20);
 }

@@ -79,6 +79,11 @@ test('a colour of accent is read whatever it is, in both themes', async ({ app, 
   await kept(app, lib, 'accento', '');
 });
 
+test('no size of text is left out of the choice', () => {
+  // `perl -pi -e 's/(font(?:-size)?:(?:italic )?(?:\d{3} )?)(\d+px|clamp\([^)]*\))/$1calc($2*var(--t))/g unless /\.senza/' ui/app.css` puts them right; the words on a cover follow the cover
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.css'), 'utf8');
+  expect(css.split('\n').filter(l => !l.includes('.senza') && /font(-size)?:(italic )?(\d{3} )?(\d+px|clamp)/.test(l))).toEqual([]);
+});
 test('text, covers and lists as large as one wants', async ({ app, lib }) => {
   await app.emulateMedia({ colorScheme: 'light' });
   const size = async (to, what, of) => { await app.open(to); return app.locator(what).first().evaluate((x, of) => of === 'text' ? parseFloat(getComputedStyle(x).fontSize) : x.getBoundingClientRect()[of], of); };
@@ -104,20 +109,21 @@ test('text, covers and lists as large as one wants', async ({ app, lib }) => {
 
 test('under a cover there is what one chose, and nothing at all when nothing is wanted', async ({ app, lib }) => {
   await app.open('/libri');
-  const one = app.locator('.volume', { hasText: 'Giallo' });
-  await expect(one).toContainText('Ada Neri');
-  await expect(one).toContainText('Letto');
+  // the words on a cover without a picture are part of the cover
+  const one = app.locator('.volume', { hasText: 'Giallo' }), below = () => one.locator('a > :not(.cop)').allTextContents();
+  await expect(one).toBeVisible();
+  expect((await below()).join(' ')).toMatch(/Giallo.*Ada Neri.*Letto/);
   await app.open('/impostazioni');
   const box = app.getByRole('group', { name: 'Sotto le copertine, oltre al titolo' });
   for (const c of ['Autore', 'Stato', 'Voto']) await box.getByRole('checkbox', { name: c }).uncheck();
   await box.getByRole('checkbox', { name: 'Pagine' }).check();
   await kept(app, lib, 'sotto_copertina', 'pagine');
   await app.open('/libri');
-  await expect(one).toHaveText(/^\s*Giallo\s*200 pagine/);
+  expect(await below()).toEqual(['Giallo', '200 pagine']);
   await app.open('/impostazioni');
   await box.getByRole('checkbox', { name: 'Pagine' }).uncheck();
   await kept(app, lib, 'sotto_copertina', 'nessuno');
   await app.open('/libri');
-  await expect(one.locator('a')).toHaveText('Giallo');
+  expect(await below()).toEqual(['Giallo']);
   await lib.api('PUT', '/settings', { sotto_copertina: '' });
 });
