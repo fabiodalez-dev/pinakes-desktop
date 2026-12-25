@@ -173,10 +173,6 @@ progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress
 .barre li{display:grid;grid-template-columns:minmax(90px,180px) minmax(0,1fr) 44px;gap:12px;align-items:center}
 .barre i{display:block;height:10px;border-radius:3px;background:var(--magenta);min-width:3px}
 .barre span:last-child{text-align:right;font-variant-numeric:tabular-nums}
-.mesi{display:grid;grid-template-columns:repeat(12,1fr);gap:8px;height:190px;align-items:end;font-size:12px;text-align:center;color:var(--muted)}
-.mesi div{display:flex;flex-direction:column;justify-content:flex-end;height:100%;gap:4px}
-.mesi i{background:var(--magenta);border-radius:3px 3px 0 0;display:block}
-.mesi b{color:var(--ink);font-weight:500}
 
 .trovato{display:grid;grid-template-columns:150px minmax(0,1fr);gap:28px;padding:24px;border-radius:18px;background:var(--nav);margin-top:20px}
 .avviso{padding:14px 18px;border-radius:12px;background:var(--soft);color:var(--ink);font-size:14px;margin:16px 0;max-width:none}
@@ -432,3 +428,14 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */
 .fuori #esp,.fuori #imp{display:none}
+/* the timer stays at the bottom of every page, and what else stands there makes room for it */
+#crono{position:fixed;z-index:50;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);padding:10px 12px 10px 20px;border:1px solid var(--line);border-radius:18px;background:var(--page);box-shadow:var(--over)}
+#crono a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:500;text-decoration:none}#crono b{font-weight:500;font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums;margin-right:6px}
+.conta main{padding-bottom:120px}.conta :is(.scelti,.cima){bottom:88px}.conta #toasts{bottom:96px}
+@media(max-width:600px){#crono{flex-wrap:wrap;justify-content:center;width:calc(100vw - 24px)}#crono a{flex:1 1 100%}.conta :is(.scelti,.cima){bottom:124px}.conta #toasts{bottom:132px}}
+#sedute>details>summary{min-height:44px;padding:12px 0;cursor:pointer;color:var(--ink);font-weight:500;border-top:1px solid var(--line)}
+#tempo{margin-top:14px;color:var(--text)}
+/* charts: the second series is striped too, so that they are told apart without colours */
+.grafico{margin:18px 0 0}.grafico svg{display:block;width:100%;max-width:760px;height:auto;overflow:visible}.grafico text{fill:var(--text);font-size:12px}.grafico :is(.n,.nome){fill:var(--ink)}.grafico text.in{fill:#fff;font-weight:600}.grafico line{stroke:var(--line)}
+.grafico :is(.s0,.riga){fill:var(--magenta)}.grafico .fondo{fill:var(--page)}.grafico rect.s1{stroke:var(--magenta)}
+.grafico figcaption{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;align-items:flex-start;margin-top:8px;max-width:760px;font-size:14px}.grafico summary{min-height:32px;cursor:pointer;color:var(--ink)}.grafico details{min-width:0;max-width:100%}.grafico details[open]{flex-basis:100%}.grafico tbody th{font-weight:500;color:var(--ink)}

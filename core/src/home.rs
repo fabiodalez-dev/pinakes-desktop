@@ -350,6 +350,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     if !shown(app, &p, r.q("v")) { return Reply::Json(404, json!({ "error": gone().msg })); }
     // the names of who has a book are not shown, so they cannot be searched for either
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
+    // how fast somebody reads is theirs to know
+    r.query.remove("ore");
     if p[0] == "archives" { r.query.insert("pubblici".into(), "1".into()); }
     match app.handle(r) {
         Reply::Json(s, mut v) => {
@@ -361,6 +363,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 ["publishers" | "collections", _] => { v.as_object_mut().map(|o| o.remove("note")); }
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
+                    v["sedute"] = json!([]);
+                    v.as_object_mut().map(|o| o.remove("tempo"));
                     if let Some(l) = v["appunti"].as_array_mut() { l.retain(|x| x["citazione"] == 1); }
                     if let Some(l) = v["foto"].as_array_mut() { l.retain(|x| x["prestito_id"].is_null()); }
                 }

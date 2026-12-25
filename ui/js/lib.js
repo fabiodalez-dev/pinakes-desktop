@@ -51,6 +51,14 @@ export async function save(path) {
   document.body.append(a); a.click(); a.remove();
   return true;
 }
+/** Saves a picture drawn by the page. Resolves to false when the person cancels. */
+export async function savePicture(blob, name) {
+  name = name.replace(/[^\p{L}\p{N} -]+/gu, '').trim().slice(0, 80) + '.png';
+  if (TAURI) return !!await TAURI.core.invoke('save_picture', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name) } }).catch(e => { throw new Error(t(String(e))); });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  return true;
+}
 const call = (what, a) => TAURI.core.invoke(what, a).catch(e => { throw e?.error ? new ApiError(500, e) : new Error(t(String(e))); });
 /** Whether this is the application, with its windows for files and folders, or the page the tests open. */
 export const native = !!TAURI;
@@ -64,6 +72,7 @@ const base = TAURI ? TAURI.core.convertFileSrc('', 'cover') : '/api/covers/';
 export const remoteCover = u => `${base}remote?url=${encodeURIComponent(u)}`;
 
 const P = {
+  orologio: 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 9v4l3 2M10 2h4',
   spunta: 'M4 6h9M4 12h6M4 18h6M13 16l3 3 5-7',
   casa: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', libri: 'M4 4h4v16H4zM8 4h4v16H8zM13.5 5l3.8-1 4 15.4-3.9 1z', piu: 'M12 5v14M5 12h14',
   cuore: 'M12 20.5 4.2 12.8a5 5 0 0 1 7.1-7l.7.7.7-.7a5 5 0 0 1 7.1 7z', mano: 'M4 8h13l-3-3M20 16H7l3 3', gente: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6.500 7-6.500s7 2.500 7 6.500M16 3.500a4 4 0 0 1 0 7M18 15c2.500.8 4 3 4 6',

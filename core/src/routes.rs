@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, catalog, collections, copies, db, dewey, diary, discogs, exchange, exemplars, isbn, items, labels, lang, media, pictures, reading, scan, scrape, services, tidy, tmdb, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -417,6 +417,11 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["books", id, "readings"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::reading(c, Some(id), None, &b))? }))) }
         ("PUT", ["readings", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::reading(c, None, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["readings", id]) => { let id = num(id)?; tx(app, |c| diary::forget_reading(c, id))?; ok(json!({})) }
+        ("POST", ["books", id, "sessions"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| reading::sitting(c, Some(id), None, &b))? }))) }
+        ("PUT", ["sessions", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| reading::sitting(c, None, Some(id), &b))?; ok(json!({})) }
+        ("DELETE", ["sessions", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "sedute", id))?; ok(json!({})) }
+        ("GET", ["timer"]) => ok(reading::timer(&app.db())?),
+        ("POST", ["timer"]) => { let b = r.json()?; ok(tx(app, |c| reading::turn(c, &b))?) }
         ("POST", ["books", id, "notes"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::note(c, Some(id), None, &b))? }))) }
         ("PUT", ["notes", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::note(c, None, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["notes", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "appunti", id))?; ok(json!({})) }
@@ -487,6 +492,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["stats"]) => {
             use chrono::Datelike;
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
+        }
+        ("GET", ["stats", "reading"]) => {
+            use chrono::Datelike;
+            ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
         ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)? })) },
         // ---- archives

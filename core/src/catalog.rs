@@ -10,14 +10,14 @@ enum Kind { Text, Int, Real, Bool, Date, Vote }
 use Kind::*;
 
 /// Columns a client may read and write directly.
-const FIELDS: [(&str, Kind); 57] = [
+const FIELDS: [(&str, Kind); 58] = [
     ("titolo", Text), ("sottotitolo", Text), ("isbn10", Text), ("isbn13", Text), ("ean", Text), ("issn", Text),
     ("anno_pubblicazione", Int), ("lingua", Text), ("original_languages", Text), ("edizione", Text), ("luogo_pubblicazione", Text),
     ("numero_pagine", Int), ("genere_id", Int), ("classificazione_dewey", Text), ("formato", Text), ("tipo_media", Text),
     ("collana_id", Int), ("numero_serie", Text), ("descrizione", Text), ("parole_chiave", Text), ("posizione_id", Int),
     ("posizione_progressiva", Int), ("copie_totali", Int), ("is_desiderata", Bool), ("prezzo", Real), ("value", Real),
     ("data_acquisizione", Date), ("from_where", Text), ("tipo_acquisizione", Text), ("condition_lt", Text), ("peso", Real),
-    ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int),
+    ("dimensioni", Text), ("stato_lettura", Text), ("date_started", Date), ("date_read", Date), ("pagina_corrente", Int), ("avanzamento_in", Text),
     ("rating", Vote), ("review", Text), ("private_comment", Text), ("preferito", Bool), ("durata_minuti", Int), ("interpreti", Text),
     ("sottotitoli", Text), ("classificazione_eta", Text), ("codice_regione", Text), ("tracce", Text), ("numero_catalogo", Text), ("paese", Text), ("copertina", Text), ("extra", Text), ("da_ricontrollare", Bool), ("proprietario", Text), ("firmata", Bool), ("dedica", Text), ("non_prestare", Bool),
     ("created_at", Text), ("updated_at", Text),
@@ -320,6 +320,19 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         }
     }
 
+    // another way to say where one is: the point stays the same when both can be counted
+    if let Some(u) = b.get("avanzamento_in").map(|v| v.as_str().unwrap_or("").to_string()) {
+        if !["pagine", "percento", "minuti"].contains(&u.as_str()) { return Err(bad("Valore non valido.", "avanzamento_in")); }
+        let all = |u: &str| match u { "percento" => Some(100), "minuti" => int(&b, "durata_minuti").or(was("durata_minuti")), _ => int(&b, "numero_pagine").or(was("numero_pagine")) }.filter(|n| *n > 0);
+        let had = old.as_ref().and_then(|o| o["avanzamento_in"].as_str()).unwrap_or("pagine");
+        if u != had && !b.contains_key("pagina_corrente") {
+            let at = was("pagina_corrente").zip(all(had)).zip(all(&u)).map(|((n, a), z)| (n as f64 * z as f64 / a as f64).round() as i64);
+            b.insert("pagina_corrente".into(), json!(at));
+        }
+    }
+    // what is heard or seen has no pages
+    if old.is_none() && !b.contains_key("avanzamento_in") && !b.contains_key("pagina_corrente") && ["audiolibro", "dvd"].contains(&b.get("tipo_media").and_then(|v| v.as_str()).unwrap_or("")) { b.insert("avanzamento_in".into(), json!("minuti")); }
+    let percent = b.get("avanzamento_in").or(old.as_ref().map(|o| &o["avanzamento_in"])).is_some_and(|u| *u == "percento");
     let zero = |v: Option<&Value>| v.is_some_and(|v| *v == 0 || v.as_str().is_some_and(|s| s.trim() == "0"));
     if zero(b.get("numero_pagine")) { b.insert("numero_pagine".into(), Value::Null); }
     let (mut cols, mut vals) = (vec![], vec![]);
@@ -331,6 +344,7 @@ pub fn save(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     }
     if let Some(v) = vals.iter().zip(&cols).find_map(|(v, k)| match (*k, v) {
         ("numero_pagine" | "pagina_corrente", Sql::Integer(n)) if *n < 0 => Some(*k),
+        ("pagina_corrente", Sql::Integer(n)) if percent && *n > 100 => Some(*k),
         ("durata_minuti", Sql::Integer(n)) if !(1..=65535).contains(n) => Some(*k),
         ("anno_pubblicazione", Sql::Integer(n)) if !(-9999..=9999).contains(n) => Some(*k),
         _ => None,
@@ -559,6 +573,12 @@ fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
     if r.q("senza_copertina") == "1" { w.push("l.copertina IS NULL".into()) }
     if r.q("senza_posizione") == "1" { w.push("l.posizione_id IS NULL AND l.is_desiderata = 0".into()) }
+    // read, heard or seen in so many hours, at the pace of who reads
+    if !r.q("ore").is_empty() {
+        let h = r.q("ore").replace(',', ".").parse::<f64>().ok().filter(|h| *h > 0.0 && *h <= 10_000.0).ok_or_else(|| bad("Valore non valido.", "ore"))?;
+        w.push(format!("{} <= ?", crate::reading::left()));
+        p.push(Sql::Real(h * 60.0 + 0.5));
+    }
     if r.query.contains_key("ids") {
         // An explicit selection with nothing valid in it selects nothing, never everything.
         let ids: Vec<String> = r.q("ids").split(',').filter_map(|s| s.trim().parse::<i64>().ok()).map(|i| i.to_string()).collect();

@@ -306,3 +306,22 @@ fn a_byte_now_and_then_does_not_hold_the_place() {
     };
     assert!(ended);
 }
+
+#[test]
+fn how_somebody_reads_is_not_for_guests() {
+    let (app, _dir) = library(18541);
+    ask(&app, "PUT", "/api/net", json!({ "accesa": true }));
+    if alone(&app) { return; }
+    let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Lungo", "numero_pagine": 900 }))["id"].clone();
+    ask(&app, "POST", &format!("/api/books/{b}/sessions"), json!({ "minuti": 40, "pagine": 20, "nota": "NASCOSTO" }));
+    let p = invited(&app, 18541, false);
+    let d = p.get(&format!("/api/books/{b}/diary")).1;
+    assert!(d["sedute"] == json!([]) && d.get("tempo").is_none(), "{d}");
+    // the hours it takes would tell the pace
+    assert_eq!(p.get("/api/books?ore=1").1["total"], 1);
+    for (m, u) in [("GET", "/api/timer"), ("POST", "/api/timer"), ("POST", "/api/books/1/sessions"), ("PUT", "/api/sessions/1"), ("DELETE", "/api/sessions/1"), ("GET", "/api/stats/reading")] {
+        assert_eq!(p.send(m, u, json!({})).0, 403, "{m} {u}");
+    }
+    let m = invited(&app, 18541, true);
+    assert_eq!(m.get(&format!("/api/books/{b}/diary")).1["sedute"][0]["pagine"], 20);
+}

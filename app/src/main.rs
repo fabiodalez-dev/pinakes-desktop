@@ -49,6 +49,30 @@ fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<Stri
     }
 }
 
+/// Writes a picture the page has drawn where the person chooses. Null when cancelled.
+#[tauri::command(async)]
+fn save_picture(app: tauri::AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("png".into()) };
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("png".into()); }
+    // the name comes in percent, because a header holds no accents; the window of the system asks where, and shows it
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(|s| percent_decode(s)).unwrap_or_default();
+    let name: String = name.chars().filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c)).take(90).collect();
+    let Some(dest) = app.dialog().file().set_file_name(if name.is_empty() { "pinakes.png" } else { &name }).add_filter("PNG", &["png"]).blocking_save_file() else { return Ok(None) };
+    let dest = dest.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    Ok(Some(dest.display().to_string()))
+}
+fn percent_decode(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match (b[i], s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(n)) => { out.push(n); i += 3; }
+            (n, _) => { out.push(n); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Writes the whole library where the person chooses, straight to the disk. Null when cancelled.
 #[tauri::command(async)]
 fn backup(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<String>, Value> {
@@ -147,7 +171,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, backup, restore, choose_folder, open_folder, open_link, open_file])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_link, open_file])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }
@@ -265,6 +289,13 @@ mod tests {
         let got = picture(&lib, &format!("cover://localhost/{id}?v=1").parse().unwrap());
         assert!(got.status() == 200 && got.headers()["cache-control"].to_str().unwrap().contains("immutable") && !got.body().is_empty());
         assert_eq!(picture(&lib, &"cover://localhost/999".parse().unwrap()).status(), 404);
+    }
+
+    #[test]
+    fn the_name_of_a_picture_keeps_its_accents() {
+        assert_eq!(percent_decode("Generi%20negli%20anni%2C%20%C3%A8.png"), "Generi negli anni, è.png");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz%E0"), "%zz\u{fffd}");
     }
 
     #[test]

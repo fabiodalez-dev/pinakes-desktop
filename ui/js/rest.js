@@ -2,7 +2,8 @@ import { showError, $, $$, api, ask, backup, by, checkbox, chooseFolder, count, 
 import { homeBox } from './home.js';
 import { go, render, restart } from './app.js';
 import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
-import { complete, exportDialog, labelDialog, shelfDialog, shelfGrid } from './books.js';
+import { bars, dots, wireCharts } from './charts.js';
+import { complete, exportDialog, labelDialog, length, shelfDialog, shelfGrid } from './books.js';
 import { copyChoice } from './exemplars.js';
 import { loanPhotos, photoField, sendPhotos, suggestCondition } from './diary.js';
 
@@ -168,10 +169,29 @@ export async function oneShelf(el, m) {
 }
 
 // ---- figures ---------------------------------------------------------------
+const monthName = (i, month) => new Date(2024, i, 15).toLocaleDateString(locale, { month });
+/** The months and the weeks of a year, and how one reads. */
+function yearCharts(f, y) {
+  const at = k => Array.from({ length: 12 }, (_, i) => f.storia.find(m => m.mese === `${y}-${String(i + 1).padStart(2, '0')}`)?.[k] ?? 0), W = f.settimane, R = f.ritmo, end = Math.max(0, ...W.map(w => w.n));
+  const unit = W.some(w => w.pagine) ? 'pagine' : 'minuti', weeks = Array.from({ length: Math.max(end, 8) }, (_, i) => W.find(w => w.n === i + 1));
+  const facts = [[R.mie && count(R.mie), t('pagine l’ora')], [R.giorni && R.pagine && count(Math.round(R.pagine / R.giorni)), t('pagine al giorno, quando leggi')], [R.minuti && length(R.minuti), t('di lettura')], [R.giorni && count(R.giorni), t('giorni con una sessione')], [R.giorni_libro && count(R.giorni_libro), t('giorni per finirne uno')]].filter(x => x[0]);
+  return h`${bars(t('Finiti e lasciati nel {y}, mese per mese', { y }), t('Mese'), Array.from({ length: 12 }, (_, i) => monthName(i, 'short')), [[t('Finiti'), at('finiti')], [t('Lasciati'), at('lasciati')]], Array.from({ length: 12 }, (_, i) => monthName(i, 'long')))}
+    ${facts.length ? h`<h3 class="sez" id="ritmo">${t('Il tuo ritmo')}</h3><br><ul class="cifre">${facts.map(([n, l]) => h`<li><b>${n}</b>${l}</li>`)}</ul>` : ''}
+    ${W.length ? h`<h3 class="sez">${unit === 'pagine' ? t('Pagine per settimana') : t('Minuti per settimana')}</h3>` : ''}${W.length ? bars(unit === 'pagine' ? t('Pagine lette nel {y}, settimana per settimana', { y }) : t('Minuti di lettura nel {y}, settimana per settimana', { y }), t('Settimana'), weeks.map((_, i) => i + 1), [[unit === 'pagine' ? t('Pagine') : t('Minuti'), weeks.map(w => w?.[unit] ?? 0)]], weeks.map((w, i) => w ? t('settimana {n}, dal {d}', { n: i + 1, d: day(w.dal) }) : t('settimana {n}', { n: i + 1 }))) : h`<p class="nota" style="margin-top:18px">${t('Le pagine per settimana e il tuo ritmo arrivano dalle sessioni che segni nella pagina di un titolo.')}</p>`}`;
+}
+/** All the years: which months, which authors, which genres. The drawing holds the last years, the figures of the others are in the list by year. */
+function longCharts(f) {
+  const all = [...new Set(f.storia.map(x => x.mese.slice(0, 4)))], years = all.slice(innerWidth < 500 ? -5 : -12);
+  if (!all.length) return '';
+  const letters = Array.from({ length: 12 }, (_, i) => monthName(i, innerWidth < 700 ? 'narrow' : 'short')), names = Array.from({ length: 12 }, (_, i) => monthName(i, 'long'));
+  const over = (name, first, l) => { const r = l.map(x => [x.nome, years.map(y => x.anni[y] ?? 0)]).filter(x => x[1].some(Boolean)); return r.length ? h`<section class="sez"><h2>${name}</h2>${dots(name, first, years, r)}</section>` : ''; };
+  return h`<div id="storia"><section class="sez"><h2>${t('Finiti, anno per anno')}</h2>${dots(t('Finiti, anno per anno'), t('Anno'), letters, [...years].reverse().map(y => [y, names.map((_, i) => f.storia.find(x => x.mese === `${y}-${String(i + 1).padStart(2, '0')}`)?.finiti ?? 0)]), names)}</section>
+    ${over(t('Autori negli anni'), t('Autore'), f.autori)}${over(t('Generi negli anni'), t('Genere'), f.generi)}</div>`;
+}
 export async function stats(el, _m, q) {
-  const y = +(q.get('anno') || today().slice(0, 4)), s = await get('/stats', { anno: y }), T = s.totali;
+  const y = +(q.get('anno') || today().slice(0, 4)), [s, f] = await Promise.all([get('/stats', { anno: y }), get('/stats/reading', { anno: y })]), T = s.totali;
   const bars = (l, link) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.map(x => h`<li><span>${link ? h`<a class="link" href="#/libri?autore=${x.id}">${x.nome}</a>` : x.nome}</span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
-  const month = Array.from({ length: 12 }, (_, i) => s.letti_mese.find(m => +m.mese === i + 1)?.n ?? 0), top = Math.max(1, ...month), read = month.reduce((a, b) => a + b, 0);
+  const read = s.letti_mese.reduce((a, m) => a + m.n, 0);
   const goal = s.obiettivo, now = today(), left = goal - read;
   // how many a month are still needed, while the year lasts
   const months = +now.slice(0, 4) === y ? 13 - +now.slice(5, 7) : 0;
@@ -179,11 +199,12 @@ export async function stats(el, _m, q) {
   put(el, h`<div class="testa"><h1>${t('Statistiche')}</h1></div>
     <ul class="cifre"><li><b>${count(T.libri)}</b>${t('titoli')}</li><li><b>${count(T.copie)}</b>${t('copie')}</li><li><b>${count(T.letti)}</b>${t('letti')}</li><li><b>${count(T.pagine_lette)}</b>${t('pagine lette')}</li>${T.voto ? h`<li><b>${money(T.voto)}</b>${t('voto medio')}</li>` : ''}${T.valore ? h`<li><b>${money(T.valore)}</b>${t('valore stimato')}</li>` : ''}</ul>
     <section><div class="testa"><h2>${t('Letti nel {n}: {m}', { n: y, m: count(read) })}</h2><div class="azioni"><a class="b ico" href="#/statistiche?anno=${y - 1}" aria-label="${y - 1}">${icon('su')}</a><a class="b ico" href="#/statistiche?anno=${y + 1}" aria-label="${y + 1}">${icon('giu')}</a></div></div>
-      <div class="mesi">${month.map((n, i) => h`<div><b>${n || ''}</b><i style="height:${n / top * 75}%"></i>${new Date(2024, i, 15).toLocaleDateString(locale, { month: 'short' })}</div>`)}</div></section>
+      ${yearCharts(f, y)}</section>
     <section class="sez" id="anno"><div class="testa"><h2>${goal ? t('Obiettivo {y}: {n} su {m}', { y, n: count(read), m: count(goal) }) : t('Obiettivo dell’anno')}</h2><button type="button" class="b" id="meta">${goal ? t('Cambia l’obiettivo') : t('Scegli un obiettivo')}</button></div>
       ${goal ? h`<progress max="${goal}" value="${Math.min(read, goal)}" aria-label="${t('Avanzamento')}"></progress><p>${pace}</p>` : h`<p>${t('Quanti ne vuoi leggere? Tengo il conto io, riletture comprese.')}</p>`}
       ${s.diario.length ? h`<ul class="righe">${s.diario.map(r => h`<li><a href="#/libro/${r.id}">${cover({ ...r, autori: [] }, true)}</a><div><a href="#/libro/${r.id}"><b>${r.titolo}</b></a> ${rating(r.voto)}<br><small>${[r.autore, day(r.fine)].filter(Boolean).join(' · ')}</small>${r.nota ? h`<p class="testo">${r.nota}</p>` : ''}</div></li>`)}</ul>` : ''}</section>
-    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: t(MEDIA[x.nome]) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>`);
+    <div class="duecol sez"><section><h2>${t('Generi')}</h2><br>${s.generi.length ? bars(s.generi) : h`<p>${t('Assegna un genere ai libri per vederli qui.')}</p>`}</section><section><h2>${t('Autori più presenti')}</h2><br>${bars(s.autori, true)}</section><section><h2>${t('Che cosa c’è')}</h2><br>${bars(s.tipi.map(x => ({ ...x, nome: t(MEDIA[x.nome]) })))}</section><section><h2>${t('Lingue')}</h2><br>${bars(s.lingue)}</section>${s.letti_anno.length > 1 ? h`<section><h2>${t('Letti per anno')}</h2><br>${bars(s.letti_anno.map(x => ({ nome: x.anno, n: x.n })))}</section>` : ''}</div>${longCharts(f)}`);
+  wireCharts(el);
   $('#meta', el).onclick = async () => { if (await ask({ title: t('Obiettivo {y}', { y }), body: field('n', t('Quanti in un anno'), goal || 12, { type: 'number', attrs: 'min="0" max="9999"', help: t('Zero lo toglie.') }), submit: v => api('PUT', `/goal/${y}`, { n: +v.n || 0 }) })) { toast(t('Salvato.')); render(); } };
 }
 

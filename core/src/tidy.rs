@@ -95,6 +95,8 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
             "proprietario", "dedica", "durata_minuti", "interpreti", "sottotitoli", "classificazione_eta", "codice_regione", "tracce", "numero_catalogo", "paese", "autori", "editori"] {
             if !has(&set, k) && !empty(&o[k]) { set.insert(k.into(), o[k].clone()); }
         }
+        // a page or a percentage: the number goes with what it counts
+        if mine["pagina_corrente"].is_null() && set.get("pagina_corrente") == Some(&o["pagina_corrente"]) && !set.contains_key("avanzamento_in") { set.insert("avanzamento_in".into(), o["avanzamento_in"].clone()); }
         for (k, v) in o["identificatori"].as_object().into_iter().flatten() {
             if mine["identificatori"][k].is_null() && set.get("identificatori").is_none_or(|s| s[k].is_null()) { set.entry("identificatori").or_insert(json!({}))[k] = v.clone(); }
         }
@@ -105,7 +107,7 @@ pub fn merge(c: &Connection, keep: i64, others: &[i64], copies: Option<i64>) -> 
     let owned = all().any(|b| b["is_desiderata"] == 0);
     for o in &others {
         let id = o["id"].as_i64();
-        for t in ["prestiti", "letture", "appunti", "foto"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
+        for t in ["prestiti", "letture", "sedute", "appunti", "foto"] { c.execute(&format!("UPDATE {t} SET libro_id = ? WHERE libro_id = ?"), params![keep, id])?; }
         // the votes are of the film: they follow it only when both are the same one
         if mine["identificatori"]["imdb"].is_null() || mine["identificatori"]["imdb"] == o["identificatori"]["imdb"] {
             c.execute("UPDATE OR IGNORE valutazioni SET libro_id = ? WHERE libro_id = ?", params![keep, id])?;

@@ -29,6 +29,7 @@ mod discogs;
 pub mod tmdb;
 pub mod tidy;
 pub mod diary;
+pub mod reading;
 
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, MutexGuard}};
