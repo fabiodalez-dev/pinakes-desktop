@@ -927,7 +927,7 @@ pub fn entity_delete(c: &Connection, kind: &str, id: i64) -> Res<()> {
     if live > 0 && kind != "series" {
         return Err(Error::new(409, "Ci sono libri collegati: spostali o unisci questa voce a un'altra.").with(json!({ "libri": live })));
     }
-    if crate::emeroteca::used(c, kind, id)? > 0 { return Err(Error::new(409, "Nell’emeroteca c’è qualcosa di collegato: spostalo o unisci questa voce a un’altra.")); }
+    if crate::emeroteca::used(c, kind, id)? > 0 { return Err(Error::new(409, "Voce collegata a testate o articoli dell’emeroteca: rimuovi i collegamenti o uniscila a un’altra.")); }
     if kind == "genres" && c.query_row("SELECT count(*) FROM generi WHERE parent_id = ?", [id], |r| r.get::<_, i64>(0))? > 0 {
         return Err(Error::new(409, "Il genere contiene sottogeneri: elimina o sposta prima quelli."));
     }

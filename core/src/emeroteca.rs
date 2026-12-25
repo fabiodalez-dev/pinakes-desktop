@@ -102,7 +102,7 @@ fn value(c: &Connection, k: &Kind, id: Option<i64>, name: &str, is: &Is, v: &Val
         Up => {
             let n: i64 = s.parse().map_err(|_| no())?;
             one(c, &format!("SELECT id FROM {} WHERE id = ?", k.table), &[int(n)])?.ok_or_else(no)?;
-            if id.is_some_and(|i| follows(c, name, n, i).unwrap_or(true)) { return Err(bad("Una testata non può venire da sé stessa.", name)); }
+            if id.is_some_and(|i| follows(c, name, n, i).unwrap_or(true)) { return Err(bad("Una testata non può essere collegata a sé stessa.", name)); }
             int(n)
         }
         Issn => Sql::Text(issn(&s).ok_or_else(|| bad("Codice ISSN non valido.", name))?),
@@ -143,7 +143,7 @@ fn put(c: &Connection, k: &Kind, id: Option<i64>, b: &Value, more: &[(&'static s
         None => c.execute(&format!("INSERT INTO {} ({}) VALUES ({})", k.table, cols.join(", "), vec!["?"; cols.len()].join(", ")), params_from_iter(&vals)),
     };
     match r {
-        Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => return Err(if k.table == YEAR.table { Error::new(409, "Questa annata c’è già.").with(json!({ "field": "anno" })) } else { Error::new(409, "Questo numero c’è già nella stessa annata.").with(json!({ "field": "numero" })) }),
+        Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => return Err(if k.table == YEAR.table { Error::new(409, "Annata già presente.").with(json!({ "field": "anno" })) } else { Error::new(409, "Numero già presente nella stessa annata.").with(json!({ "field": "numero" })) }),
         r => r?,
     };
     Ok(id.unwrap_or_else(|| c.last_insert_rowid()))
@@ -302,7 +302,7 @@ pub(crate) fn save_masthead(c: &Connection, id: Option<i64>, b: &Value) -> Res<i
     if v["anno_fine"].as_i64().is_some_and(|z| v["anno_inizio"].as_i64().is_some_and(|a| z < a)) { return Err(bad("L’anno di fine non può precedere quello di inizio.", "anno_fine")); }
     for k in ["issn", "e_issn"] {
         let Some(i) = v[k].as_str() else { continue };
-        if let Some(x) = rows(c, "SELECT id, titolo FROM emeroteca_testate WHERE (issn = ?1 OR e_issn = ?1) AND id <> ?2", &[txt(i), int(id)])?.pop() { return Err(Error::new(409, "Hai già una testata con questo ISSN.").with(json!({ "field": k, "id": x["id"], "titolo": x["titolo"] }))); }
+        if let Some(x) = rows(c, "SELECT id, titolo FROM emeroteca_testate WHERE (issn = ?1 OR e_issn = ?1) AND id <> ?2", &[txt(i), int(id)])?.pop() { return Err(Error::new(409, "Esiste già una testata con questo ISSN.").with(json!({ "field": k, "id": x["id"], "titolo": x["titolo"] }))); }
     }
     if let Some(l) = b["editori"].as_array() {
         c.execute("DELETE FROM emeroteca_testate_editori WHERE testata_id = ?", [id])?;
@@ -420,7 +420,7 @@ pub(crate) fn save_issue(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64>
     if let Some(code) = v["codice"].as_str().filter(|x| old.as_ref().is_none_or(|o| o["codice"] != **x)) {
         let m = row(c, &MASTHEAD, t)?;
         if m["codice_base"] == code || m["issn"].as_str().is_some_and(|i| ean_of(i) == code) { return Err(bad("Questo codice è della testata, uguale su tutti i numeri: aggiungi le 2 o 5 cifre accanto.", "codice")); }
-        if let Some(x) = one(c, "SELECT id FROM emeroteca_fascicoli WHERE codice = ? AND id <> ?", &[txt(code), int(id)])? { return Err(Error::new(409, "Hai già un fascicolo con questo codice.").with(json!({ "field": "codice", "id": x }))); }
+        if let Some(x) = one(c, "SELECT id FROM emeroteca_fascicoli WHERE codice = ? AND id <> ?", &[txt(code), int(id)])? { return Err(Error::new(409, "Esiste già un fascicolo con questo codice.").with(json!({ "field": "codice", "id": x }))); }
     }
     let was = old.as_ref().and_then(|o| o["stato"].as_str()).unwrap_or("");
     follow(c, id, was)?;
@@ -502,7 +502,7 @@ fn generate(c: &Connection, id: i64, b: &Value) -> Res<Value> {
     let (from, many) = (of("da", 0)?.unwrap_or(1), of("quanti", 1)?);
     let days = calendar(m["periodicita"].as_str().unwrap_or(""), y, first);
     let many = many.map_or(days.len(), |n| n as usize);
-    if many == 0 { return Err(bad("Scrivi quanti numeri creare: la periodicità di questa testata non lo dice.", "quanti")); }
+    if many == 0 { return Err(bad("Indica quanti numeri creare: la periodicità della testata non è definita.", "quanti")); }
     if many > MANY { return Err(bad("Si possono creare al massimo 400 numeri alla volta.", "quanti")); }
     let to = if said(&b["stato"]).is_empty() { "atteso".into() } else { said(&b["stato"]) };
     if !["atteso", "posseduto", "mancante"].contains(&to.as_str()) { return Err(bad("Valore non valido.", "stato")); }

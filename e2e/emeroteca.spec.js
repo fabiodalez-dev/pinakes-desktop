@@ -11,7 +11,7 @@ let m, five; // the masthead, and its fifth number
 test('a masthead is written, and the numbers of a year are prepared from its frequency', async ({ app, lib }) => {
   await app.open('/');
   await app.locator('#side').getByRole('link', { name: /^Emeroteca/ }).click();
-  await expect(app.locator('.vuoto')).toContainText('Nessuna rivista, per ora');
+  await expect(app.locator('.vuoto')).toContainText('Nessuna testata');
   await app.locator('.vuoto').getByRole('link', { name: 'Nuova testata' }).click();
   await field(app, 'titolo').fill('La Lanterna');
   await field(app, 'issn').fill('1234-5678');
@@ -32,7 +32,7 @@ test('a masthead is written, and the numbers of a year are prepared from its fre
   await expect(app.locator('aside')).toContainText('Edizioni del Molo, Porto Franco');
   await app.getByRole('button', { name: 'Prepara i numeri attesi' }).click();
   await dialog(app).locator('[name=anno]').fill('2020');
-  await expect(app.locator('#prova')).toContainText('Creo 12 numeri, dal 1 al 12.');
+  await expect(app.locator('#prova')).toContainText('Numeri da creare: 12, dal 1 al 12.');
   expect((await lib.api('GET', `/periodicals/issues?testata=${m}`)).total).toBe(0);
   await dialog(app).getByRole('button', { name: 'Prepara' }).click();
   await expect(app.locator('.numeri button')).toHaveCount(12);
@@ -71,7 +71,7 @@ test('the list of what is missing says as many as the masthead, and can be worke
   await expect(app.locator('aside')).toContainText('Reclamato il');
   await app.locator('#arrivato').click();
   await expect(app.locator('#arrivato')).toHaveCount(0);
-  await expect(app.locator('.stato')).toHaveText('Ce l’ho');
+  await expect(app.locator('.stato')).toHaveText('Posseduto');
 });
 
 test('an issue has its own page: cover, data, PDF, and the next one', async ({ app }) => {
