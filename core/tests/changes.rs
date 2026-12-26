@@ -104,3 +104,19 @@ fn what_is_in_the_bin_is_left_alone() {
     l.del(&format!("/api/books/{id}"));
     assert_eq!(replace(&l, json!({ "campo": "titolo", "cerca": "Buttato", "metti": "Y" }))["cambiati"], json!([]));
 }
+#[test]
+fn a_field_made_at_home_can_be_chosen_if_it_holds_words() {
+    let l = lib();
+    let of = |n: &str, k: &str| l.post("/api/fields", json!({ "nome": n, "tipo": k }))["id"].as_i64().unwrap().to_string();
+    let (words, number) = (of("Bottega", "testo"), of("Spessore", "numero"));
+    let a = l.book(json!({ "titolo": "A", "personaggi": "Ada, Bice", "campi": { &words: "Rossi, Roma", &number: 12 } }));
+    let b = l.book(json!({ "titolo": "B", "campi": { &words: "Rossi, Milano" } }));
+    let v = replace(&l, json!({ "campo": format!("campo_{words}"), "cerca": "Rossi", "metti": "Verdi", "prova": 1 }));
+    assert_eq!(v["cambiati"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(text(&l, a, "campi")[&words], "Rossi, Roma");
+    replace(&l, json!({ "campo": format!("campo_{words}"), "cerca": "Rossi", "metti": "Verdi", "ids": [a] }));
+    assert_eq!((&text(&l, a, "campi")[&words], &text(&l, a, "campi")[&number], &text(&l, b, "campi")[&words]), (&json!("Verdi, Roma"), &json!(12), &json!("Rossi, Milano")));
+    replace(&l, json!({ "campo": "personaggi", "cerca": "Bice", "metti": "Bea" }));
+    assert_eq!(text(&l, a, "personaggi"), "Ada, Bea");
+    for k in [format!("campo_{number}"), "campo_999".into(), "campo_1; DROP".into()] { assert_eq!(l.call("POST", "/api/books/replace", json!({ "campo": k, "cerca": "1", "metti": "2" })).0, 422, "{k}"); }
+}

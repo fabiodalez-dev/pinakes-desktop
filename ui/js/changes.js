@@ -8,6 +8,7 @@ const label = k => ({
   paese: t('Paese'), isbn13: 'ISBN-13', isbn10: 'ISBN-10', ean: 'EAN', classificazione_dewey: 'Dewey', classificazione_eta: t('Età consigliata'), prezzo: t('Prezzo'), parole_chiave: t('Parole chiave'), interpreti: t('Interpreti'), tracce: t('Tracce'),
   descrizione: t('Descrizione'), identificatori: t('Su altri siti'), copertina_url: t('Copertina'), sottotitoli: t('Sottotitoli'), dimensioni: t('Dimensioni'), from_where: t('Provenienza'), condition_lt: t('Condizioni'), proprietario: t('Di chi è'),
   biografia: t('Biografia'), data_nascita: t('Nascita'), data_morte: t('Morte'), nazionalita: t('Nazionalità'), sito_web: t('Sito web'), ritratto_url: t('Ritratto'), dedica: t('Dedica'), review: t('Recensione'), private_comment: t('Note'),
+  personaggi: t('Personaggi'), arco: t('Arco narrativo'), piattaforma: t('Piattaforma'), giocatori: t('Giocatori'),
 })[k];
 
 const empty = v => v == null || v === '' || (typeof v === 'object' && !Object.keys(v).length);
@@ -42,14 +43,15 @@ export async function compareDialog(b) {
   });
 }
 
-const FREE = ['titolo', 'sottotitolo', 'descrizione', 'parole_chiave', 'edizione', 'luogo_pubblicazione', 'formato', 'original_languages', 'paese', 'interpreti', 'tracce', 'sottotitoli', 'dimensioni', 'from_where', 'condition_lt', 'proprietario', 'dedica', 'review', 'private_comment'];
+const FREE = ['titolo', 'sottotitolo', 'descrizione', 'parole_chiave', 'edizione', 'luogo_pubblicazione', 'formato', 'original_languages', 'paese', 'interpreti', 'tracce', 'sottotitoli', 'dimensioni', 'from_where', 'condition_lt', 'proprietario', 'dedica', 'review', 'private_comment', 'personaggi', 'arco', 'piattaforma', 'giocatori'];
 /** `ids`: only these items; without, the whole library. Gives back how many have changed, or null. */
 export async function replaceDialog(ids) {
   let v = { campo: 'titolo' };
+  const mine = (await get('/fields')).items.filter(f => f.tipo === 'testo').map(f => ['campo_' + f.id, f.nome]);
   for (;;) {
     const r = await ask({
       title: ids ? t('Trova e sostituisci nei selezionati') : t('Trova e sostituisci'), ok: t('Mostra le modifiche'),
-      body: h`${field('campo', t('Campo'), v.campo, { options: FREE.map(k => [k, label(k)]), help: t('Autori, editori e collane si rinominano in «Autori e generi».') })}
+      body: h`${field('campo', t('Campo'), v.campo, { options: [...FREE.map(k => [k, label(k)]), ...mine], help: t('Autori, editori e collane si rinominano in «Autori e generi».') })}
         ${field('cerca', t('Testo da cercare'), v.cerca, { attrs: 'autocomplete="off"' })}${field('metti', t('Testo da mettere al suo posto'), v.metti, { attrs: 'autocomplete="off"', help: t('Lascia vuoto per togliere quello trovato.') })}
         <div class="spunte">${checkbox('maiuscole', t('Distingui maiuscole e minuscole'), v.maiuscole)}${checkbox('parola', t('Solo parole intere'), v.parola)}</div>`,
       submit: async x => {

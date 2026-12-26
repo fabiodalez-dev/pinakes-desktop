@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 
 /// Where words are written by hand or copied from a catalogue. Codes, votes, dates and what refers to something
 /// else are not here: a piece of a number is never what one wants to change in all of them.
-const FIELDS: [&str; 19] = ["titolo", "sottotitolo", "descrizione", "parole_chiave", "edizione", "luogo_pubblicazione", "formato", "original_languages", "paese", "interpreti", "tracce", "sottotitoli", "dimensioni",
-    "from_where", "condition_lt", "proprietario", "dedica", "review", "private_comment"];
+const FIELDS: [&str; 23] = ["titolo", "sottotitolo", "descrizione", "parole_chiave", "edizione", "luogo_pubblicazione", "formato", "original_languages", "paese", "interpreti", "tracce", "sottotitoli", "dimensioni",
+    "from_where", "condition_lt", "proprietario", "dedica", "review", "private_comment", "personaggi", "arco", "piattaforma", "giocatori"];
 
 /// The part of a long text around its first difference: that is what has to be read.
 fn around(s: &str, at: usize) -> String {
@@ -20,7 +20,11 @@ fn around(s: &str, at: usize) -> String {
 /// `ids`: only these items; without it, all of them.
 pub fn run(app: &App, b: &Value) -> Res<Value> {
     let bad = |m: &str, f: &str| Error::new(422, m).with(json!({ "field": f }));
-    let field = b["campo"].as_str().filter(|f| FIELDS.contains(f)).ok_or_else(|| bad("In questo campo non si può sostituire.", "campo"))?;
+    let field = b["campo"].as_str().unwrap_or("");
+    let own: Option<i64> = field.strip_prefix("campo_").and_then(|n| n.parse().ok());
+    // a field made at home, as long as it holds words
+    let known = match own { Some(n) => crate::fields::list(&app.db())?.iter().any(|f| f["id"] == n && f["tipo"] == "testo"), None => FIELDS.contains(&field) };
+    if !known { return Err(bad("In questo campo non si può sostituire.", "campo")); }
     let (find, put) = (b["cerca"].as_str().unwrap_or(""), b["metti"].as_str().unwrap_or(""));
     if find.is_empty() { return Err(bad("Scrivi il testo da cercare.", "cerca")); }
     if find.chars().count() > 500 || put.chars().count() > 5000 { return Err(bad("Il testo è troppo lungo.", "cerca")); }
@@ -31,16 +35,17 @@ pub fn run(app: &App, b: &Value) -> Res<Value> {
     let trial = on("prova");
     if !trial { copies::make(app, &c, "modifica")?; }
     let t = c.unchecked_transaction()?;
-    let r = each(&t, field, b["ids"].as_array(), |s| re.replace_all(s, regex::NoExpand(put)).into_owned())?;
+    let r = each(&t, field, own, b["ids"].as_array(), |s| re.replace_all(s, regex::NoExpand(put)).into_owned())?;
     if trial { t.rollback()? } else { t.commit()? }
     Ok(r)
 }
 
-fn each(c: &Connection, field: &str, only: Option<&Vec<Value>>, change: impl Fn(&str) -> String) -> Res<Value> {
+fn each(c: &Connection, field: &str, own: Option<i64>, only: Option<&Vec<Value>>, change: impl Fn(&str) -> String) -> Res<Value> {
     let only: Option<std::collections::HashSet<i64>> = only.map(|v| v.iter().filter_map(|i| i.as_i64()).collect());
     let (mut done, mut errors) = (vec![], vec![]);
-    let read = |id: i64| -> Res<String> { Ok(c.prepare_cached(&format!("SELECT coalesce({field}, '') FROM libri WHERE id = ?"))?.query_row([id], |r| r.get(0))?) };
-    for b in catalog::rows(c, &format!("SELECT id, titolo, {field} AS v FROM libri WHERE deleted_at IS NULL AND {field} IS NOT NULL ORDER BY ordine_titolo, id"), &[] as &[Sql])? {
+    let from = match own { Some(n) => format!("(SELECT valore FROM campi_valori v WHERE v.campo_id = {n} AND v.libro_id = libri.id)"), None => field.to_string() };
+    let read = |id: i64| -> Res<String> { Ok(c.prepare_cached(&format!("SELECT coalesce({from}, '') FROM libri WHERE id = ?"))?.query_row([id], |r| r.get(0))?) };
+    for b in catalog::rows(c, &format!("SELECT id, titolo, {from} AS v FROM libri WHERE deleted_at IS NULL AND {from} IS NOT NULL ORDER BY ordine_titolo, id"), &[] as &[Sql])? {
         let (id, old) = (b["id"].as_i64().unwrap_or(0), b["v"].as_str().unwrap_or(""));
         if only.as_ref().is_some_and(|o| !o.contains(&id)) { continue; }
         let mut new = change(old);
@@ -52,7 +57,7 @@ fn each(c: &Connection, field: &str, only: Option<&Vec<Value>>, change: impl Fn(
             new = all.join(", ");
         }
         c.execute_batch("SAVEPOINT uno")?;
-        match catalog::save(c, Some(id), &json!({ field: new })) {
+        match catalog::save(c, Some(id), &match own { Some(n) => json!({ "campi": { n.to_string(): new } }), None => json!({ field: new }) }) {
             Ok(_) => {
                 let now = read(id)?;
                 let at = old.chars().zip(now.chars()).take_while(|(a, b)| a == b).count();

@@ -1,12 +1,28 @@
-Pinakes Desktop 0.4.1: authors, publishers and genres have their pages, and the form has the fields that were missing.
+Pinakes Desktop 0.5.0: ebooks and audiobooks, more people in the same house, periodicals, a loan desk, and a cleaner look.
 
-**Authors and publishers.** Two entries in the menu, as in Pinakes on the web: lists with the covers of what you have, to search, sort, change, join and clean up. A click on a name narrows the collection to it, and the page says so at the top, with life, biography, and the publishers or authors that go with it. Publishers also keep address, phone, email, contact person and tax code, which who only looks does not see. They are in the reading area too, by letter.
+**Ebooks and audiobooks.** EPUB, PDF, CBZ and audio files sit next to the paper copy of the same title, or on their own. They open in the program, with your place, highlights and bookmarks kept and a voice that reads aloud; audiobooks have a player with chapters. Title, authors and cover are read from the file. A library made with Calibre comes in without being touched, and a folder can be followed for new files. The data can be written back into an EPUB, whose text can also be edited: the first original is always kept. Files go to a reader by cable, by mail, over OPDS or by Kobo sync. Conversion between formats needs Calibre installed. Books with DRM are kept and never opened; CBR files are kept and not read.
 
-**Filters in sight.** The collection and the wishes are narrowed by author, publisher and genre from three drop-downs you can type in, with how many items each one has.
+**News as ebooks.** Pick your feeds, and get an EPUB with the new articles.
 
-**Genres.** The tree opens on its first two levels, can be searched, and says how many items are in each. A click narrows the collection to a genre and what is under it. A new one can be made without leaving the form. The starting tree is about literature: non-fiction, comics, children's books, music and films can be added with a click.
+**More people in the same house**, each with their own reading, votes, wishes and marks, and a level: look, lend, manage. An item can be hidden from somebody.
 
-**The form.** Genre and Dewey can be chosen a level at a time. New fields: weight, publication date as written, physical description, Library of Congress class and number, OCLC, other call number, label barcode, BCID, LibraryThing work, supplier, addresses of a digital file and of its audio, public comment, notes, how the item came to you. They go out and come back with the full CSV.
+**Periodicals**: titles with their issues, held, expected and missing, and the articles in them.
+
+**Loans.** A directory of people with groups and cards, lending and returning by scanning, bookings, renewals, a calendar, what you borrowed from others, and the history as a file. Whoever borrows can have a page of their own.
+
+**Order.** Types of item and fields of your own, personal tags, places inside places to any depth, moving items and taking stock by scanning, find and replace in many items, attachments. Comics, video games and board games have their own fields. A list of ISBNs can be pasted, and on a Mac the spines in a photograph of the shelf are read. When an item is updated from the catalogues you choose field by field what to take.
+
+**Reading.** Half stars, progress in pages or percentage, a log of sessions, your pace, and how long a book will take.
+
+**Authors, publishers, genres and series** have their pages, with portrait and life from Wikipedia, to search, change, join and clean up. The form has the fields that were missing compared with Pinakes on the web.
+
+**Sharing.** A picture for a finished book, a post on Mastodon, a public page of the library to put on any web space, search in the libraries of friends, links to Jellyfin, and the library on the phone without a connection.
+
+**The look.** The reading area is a front page with covers, search and filters, without a sidebar, and every item has a page to look at, apart from the one to edit it. Dark theme, colours, text size. Settings have an index and a search. Statistics open the list behind every number.
+
+**Search** forgives a typing error. **Languages**: Spanish and Catalan join Italian, English, French, German and Danish; these two were not checked by a native speaker. **For your programs**: a documented API, export as JSON, HTML and Markdown for Obsidian, a printed catalogue, and extensions, which describe a catalogue, a format, a theme or a language and never run code.
+
+Not tried on the real thing: Kobo, Kindle, a mail provider, Jellyfin and Mastodon were tested only against stand-ins. If something does not work with yours, open an issue.
 
 ### New in 0.4.0
 
@@ -41,6 +57,6 @@ Pinakes Desktop is a personal library for books, records and films, on macOS, Wi
 - Collections, series, single copies and archives.
 - Shelves with the order of the books, PDF labels with barcode, loans, wishes, reading, statistics.
 - Export to Pinakes on the web, with personal data.
-- Italian, English, French, German and Danish.
+- Italian, English, French, German, Danish, Spanish and Catalan.
 
 The installers are not signed with a paid certificate: on macOS use *System Settings → Privacy & Security → Open Anyway*, on Windows *More info → Run anyway*.

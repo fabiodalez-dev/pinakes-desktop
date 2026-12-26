@@ -408,6 +408,11 @@ fn a_comic_from_comic_vine() {
     assert_eq!(l.get("/api/series")["items"][0]["volumi"], 60);
     let x = l.get(&format!("/api/books/{id}"));
     assert!(x["collegamenti"].as_array().unwrap().iter().any(|c| c["url"] == "https://comicvine.gamespot.com/issue/4000-42/"), "{x}");
+    // what only a comic has is compared too
+    l.put(&format!("/api/books/{id}"), json!({ "arco": "Altro", "personaggi": "" }));
+    let v = l.get(&format!("/api/books/{id}/compare"));
+    let row = |k: &str| v["campi"].as_array().unwrap().iter().find(|c| c["campo"] == k).cloned().unwrap_or_default();
+    assert_eq!((&row("arco")["ora"], &row("arco")["trovato"], &row("personaggi")["trovato"]), (&json!("Altro"), &json!("La fuga"), &json!("Alana, Marko")), "{v}");
     let a = asked.lock().unwrap();
     assert!(a.iter().all(|(u, k)| !u.contains("segreta") && (k == "?api_key=segreta") == u.contains("comicvine.gamespot.com/api/")), "the key is in no address, and goes nowhere else: {a:?}");
 }

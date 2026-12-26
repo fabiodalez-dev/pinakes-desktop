@@ -20,13 +20,13 @@ fn a_file_for_each_item_and_what_is_added_by_hand_stays() {
     assert_eq!(l.send(&format!("/api/books/{a}/cover"), PNG).0, 200);
     l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Stat rosa\npristina nomine", "citazione": 1, "pagina": "503" }));
     l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "Da rileggere" }));
-    l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 5 }));
+    l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2020-01-01", "fine": "2020-02-01", "voto": 3.5 }));
     assert_eq!(go(&l, d)["nuovi"], 2);
     assert_eq!(list(d), ["Baudolino - Umberto Eco.md", "Il nome della rosa romanzo - Umberto Eco.md", &format!("pinakes-{a}.png")]);
     let rose = d.join("Il nome della rosa romanzo - Umberto Eco.md");
     let s = read(&rose);
-    for x in ["titolo: \"Il nome della rosa: \\\"romanzo\\\"\"\n", "autori: [\"Umberto Eco\"]\n", "traduttori: [\"Anna Rossi\"]\n", "anno: 1980\n", "isbn: \"9788845292613\"\n", "parole_chiave: [\"giallo\",\"monaci\"]\n", "voto: 5\n", &format!("copertina: \"pinakes-{a}.png\"\n"),
-        &format!("![](pinakes-{a}.png)"), "> Stat rosa\n> pristina nomine\n\n— pagina 503", "Da rileggere", "01/01/2020 – 01/02/2020, 5/5", "Regalo"] { assert!(s.contains(x), "{x}\n{s}"); }
+    for x in ["titolo: \"Il nome della rosa: \\\"romanzo\\\"\"\n", "autori: [\"Umberto Eco\"]\n", "traduttori: [\"Anna Rossi\"]\n", "anno: 1980\n", "isbn: \"9788845292613\"\n", "parole_chiave: [\"giallo\",\"monaci\"]\n", "voto: 3.5\n", &format!("copertina: \"pinakes-{a}.png\"\n"),
+        &format!("![](pinakes-{a}.png)"), "> Stat rosa\n> pristina nomine\n\n— pagina 503", "Da rileggere", "01/01/2020 – 01/02/2020, 3.5/5", "Regalo"] { assert!(s.contains(x), "{x}\n{s}"); }
     assert!(s.starts_with("---\npinakes: \"") && s.matches("<!-- pinakes:fine -->").count() == 1 && !s.contains("<script"));
     assert_eq!(std::fs::read(d.join(format!("pinakes-{a}.png"))).unwrap(), PNG);
     assert_eq!(l.get("/api/settings")["cartella_note"].as_str().map(Path::new), Some(std::fs::canonicalize(d).unwrap().as_path()));
@@ -37,14 +37,14 @@ fn a_file_for_each_item_and_what_is_added_by_hand_stays() {
     std::fs::create_dir(d.join("Letti")).unwrap();
     let moved = d.join("Letti").join("La mia rosa.md");
     std::fs::rename(&rose, &moved).unwrap();
-    let s = s.replacen("---\n", "---\ntags:\n  - medioevo\n- altro\n# mio\n", 1).replace("voto: 5\n", "voto: 5\nVisto con: \"Lia\"\nautori_miei:\n- Io\n").replace("<!-- pinakes:inizio", "Sopra, mio.\n\n<!-- pinakes:inizio").replace("Da rileggere", "Dentro, si perde") + "\nSotto, [[Baudolino]].\n";
+    let s = s.replacen("---\n", "---\ntags:\n  - medioevo\n- altro\n# mio\n", 1).replace("voto: 3.5\n", "voto: 3.5\nVisto con: \"Lia\"\nautori_miei:\n- Io\n").replace("<!-- pinakes:inizio", "Sopra, mio.\n\n<!-- pinakes:inizio").replace("Da rileggere", "Dentro, si perde") + "\nSotto, [[Baudolino]].\n";
     std::fs::write(&moved, &s).unwrap();
     l.put(&format!("/api/books/{a}"), json!({ "titolo": "La rosa", "rating": 3, "parole_chiave": "" }));
     let r = go(&l, d);
     assert_eq!((&r["nuovi"], &r["aggiornati"], &r["uguali"]), (&json!(0), &json!(1), &json!(1)));
     let s = read(&moved);
     for x in ["tags:\n  - medioevo\n- altro\n# mio\n", "Visto con: \"Lia\"\nautori_miei:\n- Io\n", "Sopra, mio.\n\n<!-- pinakes:inizio", "Da rileggere", "<!-- pinakes:fine -->\n\nSotto, [[Baudolino]].\n", "titolo: \"La rosa\"\n", "voto: 3\n", "# La rosa\n"] { assert!(s.contains(x), "{x}\n{s}"); }
-    assert!(!s.contains("Dentro, si perde") && !s.contains("parole_chiave") && !s.contains("voto: 5") && s.matches("titolo:").count() == 1, "{s}");
+    assert!(!s.contains("Dentro, si perde") && !s.contains("parole_chiave") && !s.contains("voto: 3.5") && s.matches("titolo:").count() == 1, "{s}");
     assert!(!rose.exists() && d.join("Letti").join(format!("pinakes-{a}.png")).exists());
     assert_eq!(go(&l, d)["uguali"], 2);
 

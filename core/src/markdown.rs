@@ -117,7 +117,7 @@ fn note(c: &Connection, id: i64, w: &Words) -> Res<Note> {
     let rows = |sql: &str| catalog::rows(c, sql, &[Sql::Integer(id)]);
     let read: Vec<String> = rows("SELECT * FROM letture WHERE libro_id = ? ORDER BY coalesce(inizio, fine), id")?.iter().map(|x| {
         let days: Vec<String> = ["inizio", "fine"].iter().filter_map(|k| x[*k].as_str().map(|d| w.day(d))).collect();
-        let more = [x["voto"].as_i64().map(|v| format!("{v}/5")), (x["abbandonata"] == 1).then(|| w.say("Abbandonato")), x["nota"].as_str().map(|n| clean(&text::collapse(n)))];
+        let more = [x["voto"].as_f64().map(|v| format!("{v}/5")), (x["abbandonata"] == 1).then(|| w.say("Abbandonato")), x["nota"].as_str().map(|n| clean(&text::collapse(n)))];
         format!("- {}", std::iter::once(days.join(" – ")).chain(more.into_iter().flatten()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "))
     }).collect();
     if !read.is_empty() { out.push(format!("## {}\n\n{}", w.say("Letture"), read.join("\n"))); }

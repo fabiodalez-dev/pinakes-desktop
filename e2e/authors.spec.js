@@ -30,6 +30,8 @@ test('an author is recognised, filled in and seen by who browses', async ({ app,
   await expect(me.getByRole('img', { name: 'Ritratto di Umberto Eco' })).toBeVisible();
   for (const name of ['Modifica', 'Cerca su Wikipedia', 'Togli il ritratto']) await expect(app.getByRole('button', { name })).toHaveCount(0);
   await expect(app.locator('.volume')).toHaveCount(1);
+  // what is still wanted is named, and is not among what is here
+  await expect(me.getByText('Desideri:').getByRole('link', { name: 'Baudolino' })).toBeVisible();
   await app.locator('.volume').first().click();
   await expect(app.locator('h1')).toHaveText('Il nome della rosa');
   await app.locator('.firme').getByRole('link', { name: 'Umberto Eco' }).click();

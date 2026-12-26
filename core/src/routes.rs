@@ -239,7 +239,7 @@ fn compare(app: &App, id: i64) -> Res<Value> {
     let found = &f.item["libro"];
     let mut rows = vec![];
     for k in ["titolo", "sottotitolo", "autori", "editori", "anno_pubblicazione", "collana", "numero_serie", "edizione", "luogo_pubblicazione", "lingua", "original_languages", "numero_pagine", "formato", "tipo_media", "durata_minuti", "numero_catalogo", "paese",
-        "isbn13", "isbn10", "ean", "classificazione_dewey", "classificazione_eta", "prezzo", "parole_chiave", "interpreti", "tracce", "descrizione", "identificatori", "copertina_url"] {
+        "isbn13", "isbn10", "ean", "classificazione_dewey", "classificazione_eta", "prezzo", "parole_chiave", "interpreti", "tracce", "personaggi", "arco", "piattaforma", "giocatori", "descrizione", "identificatori", "copertina_url"] {
         let mut v = match (&found[k], found[k].as_str()) {
             (Value::Null, _) => continue,
             (_, Some(s)) => json!(match k { "descrizione" => crate::text::html_to_plain(s), "lingua" => crate::lang::normalize(s), "interpreti" | "tracce" => crate::text::lines(s), _ => crate::text::trim(s).into() }),
