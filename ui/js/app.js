@@ -1,7 +1,8 @@
 import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
 import * as rest from './rest.js';
-import { catalogue } from './catalogue.js';
+import { settings } from './settings.js';
+import { catalogue, catalogueKeys } from './catalogue.js';
 import { archives, around, editUnit, unit } from './archives.js';
 import * as papers from './emeroteca.js';
 import { group, groups, serie, seriesList } from './groups.js';
@@ -209,8 +210,10 @@ function follow(path, target, qs) {
   if (path.startsWith('/leggi/')) return;
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
   const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|collane|raccolta\/\d+|serie\/\d+|genere\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?|emeroteca(?:\/(?:articoli|(?:(?:fascicolo|articolo)\/)?\d+))?))$/)?.[1];
-  // whose items these are goes along to the other area
-  const asked = new URLSearchParams(qs), whose = ['/catalogo', '/libri', '/desideri'].includes(path) && ['autore', 'editore', 'genere'].filter(k => asked.get(k)).map(k => `${k}=${asked.get(k)}`).join('&');
+  // Carry shared filters in both directions. Never turn a wish into an owned item.
+  const allowedKeys = path === '/desideri' ? ['autore', 'editore', 'genere'] : catalogueKeys;
+  const shared = new URLSearchParams([...new URLSearchParams(qs)].filter(([k, v]) => v && allowedKeys.includes(k)));
+  const whose = ['/catalogo', '/libri', '/desideri'].includes(path) && shared.toString();
   const names = path.match(/^\/(catalogo|archivio)\/(autori|editori|generi)$/);
   sections(path);
   $$('#aree a').forEach(a => {
@@ -234,7 +237,7 @@ const ROUTES = [
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],
   [/^\/emeroteca\/mancano$/, papers.gaps], [/^\/emeroteca\/abbonamenti$/, papers.subscriptions], [/^\/emeroteca\/(?:nuova|(\d+)\/modifica)$/, papers.editMasthead], [/^\/emeroteca\/fascicolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editIssue], [/^\/emeroteca\/articolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editArticle],
-  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, rest.settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
 
@@ -279,6 +282,7 @@ export async function render() {
   here = target;
   const [path, qs] = target.split('?');
   const el = document.createElement('div'), me = ++shown;
+  el.current = () => me === shown;
   $$('#side a.voce').forEach(a => {
     const p = a.getAttribute('href').slice(1);
     const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/prestiti' && /^\/(persone|banco)/.test(path)) || (p === '/raccolte' && path.startsWith('/raccolta/')) || (p === '/collane' && (path === '/archivio/collane' || path.startsWith('/serie/'))) || (p === '/archivio/autori' && (path === '/archivio')) || (p === '/archivio/generi' && path.startsWith('/genere/'));
@@ -293,15 +297,17 @@ export async function render() {
     if (me === shown) put(el, h`<div class="vuoto"><h2>${e.message}</h2><p></p><a class="b" href="#/">${t('Panoramica')}</a></div>`);
     console.error(e);
   }
-  if (me !== shown) return;
+  if (me !== shown) return el.dispose?.();
   const top = $('#main').scrollTop, front = looks(path), move = same && front ? covers($('#main')) : null;
   const item = [target, before].map(x => x?.match(/^\/scheda\/(\d+)/)?.[1]).find(Boolean);
   const swap = () => {
-    if (me !== shown) return;
+    if (me !== shown) return el.dispose?.();
+    $('#main').firstElementChild?.dispose?.();
     $('#main').replaceChildren(el);
     follow(path, target, qs);
     $('#indietro').hidden = atTop(target);
-    $('#main').scrollTop = same ? top : +(el.dataset.top || 0);
+    const newSearch = path === '/catalogo' && target !== before;
+    $('#main').scrollTop = same && !newSearch ? top : +(el.dataset.top || 0);
   };
   if (before && target !== before && (front || looks(before.split('?')[0])) && !(same && path === '/catalogo')) await turn(item, swap); else swap();
   if (me !== shown) return;
@@ -343,6 +349,7 @@ async function start() {
   if (inside.lends) last.gestione = '/prestiti';
   document.documentElement.classList.toggle('presta', inside.lends);
   document.documentElement.classList.toggle('fuori', inside.is);
+  books.setView(s.vista);
   window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {
     const guess = navigator.language.slice(0, 2);

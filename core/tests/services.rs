@@ -433,3 +433,15 @@ fn a_stamp_is_not_taken_for_the_book_of_the_same_name() {
     let b = l.get(&format!("/api/books/{id}"));
     assert!(b["autori"].as_array().unwrap().is_empty() && b["isbn13"].is_null() && asked.lock().unwrap().is_empty(), "{b}");
 }
+
+#[test]
+fn disabled_catalogues_keep_their_keys_and_explain_why_they_cannot_be_tested() {
+    let (l, asked) = with(vec![], json!({ "servizi_spenti": "google,discogs,tmdb,omdb,comicvine,europeana,custom", "google_key": "test", "custom_url": "https://books.example.org/{isbn}" }));
+    for s in ["google", "discogs", "tmdb", "omdb", "comicvine", "europeana", "custom"] {
+        assert_eq!(l.get(&format!("/api/settings/{s}"))["stato"], "spento", "{s}");
+    }
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(l.get("/api/settings")["google_key"], "test");
+    l.put("/api/settings", json!({ "servizi_spenti": "" }));
+    assert_eq!(l.get("/api/settings/omdb")["stato"], "assente");
+}

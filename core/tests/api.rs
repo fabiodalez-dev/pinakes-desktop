@@ -77,7 +77,10 @@ fn a_key_does_what_it_says_and_only_what_is_described() {
     let l = go(&w, "POST", "/loans", json!({ "libro_id": b["id"], "persona": "Marta" }));
     assert_eq!(l.0, 201, "{}", l.1);
     assert_eq!(go(&r, "GET", "/loans?stato=aperti", Value::Null).1["items"][0]["persona"], "Marta");
+    let available = || go(&r, "GET", "/books?disponibili=1", Value::Null).1["total"].clone();
+    assert_eq!(available(), 0);
     assert_eq!(go(&w, "POST", &format!("/loans/{}/return", l.1["id"]), json!({})).0, 200);
+    assert_eq!(available(), 1);
     assert_eq!(go(&w, "DELETE", &one, Value::Null).0, 200);
     // what the table does not have does not exist, written in whatever way
     for u in ["/settings", "/net", "/api", "/backup", "/trash", "/people", "/copies", "/export/json", "/books/", "//books", "/books/1/", "/books/%31", "/books/../settings", "/services", "/readers", "/restore"] {
@@ -90,6 +93,7 @@ fn a_key_does_what_it_says_and_only_what_is_described() {
     // every address of the description answers, and says no to who has no key
     let d = go(&r, "GET", "/openapi.json", Value::Null).1;
     let paths = d["paths"].as_object().unwrap();
+    assert!(paths["/books"]["get"]["parameters"].as_array().unwrap().iter().any(|q| q["name"] == "disponibili"));
     assert!(d["openapi"] == "3.1.0" && paths.len() > 15 && d["components"]["schemas"]["Item"]["properties"]["titolo"]["type"] == "string", "{d}");
     for (p, o) in paths {
         for m in o.as_object().unwrap().keys() {

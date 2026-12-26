@@ -155,3 +155,97 @@ test('going to something far down a page moves the page, never the menu', async 
     expect(await app.evaluate(() => [document.documentElement.scrollTop, document.body.scrollTop, Math.round(document.querySelector('#side').getBoundingClientRect().top)]), p).toEqual([0, 0, 0]);
   }
 });
+
+test('service status follows its switch and edited credentials, with no unsolicited probe', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { servizi_spenti: 'omdb', omdb_key: 'vecchia' });
+  await app.open('/impostazioni');
+  const key = app.locator('[name=omdb_key]'), card = app.locator('.servizio', { has: key });
+  await expect(key).toHaveAttribute('type', 'password');
+  await expect(card.locator('.stato')).toHaveText('Disattivato');
+  await expect(card.locator('[data-prova]')).toBeDisabled();
+  await app.locator('[data-servizio=omdb]').check();
+  await app.locator('form button.p').click();
+  await app.toast('Salvato.');
+  await app.route('**/api/settings/omdb', r => r.fulfill({ json: { stato: 'ok' } }));
+  await card.locator('[data-prova]').click();
+  await expect(card.locator('.stato')).toHaveText('Collegato');
+  await key.fill('nuova');
+  await expect(card.locator('.stato')).toHaveText('Da salvare');
+  await app.locator('[data-sezione=rete]').click();
+  await expect(app.locator('#rete h2')).toBeInViewport();
+  await expect(key).toHaveValue('nuova');
+});
+
+test('every catalogue has a working switch, and a saved key stays private in the form', async ({ app, lib }) => {
+  const services = (await lib.api('GET', '/services')).items;
+  await app.open('/impostazioni');
+  const switches = app.locator('[data-servizio]');
+  expect((await switches.evaluateAll(list => list.map(s => s.dataset.servizio))).sort()).toEqual(services.map(s => s.id).sort());
+  for (const card of await app.locator('.servizio').all()) {
+    const key = card.locator('input[type=password]');
+    await expect(key).toHaveCount(1);
+    await card.locator('.rivela').click();
+    await expect(card.locator('input[type=text]')).toHaveCount(1);
+    await card.locator('.rivela').click();
+    await expect(key).toHaveCount(1);
+  }
+  for (const checked of [false, true]) {
+    for (const checkbox of await switches.all()) await checkbox.setChecked(checked);
+    await app.locator('form button.p').click();
+    await app.toast('Salvato.');
+    await app.open('/impostazioni');
+    expect((await lib.api('GET', '/services')).items.every(s => s.attivo === checked)).toBe(true);
+    await expect(app.locator('[data-servizio]:checked')).toHaveCount(checked ? services.length : 0);
+    await expect(app.locator('[data-prova]:enabled')).toHaveCount(checked ? services.filter(s => s.chiave).length : 0);
+  }
+});
+
+test('settings search reaches a provider, errors keep the draft, and only modified settings are sent', async ({ app, lib }) => {
+  await app.open('/impostazioni');
+  const search = app.getByLabel('Cerca nelle impostazioni');
+  await search.fill('Europeana');
+  await search.press('Enter');
+  await expect(app.locator('[name=europeana_key]')).toBeInViewport();
+  await search.fill('');
+  await app.locator('[data-sezione=generali]').click();
+  const days = app.locator('[name=giorni_prestito]');
+  await days.fill('1000');
+  await app.locator('[name=nome]').fill('La libreria');
+  await app.locator('form button.p').click();
+  await expect(days).toHaveAttribute('aria-invalid', 'true');
+  await days.fill('45');
+  const sent = app.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/settings'));
+  await app.locator('form button.p').click();
+  expect((await sent).postDataJSON()).toEqual({ nome: 'La libreria', giorni_prestito: '45' });
+  await app.toast('Salvato.');
+  expect(await lib.api('GET', '/settings')).toMatchObject({ nome: 'La libreria', giorni_prestito: '45' });
+});
+
+test('about shows the installed version and opens the project links only on request', async ({ app, lib }) => {
+  await opened(app);
+  await app.open('/impostazioni');
+  await app.locator('[data-sezione=info]').click();
+  await expect(app.locator('#info h2')).toBeInViewport();
+  await expect(app.locator('#info')).toContainText((await lib.api('GET', '/settings')).versione);
+  expect(await app.evaluate(() => window.usciti)).toEqual([]);
+  const base = 'https://github.com/fabiodalez-dev', repo = base + '/pinakes-desktop';
+  for (const id of ['autore-app', 'licenza', 'progetto', 'segnala', 'web']) await app.locator('#' + id).click();
+  expect(await app.evaluate(() => window.usciti)).toEqual([base, repo + '/blob/main/LICENSE', repo, repo + '/issues/new', base + '/Pinakes']);
+  await app.setViewportSize({ width: 390, height: 800 });
+  await app.locator('.indice select').selectOption('crediti');
+  await expect(app.locator('#crediti h2')).toBeInViewport();
+});
+
+test('a failed appearance change stays pending and Save retries it', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { tema: 'chiaro' });
+  await app.open('/impostazioni');
+  await app.route('**/api/settings', r => r.fulfill({ status: 422, json: { error: 'Valore non valido.', data: { field: 'tema' } } }), { times: 1 });
+  await app.locator('[name=tema]').selectOption('scuro');
+  await app.toast('Valore non valido.');
+  await expect(app.locator('.salva-preferenze [role=status]')).toHaveText('Da salvare', { timeout: 2000 });
+  expect((await lib.api('GET', '/settings')).tema).toBe('chiaro');
+  await app.locator('form button.p').click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', '/settings')).tema).toBe('scuro');
+  await expect(app.locator('[name=tema]')).toHaveValue('scuro');
+});

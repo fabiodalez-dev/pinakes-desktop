@@ -135,9 +135,23 @@ export const people = (b, r) => b.autori.filter(a => a.ruolo === r);
 /** Pen name first, as Pinakes shows it. */
 export const shown = a => a.pseudonimo ? `${a.pseudonimo} (${a.nome})` : a.nome;
 export const by = b => { const m = people(b, 'principale'); return (m.length ? m : ['co-autore', 'sceneggiatore', 'disegnatore'].map(r => people(b, r)).find(l => l.length) ?? []).map(a => a.pseudonimo || a.nome).join(', '); };
-const bare = b => h`<div class="senza"><span>${b.titolo}</span><small>${b.autori ? by(b) : ''}</small></div>`;
+// Original jackets for titles without a picture. The illustration occupies the
+// bottom of the jacket so it never sits behind the title or the author's name.
+const prints = [
+  h`<circle cx="69" cy="27" r="20" fill="#ffb562"/><path fill="#638e83" d="M0 19L27 36 42 23 100 48V80H0Z"/><path fill="#193f46" d="M0 54L39 35 62 47 100 24V80H0Z"/><path fill="#101e2c" d="M0 47L100 69V80H0Z"/>`,
+  h`<circle cx="51" cy="48" r="37" fill="#ff845e"/><path fill="#f2bc86" d="M0 42L24 25V80H0ZM30 54L58 34V80H30ZM64 26L89 9V80H64Z"/><path fill="#74314a" d="M24 25L48 39V80H24ZM58 34L75 43V80H58ZM89 9L100 16V80H89Z"/><path fill="#291e3c" d="M0 80V60L38 44V80ZM48 80V63L100 37V80Z"/>`,
+  h`<circle cx="36" cy="26" r="20" fill="#ffdb99"/><path fill="#69bbb5" d="M0 44Q25 23 50 42T100 40V80H0Z"/><path fill="#236887" d="M0 40Q28 64 51 46T100 42V80H0Z"/><path fill="#102f52" d="M0 60Q25 40 56 60T100 53V80H0Z"/>`,
+  h`<path fill="#e9a23c" d="M10 80V48a40 40 0 0 1 80 0v32"/><path fill="#702b34" d="M23 80V48a27 27 0 0 1 54 0v32"/><path fill="#f6dbac" d="M35 80V48a15 15 0 0 1 30 0v32"/><path fill="#ac4235" d="M0 80L65 52V80Z"/>`,
+  h`<g fill="#eab3b2"><ellipse cx="46" cy="39" rx="13" ry="38" transform="rotate(-40 46 39)"/><ellipse cx="67" cy="38" rx="11" ry="34" transform="rotate(23 67 38)"/></g><path fill="#ef6544" d="M58 76Q10 82 0 47Q47 37 58 76M58 76Q65 33 100 32Q97 66 58 76"/><circle cx="57" cy="61" r="12" fill="#ffcf83"/>`,
+  h`<circle cx="65" cy="34" r="29" fill="#d45743"/><g transform="rotate(-26 50 40)" fill="none" stroke="#f4d493" stroke-width="1.5">${[9,15,21,27,33].map(r => h`<ellipse cx="48" cy="45" rx="59" ry="${r}"/>`)}</g><circle cx="22" cy="42" r="10" fill="#f8ead2"/>`,
+];
+const bare = b => {
+  const title = b.titolo || '', author = b.autori ? by(b) : '';
+  const n = (b.id ?? 0) % prints.length;
+  return h`<div class="senza stampa${n}"><span class="${title.length > 32 ? 'lungo' : ''}">${title}</span><small>${author}</small>${b.copertina || b.copertina_url ? '' : h`<svg aria-hidden="true" viewBox="0 0 100 80" preserveAspectRatio="xMidYMax slice">${prints[n]}</svg>`}</div>`;
+};
 // the drawn cover lies under the picture: it is what stays when the picture does not arrive
-export const cover = (b, eager) => h`<div class="cop k${(b.id ?? 0) % 5} ${TYPES[b.tipo_media]?.forma ?? ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
+export const cover = (b, eager) => h`<div class="cop ${TYPES[b.tipo_media]?.forma ?? ''}">${bare(b)}${b.copertina ? h`<img src="${base}${b.id}?v=${b.copertina}${eager ? '' : '&mini=1'}" alt="" ${eager ? '' : new Html('loading="lazy"')}>` : b.copertina_url ? h`<img src="${remoteCover(b.copertina_url)}" alt="">` : ''}</div>`;
 export const coverUrl = (b, small) => `${base}${b.id}?v=${b.copertina}${small ? '&mini=1' : ''}`;
 /** A photograph of a copy at home, whole or small. */
 export const photoUrl = (f, small) => `${base}f${f.libro_id}?v=${f.file}${small ? '&mini=1' : ''}`;

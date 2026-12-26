@@ -87,7 +87,7 @@ test('a language from a file is chosen like the others, and what it lacks is in 
   await app.toast('Estensione installata.');
   await app.open('/impostazioni');
   await app.getByLabel('Lingua dell’interfaccia').selectOption('ar');
-  await app.locator('form.blocco > button').click();
+  await app.locator('main form').getByRole('button', { name: 'Salva', exact: true }).click();
   await expect(app.getByRole('heading', { name: 'الإعدادات', level: 1 })).toBeVisible();
   await expect(app.getByRole('heading', { name: 'Extensions' })).toBeVisible();
   expect(await app.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(['ar', 'rtl']);

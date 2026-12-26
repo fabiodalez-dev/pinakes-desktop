@@ -1,15 +1,16 @@
 // The front page of the area to look at things: the covers in front, then the whole collection with every filter one click away.
-import { $, $$, api, by, count, cover, get, h, HALVES, HOUSE, icon, inside, MAKER, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
+import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, MAKER, place, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
-import { nearly, shelfGrid, table } from './books.js';
+import { nearly, shelfGrid, table, view, switchView } from './books.js';
 import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
 import { nearby } from './emeroteca.js';
 
 const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections', tag: 'tags' }, PER = 60;
-const FLAGS = ['preferiti', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
-let view = null, seen = {};
+const FLAGS = ['preferiti', 'disponibili', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
+export const catalogueKeys = ['media', 'sort', 'dir', ...PICKS];
+let seen = {};
 // where one was: opening an item and coming back shows the same covers at the same height
 let left = { at: '', pages: 1, top: 0, ids: [], more: false };
 const query = at => ({ ...Object.fromEntries(new URLSearchParams(at)), desiderata: 0, per: PER });
@@ -24,13 +25,16 @@ export async function neighbours(id) {
 }
 
 export async function catalogue(el, _m, q) {
-  view ??= (await get('/settings')).vista || 'griglia';
-  const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && ['media', 'sort', 'dir', ...PICKS].includes(k)));
+  const p = Object.fromEntries([...q].filter(([k, v]) => v !== '' && catalogueKeys.includes(k)));
   const at = new URLSearchParams(p).toString(), pages = left.at === at ? left.pages : 1;
   const load = page => get('/books', { ...query(at), page });
   const named = async k => (await get(`/${LONG[k]}/${p[k]}`).catch(() => null))?.nome ?? p[k];
-  const [o, first, ...rest] = await Promise.all([get('/overview', p), ...Array.from({ length: pages }, (_, i) => load(i + 1))]);
-  const name = Object.fromEntries(await Promise.all(Object.keys(LONG).filter(k => p[k]).map(async k => [k, await named(k)])));
+  const [o, names, who, archive, press, first, ...rest] = await Promise.all([
+    get('/overview', p), Promise.all(Object.keys(LONG).filter(k => p[k]).map(async k => [k, await named(k)])),
+    heading(p, true), p.q ? get('/archives/units', { q: p.q, per: 1, pubblici: 1 }) : null,
+    nearby(p, '/catalogo'), ...Array.from({ length: pages }, (_, i) => load(i + 1)),
+  ]);
+  const name = Object.fromEntries(names), papers = archive?.total;
   const items = [first, ...rest].flatMap(r => r.items);
   const T = o.totali, media = p.media ?? '', kinds = KINDS(), words = statesOf(media), chosen = PICKS.filter(k => p[k] && k !== 'anno_a');
   const to = n => { const u = new URLSearchParams(Object.entries({ ...p, ...n }).filter(([, v]) => v !== '' && v != null)).toString(); return '/catalogo' + (u ? '?' + u : ''); };
@@ -43,25 +47,33 @@ export async function catalogue(el, _m, q) {
     voto: [t('Voto'), HALVES.map(n => [n, t('Almeno {n} stelle', { n: count(n) })])],
     ...(inside.looks && !inside.name ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
   };
-  const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
+  const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && years(p.anno_da), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), disponibili: t('Disponibili in casa'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
   const box = (k, label, list) => pickBox(k, label, p[k], list);
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   const none = h`<div class="vuoto"><h2>${chosen.length || media ? t('Nessun libro corrisponde') : t('Lo scaffale è ancora vuoto')}</h2><p>${chosen.length || media ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : inside.looks ? '' : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
   const draw = l => view === 'lista' ? table(l, null, 'scheda') : shelfGrid(l, null, 'scheda');
-  const papers = p.q ? (await get('/archives/units', { q: p.q, per: 1, pubblici: 1 })).total : 0, press = await nearby(p, '/catalogo');
-  // with nothing chosen, the last arrivals stand in front; a search or a filter goes straight to what it finds
-  const faces = chosen.length || !items.length ? [] : (await get('/books', { desiderata: 0, per: 24, ...(media ? { media } : {}) })).items;
-  const front = [...faces.filter(b => b.copertina), ...faces.filter(b => !b.copertina)].slice(0, 11);
-  const who = await heading(p, true);
+  // A small library needs one place for the first book, not two copies of its cover.
+  const only = first.total === 1 && !chosen.length && !media && !p.sort && view !== 'lista' ? items[0] : null;
+  const single = b => h`<article class="volume unico"><a href="#/scheda/${b.id}">
+    ${cover(b, true)}<div><h2>${b.titolo}</h2><p class="chi">${by(b)}</p>
+    <p>${[b.editori[0]?.nome, b.anno_pubblicazione].filter(Boolean).join(' · ')}</p>
+    <p class="dove">${state(b)} ${rating(b.rating)}${b.posizione ? h`<span>${icon('luogo')}${place(b)}</span>` : ''}</p>
+    ${b.descrizione ? h`<p class="estratto">${b.descrizione}</p>` : ''}
+    <span class="b p">${t('Apri scheda')}${icon('giu')}</span></div></a></article>`;
+  // The default order already has the newest items. No second catalogue request.
+  const front = chosen.length || p.sort || first.total < 2 || view === 'lista' ? [] : items.slice(0, 11);
+  // Only the page that wins the navigation race may change the carousel and scroll history.
+  if (!el.current()) return;
   put(el, h`<h1 class="sr">${t('Catalogo')}</h1>
-    ${front.length ? h`<section class="palco" aria-label="${t('Ultimi arrivi')}"><div class="dentro"><div class="insegna"></div><div class="giostra">${front.map(b => h`<a href="#/scheda/${b.id}">${cover(b, true)}</a>`)}</div></div></section>` : ''}
+    ${front.length ? h`<section class="palco" aria-label="${t('Ultimi arrivi')}"><div class="dentro"><div class="insegna"></div><div class="giostra">${front.map(b => h`<a href="#/scheda/${b.id}" title="${b.titolo}">${cover(b, true)}</a>`)}</div></div></section>` : ''}
     <div class="corpo">${who?.html ?? ''}<nav class="generi-cat" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || o.tipi_presenti.includes(k)).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" data-tipo="${k}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${k ? n : t('Tutti')}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
-    <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${T.con_tag || p.tag ? box('tag', t('Tag')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}</div>
+    <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${T.con_tag || p.tag ? box('tag', t('Tag')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('disponibili', t('Disponibili in casa'), T.disponibili)}${flag('prestati', t('In prestito'), T.prestati)}</div>
       <div class="fila"><div class="chips"><p class="esiti" role="status">${t('Risultati: {n}', { n: count(first.total) })}</p>${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${chosen.length ? h`<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</div>
       <form class="barra"><label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.raccolta ? [['raccolta', t('Ordine della raccolta')]] : []), ...(media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
+      ${p.sort ? h`<button type="button" class="b ico" id="dir" aria-label="${p.dir === 'desc' ? t('Ordine crescente') : t('Ordine decrescente')}">${icon(p.dir === 'desc' ? 'sotto' : 'sopra')}</button>` : ''}
       <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form></div></div>
     ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}${press}
-    <div id="esito">${items.length ? draw(items) : none}</div>
+    <div id="esito">${only ? single(only) : items.length ? draw(items) : none}</div>
     <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div><div class="quasi"></div></div>`);
   nearly($('.quasi', el), query(at), to, draw);
   who?.wire(el);
@@ -69,8 +81,9 @@ export async function catalogue(el, _m, q) {
     const key = front.map(b => b.id).join(), at0 = seen.key === key ? seen.on : Math.min(2, Math.floor((front.length - 1) / 2));
     const step = parade(el, front, at0, (b, i) => {
       seen = { key, on: i };
-      put($('.insegna', el), h`<h2><a href="#/scheda/${b.id}">${b.titolo}</a></h2>${by(b) ? h`<p class="chi">${by(b)}</p>` : ''}<p class="quando">${[b.anno_pubblicazione, b.editori[0]?.nome].filter(Boolean).join(', ')}</p><p>${state(b)} ${rating(b.rating)}</p>
-        ${front.length > 1 ? h`<div class="passi"><button type="button" class="b ico" data-giro="-1" aria-label="${t('Precedente')}" ${i ? '' : h`disabled`}>${icon('su')}</button><button type="button" class="b ico" data-giro="1" aria-label="${t('Successivo')}" ${i < front.length - 1 ? '' : h`disabled`}>${icon('giu')}</button></div>` : ''}`);
+      put($('.insegna', el), h`<h2><a href="#/scheda/${b.id}">${b.titolo}</a></h2>${by(b) ? h`<p class="chi">${by(b)}</p>` : ''}<p class="quando">${[b.anno_pubblicazione, b.editori[0]?.nome].filter(Boolean).join(', ')}</p><p class="dove">${state(b)} ${rating(b.rating)}${b.posizione ? h`<span>${icon('luogo')}${place(b)}</span>` : ''}</p>
+        <div class="passi"><a class="b p" href="#/scheda/${b.id}">${t('Apri scheda')}${icon('giu')}</a>
+        ${front.length > 1 ? h`<button type="button" class="b ico" data-giro="-1" aria-label="${t('Precedente')}" ${i ? '' : h`disabled`}>${icon('su')}</button><button type="button" class="b ico" data-giro="1" aria-label="${t('Successivo')}" ${i < front.length - 1 ? '' : h`disabled`}>${icon('giu')}</button>` : ''}<span>${t('Ultimi arrivi')} · ${i + 1} / ${front.length}</span></div>`);
     });
     el.addEventListener('click', e => {
       const g = e.target.closest('[data-giro]')?.dataset.giro;
@@ -87,7 +100,8 @@ export async function catalogue(el, _m, q) {
   const bar = $('.barra', el), main = $('#main');
   bar.onsubmit = e => e.preventDefault();
   bar.sort.onchange = () => set({ sort: bar.sort.value, dir: ['voto', 'letto', 'anno', 'imdb'].includes(bar.sort.value) ? 'desc' : '' }, '.cat-filtri [name=sort]');
-  $('#vista', el).onclick = async () => { view = view === 'lista' ? 'griglia' : 'lista'; await api('PUT', '/settings', { vista: view }); set({}, '#vista'); };
+  $('#dir', el)?.addEventListener('click', () => set({ dir: p.dir === 'desc' ? '' : 'desc' }, '#dir'));
+  $('#vista', el).onclick = () => switchView(el, () => set({}, '#vista'));
   $$('[data-flag]', el).forEach(b => b.onclick = () => set({ [b.dataset.flag]: now()[b.dataset.flag] ? '' : 1 }, `[data-flag=${b.dataset.flag}]`));
   $$('.generi-cat a', el).forEach(a => a.onclick = e => { e.preventDefault(); set({ media: a.dataset.tipo }, `.generi-cat [data-tipo="${a.dataset.tipo}"]`); });
   $$('[data-off]', el).forEach(b => b.onclick = () => set({ [b.dataset.off]: '', ...(b.dataset.off === 'anno_da' ? { anno_a: '' } : {}) }, '#trova [name=q]'));
@@ -98,13 +112,14 @@ export async function catalogue(el, _m, q) {
   left = { at, pages, top: left.at === at ? left.top : 0, ids: items.map(x => x.id), more: items.length < first.total };
   const mine = left;
   el.dataset.top = mine.top;
-  main.onscroll = () => { if (el.isConnected) mine.top = main.scrollTop; };
+  const scroll = () => { if (el.isConnected) mine.top = main.scrollTop; };
+  main.addEventListener('scroll', scroll);
   const more = $('.altri', el), list = view === 'lista' ? '#esito tbody' : '#esito ul';
   let busy = false;
   const next = async () => {
     if (busy || more.hidden) return;
     busy = true;
-    const r = await load(mine.pages + 1).catch(() => null);
+    const r = await load(mine.pages + 1).catch(e => { if (el.isConnected) fail(e); });
     busy = false;
     if (!r || !el.isConnected) return;
     mine.pages++; mine.ids.push(...r.items.map(x => x.id));
@@ -115,6 +130,7 @@ export async function catalogue(el, _m, q) {
   const watch = new IntersectionObserver(x => { if (x[0].isIntersecting) next(); }, { root: main, rootMargin: '900px' });
   $('button', more).onclick = next;
   if (!more.hidden) watch.observe(more);
+  el.dispose = () => { watch.disconnect(); main.removeEventListener('scroll', scroll); };
 }
 /** The arrows of the keyboard turn the covers in front. */
 document.addEventListener('keydown', e => {

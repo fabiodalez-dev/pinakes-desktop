@@ -12,6 +12,7 @@ fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char
 fn look_ok(k: &str, v: &str) -> bool {
     let one = |l: &[&str]| v.is_empty() || l.contains(&v);
     match k {
+        "giorni_prestito" => v.is_empty() || v.parse::<u16>().is_ok_and(|n| (1..=999).contains(&n)),
         "tema" => one(&["chiaro", "scuro"]),
         "testo" => one(&["piccolo", "grande", "enorme"]),
         "copertine" => one(&["piccole", "grandi"]),
@@ -828,6 +829,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                     if (k == "cartella_copie" || k == crate::markdown::FOLDER) && !v.is_empty() && !crate::markdown::good_folder(app, v) {
                         return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(json!({ "field": k })));
                     }
+                    // Saving a service or loan duration must not rebuild the search index.
+                    if k == "lingua" && db::setting(c, k)?.as_deref() == Some(v) { continue; }
                     db::set_setting(c, k, &if k == services::OFF { services::clean(v) } else { v.to_string() })?;
                     if k == "lingua" {
                         db::seed_genres(c, v)?;
@@ -839,6 +842,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             })?;
             ok(settings(&app.db())?)
         }
+        ("GET", ["settings", id]) if services::ALL.iter().any(|s| s.id == *id && s.key.is_some())
+            && services::is_off(&db::setting(&app.db(), services::OFF)?.unwrap_or_default(), id) => ok(json!({ "stato": "spento" })),
         ("GET", ["settings", "discogs"]) => {
             let k = keys(app)?;
             ok(json!({ "stato": k.discogs.map_or("assente", |t| items::token_state(&*app.web, &t)) }))

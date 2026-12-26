@@ -1,6 +1,6 @@
 //! The whole library as one JSON file, there and back. Which tables and columns there are is read from the library
 //! itself, so that what is added to it tomorrow is in the file by itself: see `docs/json.md`.
-use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, readers, re, scrape, App, Error, Reply, Res};
+use crate::{attachments, people, archives, catalog, copies, db, exchange, exemplars, readers, scrape, App, Error, Reply, Res};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};

@@ -82,11 +82,10 @@ export function parade(root, items, start, told) {
   const show = n => {
     on = Math.max(0, Math.min(all.length - 1, n));
     all.forEach((c, i) => {
-      const d = i - on, far = Math.abs(d);
-      c.style.setProperty('--d', d); c.style.setProperty('--lato', Math.sign(d)); c.style.setProperty('--via', far);
-      c.style.zIndex = 30 - far;
+      // Keep the row full at the two ends without distorting any cover.
+      const d = i - on, first = Math.max(0, Math.min(on - 1, all.length - 3));
+      c.hidden = i < first || i >= first + 3;
       c.tabIndex = d ? -1 : 0;
-      c.classList.toggle('lontana', far > 3);
       d ? c.setAttribute('aria-hidden', 'true') : c.removeAttribute('aria-hidden');
     });
     paint(items[on]);
@@ -107,14 +106,8 @@ export function parade(root, items, start, told) {
   return by => show(on + by);
 }
 
-/** The book turns towards whoever looks at it, and follows the pointer. */
+/** Slide a record out of its sleeve. Book covers always face the reader. */
 export function handle(root) {
-  const area = $('.fronte', root), t = $('.tomo', root);
-  setTimeout(() => t.classList.add('desto'), still() ? 0 : 360);
-  if (still()) return;
-  area.addEventListener('pointermove', e => {
-    const r = area.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-    t.style.setProperty('--ry', `${(-16 + x * 26).toFixed(1)}deg`); t.style.setProperty('--rx', `${(-y * 14).toFixed(1)}deg`);
-  });
-  area.addEventListener('pointerleave', () => { t.style.removeProperty('--ry'); t.style.removeProperty('--rx'); });
+  const t = $('.tomo', root);
+  if ($('.giro', t)) setTimeout(() => t.classList.add('desto'), still() ? 0 : 360);
 }

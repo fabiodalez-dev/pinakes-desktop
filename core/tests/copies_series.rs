@@ -193,3 +193,17 @@ fn the_spreadsheet_of_everything_names_collections_and_other_copies() {
     assert_eq!(l.get("/api/collections")["items"].as_array().unwrap().len(), 2);
     assert_eq!(copies(&l, b).len(), 2);
 }
+
+#[test]
+fn at_home_counts_titles_with_at_least_one_copy_left() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "Due", "copie_totali": 2 }));
+    l.book(json!({ "titolo": "Desiderio", "is_desiderata": 1 }));
+    let k = copies(&l, b);
+    l.post("/api/loans", json!({ "libro_id": b, "copia_id": k[0]["id"], "persona": "Anna" }));
+    assert_eq!(l.titles("/api/books?disponibili=1&prestati=1"), ["Due"]);
+    assert_eq!(l.get("/api/overview")["totali"]["disponibili"], 1);
+    l.put(&format!("/api/exemplars/{}", k[1]["id"]), json!({ "stato": "persa" }));
+    assert_eq!(l.get("/api/overview")["totali"]["disponibili"], 0);
+    assert!(l.titles("/api/books?disponibili=1").is_empty());
+}

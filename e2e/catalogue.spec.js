@@ -200,3 +200,56 @@ test('the app opens on the library, or where one was working', async ({ app, lib
   await expect(app.locator('h1')).toHaveText('La tua biblioteca');
   await expect(app.locator('#side')).toBeVisible();
 });
+
+test('the first shelf is visible, and the same search follows a change of area', async ({ app }) => {
+  await app.open('/catalogo');
+  await expect(app.locator('.volume').first()).toBeInViewport();
+  await app.locator('[data-flag=disponibili]').click();
+  await app.locator('#trova [name=q]').fill('elise');
+  await expect(app.locator('.volume')).toHaveCount(5);
+  await app.locator('.cat-filtri [name=sort]').selectOption('titolo');
+  await app.locator('#dir').click();
+  await expect(app.locator('.volume').first()).toContainText('Volume 005');
+  for (const area of ['gestione', 'consulta']) {
+    await app.locator('#aree [data-area=' + area + ']').click();
+    await expect(app.locator('.volume')).toHaveCount(5);
+    await expect(app.locator('.volume').first()).toContainText('Volume 005');
+    await expect(app).toHaveURL(/disponibili=1/);
+    await expect(app).toHaveURL(/dir=desc/);
+  }
+});
+
+test('a late answer must not replace the neighbours of a newer search', async ({ app }) => {
+  await app.open('/catalogo');
+  const late = Promise.withResolvers(), started = Promise.withResolvers();
+  await app.route('**/api/overview?*q=Disco*', async r => { started.resolve(); await late.promise; await r.continue(); });
+  await app.evaluate(() => { location.hash = '/catalogo?q=Disco'; });
+  await started.promise;
+  await app.evaluate(() => { location.hash = '/catalogo?q=elise&sort=titolo'; });
+  await expect(app.locator('.volume')).toHaveCount(5);
+  const done = app.waitForResponse('**/api/overview?*q=Disco*');
+  late.resolve(); await done;
+  await app.waitForTimeout(300);
+  await app.locator('.volume a').first().click();
+  await expect(app.locator('h1')).toHaveText('Volume 001');
+  await expect(app.locator('.vista-testa a[href="#/scheda/2"]')).toBeVisible();
+});
+
+test('the covers in the showcase are front-facing and never overlap', async ({ app }) => {
+  await app.open('/catalogo');
+  await app.emulateMedia({ reducedMotion: 'reduce' });
+  for (const width of [1280, 960, 390]) {
+    await app.setViewportSize({ width, height: 860 });
+    const covers = app.locator('.giostra a:visible .cop');
+    await expect(covers).toHaveCount(width === 390 ? 1 : 3);
+    const boxes = await covers.evaluateAll(list => list.map(el => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, end: r.right, ratio: r.width / r.height, shape: el.offsetWidth / el.offsetHeight };
+    }));
+    for (const [i, b] of boxes.entries()) {
+      expect(b.x).toBeGreaterThanOrEqual(boxes[i - 1]?.end ?? 0);
+      expect(b.end).toBeLessThanOrEqual(width);
+      expect(Math.abs(b.ratio - b.shape)).toBeLessThan(0.01);
+    }
+  }
+});

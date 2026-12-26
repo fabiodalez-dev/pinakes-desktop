@@ -305,3 +305,15 @@ fn a_library_from_a_newer_version_is_left_alone() {
     assert!(pinakes_core::App::open(&d).is_err());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn settings_leave_the_index_alone_and_reject_invalid_loan_periods() {
+    let l = lib();
+    l.book(json!({ "titolo": "Uno" }));
+    l.0.db().execute_batch("CREATE TEMP TRIGGER reindexed BEFORE UPDATE OF cerca ON main.libri BEGIN SELECT RAISE(ABORT, 'unexpected reindex'); END").unwrap();
+    l.put("/api/settings", json!({ "lingua": "it", "giorni_prestito": "14" }));
+    for days in ["0", "1000", "-1", "3.5", "abc"] {
+        assert_eq!(l.no("PUT", "/api/settings", json!({ "giorni_prestito": days })).0, 422);
+    }
+    assert_eq!(l.get("/api/settings")["giorni_prestito"], "14");
+}

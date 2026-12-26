@@ -1,14 +1,11 @@
-import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, frameTheme, get, h, icon, inside, kindName, LANGS, locale, moment, money, names, native, openFolder, openLink, pager, put, rating, restoreFrom, save, shelf, showError, suggest, sure, t, toast, today, upload, values } from './lib.js';
+import { $, $$, api, ask, backup, by, checkbox, chooseFolder, count, cover, day, fail, field, get, h, icon, inside, kindName, locale, moment, money, names, native, pager, put, rating, restoreFrom, save, shelf, suggest, sure, t, toast, today, upload, values } from './lib.js';
 import { weight } from './digital.js';
 import { tagForm, tagName } from './mine.js';
 import { join } from './names.js';
 import { genreTabs } from './genres.js';
-import { homeBox } from './home.js';
-import { programsBox } from './programs.js';
-import { readersBox } from './readers.js';
 import { go, render, restart } from './app.js';
-import { credits, discogsBox, switches, turnedOff, wireDiscogs } from './services.js';
-import { complete, exportDialog, length, shelfGrid, UNDER } from './books.js';
+import { discogsBox, wireDiscogs } from './services.js';
+import { complete, exportDialog, length, shelfGrid } from './books.js';
 import { bars, dots, wireCharts } from './charts.js';
 import { copyChoice } from './exemplars.js';
 import { comeBack, remindDialog, renewDialog } from './loans.js';
@@ -258,96 +255,6 @@ export async function files(el) {
   $('#basta', el)?.addEventListener('click', () => folder('').catch(fail));
 }
 
-// ---- settings and trash ----------------------------------------------------
-/** One service of import: what it gives, whether it is set, its fields. */
-const service = (id, name, what, on, fields, make) => h`<article class="servizio"><div class="capo"><h3>${name}</h3><span class="stato ${on ? 'in_lettura' : ''}" role="status">${on ? t('Configurato') : t('Da collegare')}</span></div><p>${what}</p>${fields}
-  <p class="esito" hidden></p><div class="azioni"><button type="button" class="b" data-prova="${id}">${t('Salva e prova')}</button><button type="button" class="link" data-crea="${id}">${make}</button></div></article>`;
-// what one's own server answered for the book it was tried with
-const SAID = { ok: 'Il server risponde, ma per {c} non restituisce titolo, descrizione né copertina.', sconosciuto: 'Il server risponde, ma non trova {c}, il libro usato per la prova.', strano: 'A quell’indirizzo c’è qualcosa, ma non risponde in JSON.' };
-const LOOK = () => ({
-  tema: [t('Tema'), [['', t('Come il sistema')], ['chiaro', t('Chiaro')], ['scuro', t('Scuro')]]], testo: [t('Grandezza del testo'), [['piccolo', t('Piccolo')], ['', t('Normale')], ['grande', t('Grande')], ['enorme', t('Molto grande')]]],
-  copertine: [t('Grandezza delle copertine'), [['piccole', t('Piccole')], ['', t('Normali')], ['grandi', t('Grandi')]]], densita: [t('Spazio negli elenchi'), [['fitta', t('Fitto')], ['', t('Normale')], ['larga', t('Largo')]]],
-});
-const ACCENTS = () => [['', t('Magenta di Pinakes')], ['#c62828', t('Rosso')], ['#b8560a', t('Arancio')], ['#8a6d00', t('Oro')], ['#1f7a3d', t('Verde')], ['#00747f', t('Petrolio')], ['#1f5fc4', t('Blu')], ['#7a3fc0', t('Viola')], ['#5f6368', t('Grigio')]];
-/** How the pages look: each choice is seen, and kept, at once. */
-function lookBox(el, s) {
-  const known = ACCENTS(), own = s.accento && !known.some(a => a[0] === s.accento);
-  put(el, h`<h2>${t('Aspetto')}</h2><p>${t('Ogni scelta vale subito, senza salvare.')}</p><br><div class="griglia">${Object.entries(LOOK()).map(([k, [name, options]]) => field(k, name, s[k], { options }))}
-    ${field('accento', t('Colore di accento'), own ? 'mio' : s.accento, { options: [...known, ['mio', t('Un colore mio')]], help: t('Viene schiarito o scurito in automatico per restare leggibile.') })}<div id="mio" ${own ? '' : h`hidden`}>${field('mio', t('Il tuo colore'), own ? s.accento : '#d70161', { type: 'color' })}</div></div>
-    <div role="group" aria-labelledby="sotto-cop"><h3 id="sotto-cop">${t('Sotto le copertine, oltre al titolo')}</h3><div class="spunte">${UNDER().map(([k, name]) => checkbox('sotto_' + k, name, window.aspetto.sotto(k)))}</div></div>`);
-  el.onchange = async () => {
-    const at = n => $(`[name=${n}]`, el), v = Object.fromEntries(['tema', 'testo', 'copertine', 'densita', 'accento'].map(k => [k, at(k).value]));
-    $('#mio', el).hidden = v.accento !== 'mio';
-    if (v.accento === 'mio') v.accento = at('mio').value;
-    // "nessuno" is a choice too: an empty one means that nobody has chosen yet
-    v.sotto_copertina = UNDER().map(u => u[0]).filter(k => at('sotto_' + k).checked).join(',') || 'nessuno';
-    try { await api('PUT', '/settings', v); window.aspetto(v); await frameTheme(v.tema); } catch (x) { fail(x); }
-  };
-}
-export async function settings(el) {
-  const s = await get('/settings');
-  put(el, h`<div class="testa"><h1>${t('Impostazioni')}</h1></div><section id="aspetto"></section><form class="blocco" novalidate>
-    <fieldset><legend>${t('Generali')}</legend><div class="griglia">${field('lingua', t('Lingua dell’interfaccia'), s.lingua, { options: [...LANGS, ...s.lingue] })}${field('nome', t('Nome della biblioteca'), s.nome, { help: t('Compare sulle etichette.') })}${field('giorni_prestito', t('Durata abituale di un prestito, in giorni'), s.giorni_prestito || 30, { type: 'number', attrs: 'min="1" max="999"' })}</div></fieldset>
-    <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
-      <h2>${t('Con una tua chiave')}</h2><div class="servizi">
-        ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token è il primo servizio interrogato.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
-        ${service('tmdb', 'TMDB', t('Film e serie: trama, interpreti, locandina ed età consigliata nella tua lingua. Con la chiave è il primo servizio interrogato.'), s.tmdb_key, h`${field('tmdb_key', t('Chiave di TMDB'), s.tmdb_key, { help: t('È gratuita per uso personale: vanno bene sia la chiave API sia il token di lettura.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di TMDB'))}
-        ${service('omdb', 'OMDb', t('I voti di IMDb, Rotten Tomatoes e Metacritic nella scheda di ogni film.'), s.omdb_key, h`${field('omdb_key', t('Chiave di OMDb'), s.omdb_key, { help: t('È gratuita, fino a mille richieste al giorno: arriva per email.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Chiedi la chiave sul sito di OMDb'))}
-        ${service('comicvine', 'Comic Vine', t('Fumetti: serie, numero, autori, personaggi e copertina. Il catalogo è in inglese.'), s.comicvine_key, h`${field('comicvine_key', t('Chiave di Comic Vine'), s.comicvine_key, { help: t('È gratuita per uso personale: la trovi nella pagina API del tuo account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Comic Vine'))}
-        ${service('google', 'Google Books', t('Libri: dati, descrizioni e copertine, anche di edizioni recenti.'), s.google_key, h`${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('È gratuita: si crea nella console di Google Cloud, attivando Books API.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Google'))}
-        ${service('europeana', 'Europeana', t('Libri antichi e rari, anche senza ISBN, dalle biblioteche d’Europa. Viene interrogata per ultima, se gli altri servizi non danno risultati.'), s.europeana_key, h`${field('europeana_key', t('Chiave di Europeana'), s.europeana_key, { help: t('È gratuita: si chiede dal proprio account.'), attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Chiedi la chiave sul sito di Europeana'))}
-        ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un server personale, come il plugin API Book Scraper di Pinakes web. È interrogato prima degli altri servizi.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('{isbn} viene sostituito dal codice. Se manca, il codice è aggiunto alla fine come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('Viene inviata nell’intestazione X-API-Key. Lascia vuoto il campo se il server non la richiede.'), attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
-      ${switches((s.servizi_spenti || '').split(','))}</fieldset>
-    <button class="b p">${t('Salva')}</button></form>
-    <section class="blocco" id="casa"></section>
-    <section class="blocco" id="rete"></section>
-    <section class="blocco"><h2>${t('Lettori e dispositivi')}</h2><p>${t('I libri digitali su Kindle, Kobo e altri lettori, con il cavo o per posta.')}</p><br><a class="b" href="#/dispositivi">${icon('libri')}${t('Apri lettori e dispositivi')}</a></section>
-    <section class="blocco"><h2>${t('Notizie')}</h2><p>${t('Articoli delle fonti RSS e Atom raccolti in un EPUB, a richiesta o nei giorni scelti.')}</p><br><a class="b" href="#/notizie">${icon('giornale')}${t('Apri le notizie')}</a></section>
-    <section class="blocco" id="programmi"></section>
-    <section class="blocco"><h2>${t('Cestino')}</h2><p>${t('I libri eliminati restano qui finché non lo svuoti.')}</p><br><a class="b" href="#/cestino">${icon('cestino')}${t('Apri il cestino')}</a></section>
-    <section class="blocco"><h2>${t('Tipi e campi')}</h2><p>${t('Francobolli, riviste, attrezzi: aggiungi i tipi che ti servono, e i campi che mancano.')}</p><br><a class="b" href="#/tipi">${icon('matita')}${t('Apri tipi e campi')}</a></section>
-    <section class="blocco"><h2>${t('Estensioni')}</h2><p>${t('Altri cataloghi, formati di importazione e di esportazione, temi e lingue, da un file.')}</p><br><a class="b" href="#/estensioni">${icon('piu')}${t('Apri le estensioni')}</a></section>
-    <section class="blocco"><h2>${t('Servizi collegati')}</h2><p>${t('Un server Jellyfin per aprire i film e la musica da qui, un account Mastodon per pubblicare le proprie letture.')}</p><br><a class="b" href="#/collegati">${icon('rete')}${t('Apri i servizi collegati')}</a></section>
-    ${credits()}
-    <section class="blocco"><h2>${t('Informazioni')}</h2><dl><dt>${t('Versione')}</dt><dd>${s.versione}</dd><dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl><br><p id="nuove" role="status"></p><div class="azioni"><button type="button" class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div><br><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button></section>`);
-  lookBox($('#aspetto', el), s);
-  homeBox($('#rete', el)).catch(fail); readersBox($('#casa', el)).catch(fail); programsBox($('#programmi', el)).catch(fail);
-  $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
-  // only when asked: the program calls nobody by itself
-  $('#agg', el).onclick = async e => {
-    const b = e.currentTarget, say = $('#nuove', el); b.disabled = true;
-    try {
-      const u = await get('/update');
-      put(say, u.nuova ? t('È uscita la {v}. Scarica l’installatore e aprilo: la biblioteca resta dov’è.', { v: u.ultima }) : u.ultima ? t('Hai già l’ultima versione.') : t('Le versioni non sono pubbliche: le trovi nella pagina del progetto, se vi hai accesso.'));
-      if (u.nuova || !u.ultima) { const l = put(document.createElement('span'), h` <button type="button" class="link">${t('Apri la pagina')}</button>`); $('button', l).onclick = () => openLink(u.pagina); say.append(l); }
-    } catch (x) { fail(x); }
-    b.disabled = false;
-  };
-  $('#web', el).onclick = () => openLink('https://github.com/fabiodalez-dev/Pinakes');
-  const SITE = { discogs: 'https://www.discogs.com/settings/developers', tmdb: 'https://www.themoviedb.org/settings/api', omdb: 'https://www.omdbapi.com/apikey.aspx', comicvine: 'https://comicvine.gamespot.com/api/', europeana: 'https://www.europeana.eu/account/api-keys', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
-  $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
-  $$('[data-prova]', el).forEach(b => b.onclick = async () => {
-    const card = b.closest('.servizio'), inputs = $$('input', card), note = $('.esito', card), mark = $('.stato', card), show = (c, w) => { mark.className = 'stato ' + c; mark.textContent = w; };
-    b.disabled = true; note.hidden = true;
-    try {
-      const v = Object.fromEntries(inputs.map(i => [i.name, i.value.trim()]));
-      await api('PUT', '/settings', v); Object.assign(s, v);
-      const r = await get('/settings/' + b.dataset.prova), k = r.stato, got = [r.titolo && t('titolo'), r.descrizione && t('descrizione'), r.copertina && t('copertina')].filter(Boolean);
-      if (r.codice && k in SAID) { note.hidden = false; note.textContent = k === 'ok' && got.length ? t('Per {c} ha dato: {n}.', { c: r.codice, n: got.join(', ') }) : t(SAID[k], { c: r.codice }); }
-      show(...{ sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], finito: ['fuori', t('Finito per oggi')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k]);
-    } catch (x) { showError(b.form, x); }
-    b.disabled = false;
-  });
-  $('form', el).onsubmit = async e => {
-    e.preventDefault();
-    const v = { ...values(e.target), servizi_spenti: turnedOff(e.target) }, fresh = v.discogs_token?.trim() && v.discogs_token.trim() !== s.discogs_token;
-    try {
-      await api('PUT', '/settings', v); await restart(); toast(t('Salvato.'));
-      // a wrong token is told here, not at the next record
-      if (fresh) { const k = (await get('/settings/discogs')).stato; toast(k === 'ok' ? t('Discogs accetta il token.') : k === 'rifiutato' ? t('Discogs rifiuta il token: controlla di averlo copiato intero.') : t('Token salvato ma non verificato: Discogs non risponde.'), k !== 'ok'); }
-    } catch (x) { showError(e.target, x); }
-  };
-}
 export async function trash(el, _m, q) {
   const r = await get('/books', { cestino: 1, page: q.get('page') || 1 });
   if (!r.items.length && r.page > 1) return go('/cestino?page=' + (r.page - 1));

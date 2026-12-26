@@ -15,7 +15,9 @@ pub struct Service {
 }
 const fn free(id: &'static str, hosts: &'static [&'static str]) -> Service { Service { id, hosts, key: None, pause: 0 } }
 
-pub const ALL: [Service; 19] = [
+pub const ALL: [Service; 20] = [
+    // Its host is chosen by the owner. Withholding the endpoint stops the lookup.
+    Service { id: "custom", hosts: &[], key: Some("custom_url"), pause: 0 },
     free("sbn", &["opac.sbn.it"]),
     free("openlibrary", &["openlibrary.org", "covers.openlibrary.org"]),
     Service { id: "google", hosts: &["www.googleapis.com"], key: Some("google_key"), pause: 0 },

@@ -1,7 +1,7 @@
 //! Who an author is, asked of Wikidata, Wikipedia and Commons only when somebody wants to know: nothing but the name leaves this computer.
 use crate::items::{entities, first, down, ids, label, wikidata, word, Got};
 use crate::scrape::{get_json, Fetch};
-use crate::{re, text, Error, Res};
+use crate::{text, Error, Res};
 use serde_json::{json, Value};
 
 fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }

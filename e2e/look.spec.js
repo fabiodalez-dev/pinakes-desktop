@@ -184,3 +184,21 @@ test('a language written from right to left turns the page, its arrows and its k
     await expect.poll(async () => { const r = await d.locator('summary + div').boundingBox(); return r.x >= 0 && r.x + r.width <= 420; }).toBe(true);
   }
 });
+
+test('one title has one cover, preserving the picture in the catalogue and on its page', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Un unico titolo' });
+  expect((await fetch(lib.url + 'api/books/' + b.id + '/cover', { method: 'POST', body: png(72, 131, 146) })).ok).toBe(true);
+  await app.route('**/api/books?*', async route => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('ids', b.id);
+    await route.fulfill({ response: await route.fetch({ url: url.href }) });
+  });
+  await app.open('/catalogo');
+  await expect(app.locator('#main .cop')).toHaveCount(1);
+  for (const selector of ['.unico', '.tomo']) {
+    const img = app.locator(selector + ' .cop img');
+    await expect(img).toBeVisible();
+    await expect(img).toHaveCSS('object-fit', 'contain');
+    if (selector === '.unico') await img.click();
+  }
+});

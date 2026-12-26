@@ -37,11 +37,20 @@ export async function nearly(box, p, to, list) {
 }
 
 const picked = new Set();
-let view = null;
-const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'tag', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare', 'posto', 'entrati_da', 'entrati_a', ...Object.keys(GAPS), 'con_prezzo'];
+export let view = 'griglia';
+export const setView = v => { view = v === 'lista' ? v : 'griglia'; };
+export async function switchView(el, redraw) {
+  const button = $('#vista', el), vista = view === 'lista' ? 'griglia' : 'lista';
+  button.disabled = true;
+  try {
+    await api('PUT', '/settings', { vista });
+    setView(vista);
+    if (el.isConnected) redraw();
+  } catch (e) { button.disabled = false; fail(e); }
+}
+const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'tag', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'disponibili', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare', 'posto', 'entrati_da', 'entrati_a', ...Object.keys(GAPS), 'con_prezzo'];
 
 export async function list(el, _m, q, wish) {
-  view ??= (await get('/settings')).vista || 'griglia';
   const p = Object.fromEntries([...q].filter(([, v]) => v !== ''));
   const ask_ = { per: view === 'lista' ? 60 : 48, ...p, desiderata: wish ? (p.casa ? 'casa' : 1) : p.desiderata ?? 0 };
   const [r, genres, shelves, opt, { items: tags }, { items: own }] = await Promise.all([get('/books', ask_), get('/genres'), get('/shelves'), get('/options'), get('/tags'), get('/fields')]), mine = ownFilters(own, p);
@@ -50,7 +59,7 @@ export async function list(el, _m, q, wish) {
   const base = wish ? '/desideri' : '/libri', press = wish ? '' : await nearby(p, '');
   const set = (o, keep) => { const n = { ...p, ...(keep ? {} : { page: '' }), ...o }; go(base + '?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null))); };
   const active = [...FILTERS, ...mine.keys].filter(k => p[k]);
-  const label = { ...mine.said, tag: v => tags.find(x => x.id == v)?.nome, stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: kindName, lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: count(+v) }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, ore: v => t('Entro {n} ore', { n: v }), preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione'), posto: v => { const s = shelves.items.find(x => x.id == v); return s && t('Posizione: {n}', { n: shelf(s) }); }, entrati_da: v => t('Entrati dal {d}', { d: day(v) }), entrati_a: v => t('Entrati fino al {d}', { d: day(v) }), con_prezzo: () => t('Con un prezzo'), ...Object.fromEntries(Object.entries(GAPS).map(([k, l]) => [k, () => t(l)])) };
+  const label = { ...mine.said, tag: v => tags.find(x => x.id == v)?.nome, stato: v => t(STATES[v] || v), genere: v => genres.items.find(g => g.id == v)?.nome, media: kindName, lingua: v => v, posizione: v => { const s = shelves.items.find(x => x.id == v); return s && shelf(s); }, voto: v => t('Almeno {n} stelle', { n: count(+v) }), anno_da: v => t('Dal {n}', { n: v }), anno_a: v => t('Fino al {n}', { n: v }), dewey: v => 'Dewey ' + v, ore: v => t('Entro {n} ore', { n: v }), preferiti: () => t('Preferiti'), da_ricontrollare: () => t('Da ricontrollare'), disponibili: () => t('Disponibili in casa'), prestati: () => t('In prestito'), senza_copertina: () => t('Senza copertina'), senza_posizione: () => t('Senza posizione'), posto: v => { const s = shelves.items.find(x => x.id == v); return s && t('Posizione: {n}', { n: shelf(s) }); }, entrati_da: v => t('Entrati dal {d}', { d: day(v) }), entrati_a: v => t('Entrati fino al {d}', { d: day(v) }), con_prezzo: () => t('Con un prezzo'), ...Object.fromEntries(Object.entries(GAPS).map(([k, l]) => [k, () => t(l)])) };
   const who = await heading(p, false, wish);
   put(el, h`<div class="testa"><div><h1>${wish ? t('Desideri') : t('Collezione')}</h1><p>${wish ? t('Titoli da acquistare, esclusi dai conteggi della collezione.') : ''} ${t('Risultati: {n}', { n: count(r.total) })}</p></div>
       <div class="azioni"><a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${icon('piu')}${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>${wish ? h`<a class="b" href="#/catalogo/tasca">${icon('telefono')}${t('In tasca')}</a>` : ''}</div></div>
@@ -71,7 +80,7 @@ export async function list(el, _m, q, wish) {
       ${field('posizione', t('Posizione'), p.posizione, { options: [['', t('Tutte')], ...shelves.items.map(s => [s.id, shelf(s)])] })}
       ${field('voto', t('Voto minimo'), p.voto, { options: [['', t('Tutti')], ...HALVES.map(n => [n, starry(n)])] })}
       ${field('anno_da', t('Anno, dal'), p.anno_da, { type: 'number' })}${field('anno_a', t('Anno, al'), p.anno_a, { type: 'number' })}${field('ore', t('Si finisce in, ore'), p.ore, { type: 'number', attrs: 'min="0.5" step="0.5"', help: t('Al tuo passo, da dove sei arrivato.') })}${mine.inputs}</div>
-      <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
+      <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${wish ? '' : checkbox('disponibili', t('Disponibili in casa'), p.disponibili)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
     ${press}<div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
     ${pager(r)}<div class="quasi"></div>
@@ -87,7 +96,7 @@ export async function list(el, _m, q, wish) {
   bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!bar.isConnected) return; set({ q: bar.q.value.trim() }); waitFocus('.cerca input'); }, 350); };
   bar.sort.onchange = () => set({ sort: bar.sort.value, dir: ['voto', 'letto', 'anno', 'imdb'].includes(bar.sort.value) ? 'desc' : '' });
   $('#dir', el)?.addEventListener('click', () => set({ dir: p.dir === 'desc' ? '' : 'desc' }));
-  $('#vista', el).onclick = async () => { view = view === 'lista' ? 'griglia' : 'lista'; await api('PUT', '/settings', { vista: view }); render(); };
+  $('#vista', el).onclick = () => switchView(el, render);
   $('#filt', el).onclick = e => { const f = $('#filtri', el); f.hidden = !f.hidden; e.currentTarget.setAttribute('aria-expanded', String(!f.hidden)); };
   const now = () => Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] ?? ''));
   wirePicks(el, { asked: { ...p, desiderata: ask_.desiderata }, now, choose: (k, v) => { set({ [k]: v }); waitFocus(`[data-f=${k}] summary`); } });

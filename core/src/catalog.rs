@@ -522,12 +522,16 @@ pub fn rows(c: &Connection, sql: &str, p: &[Sql]) -> Res<Vec<Value>> {
     Ok(c.prepare(sql)?.query_map(params_from_iter(p), row_json)?.collect::<Result<_, _>>()?)
 }
 
+// Titles, not copies: a title may be both lent out and still on the shelf.
+const PRESENT: &str = "l.copie_totali - (SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato = 'persa')";
+const LENT: &str = "(SELECT count(*) FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)";
+fn available() -> String { format!("l.is_desiderata = 0 AND {PRESENT} > {LENT}") }
+
 fn select() -> String {
     let f: Vec<String> = FIELDS.iter().map(|(k, _)| format!("l.{k}")).collect();
     format!("SELECT l.id, {}, l.deleted_at, col.nome AS collana, g.nome AS genere, \
         p.percorso AS posizione, CASE WHEN p.id IS NULL THEN NULL ELSE json_object('stanza', p.stanza, 'scaffale', p.scaffale, 'mensola', p.mensola, 'percorso', p.percorso) END AS scaffale_, \
-        (SELECT count(*) FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL) AS prestate, \
-        l.copie_totali - (SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato = 'persa') AS copie_presenti \
+        {LENT} AS prestate, {PRESENT} AS copie_presenti \
         FROM libri l LEFT JOIN collane col ON col.id = l.collana_id LEFT JOIN generi g ON g.id = l.genere_id LEFT JOIN posizioni p ON p.id = l.posizione_id ", f.join(", "))
 }
 
@@ -639,6 +643,7 @@ pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
     if r.q("preferiti") == "1" { w.push("l.preferito = 1".into()) }
     // what an e-reader can open: who only looks is not told which items have a file
     if mine && r.q("per_lettore") == "1" { w.push(crate::opds::HAS.into()) }
+    if r.q("disponibili") == "1" { w.push(available()); }
     if r.q("prestati") == "1" { w.push("EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)".into()) }
     if r.q("da_ricontrollare") == "1" { w.push("l.da_ricontrollare = 1".into()) }
     if r.q("senza_copertina") == "1" { w.push("l.copertina IS NULL".into()) }
@@ -675,7 +680,7 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
     // in a series of its own an item has the number it has there, not the one of its first series
     let number = r.q("collana").parse::<i64>().map_or("l.numero_serie".into(), |s| format!("CASE WHEN l.collana_id = {s} THEN l.numero_serie ELSE coalesce((SELECT numero_serie FROM libri_collane WHERE libro_id = l.id AND collana_id = {s}), l.numero_serie) END"));
     let order = match r.q("sort") {
-        "raccolta" => format!("(SELECT ordine FROM raccolte_libri WHERE libro_id = l.id AND raccolta_id = {}), l.ordine_titolo, l.id", r.q("raccolta").parse::<i64>().unwrap_or(0)),
+        "raccolta" => format!("(SELECT ordine FROM raccolte_libri WHERE libro_id = l.id AND raccolta_id = {}) {desc}, l.ordine_titolo, l.id", r.q("raccolta").parse::<i64>().unwrap_or(0)),
         "titolo" => format!("l.ordine_titolo {desc}, l.id {desc}"),
         "autore" => format!("l.ordine_autore = '', l.ordine_autore {desc}, l.ordine_titolo, l.id"),
         "anno" => format!("l.anno_pubblicazione IS NULL, l.anno_pubblicazione {desc}, l.ordine_titolo, l.id"),
@@ -1244,7 +1249,7 @@ pub fn overview(c: &Connection, r: &Req) -> Res<Value> {
         rows(c, &format!("SELECT {what}, count(*) AS n FROM libri l {join} {w} GROUP BY 1 ORDER BY {order}"), &p)
     };
     let (w, p) = but(&[], "0")?;
-    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM raccolte_libri x WHERE x.libro_id = l.id)),0) AS in_raccolta, coalesce(sum(EXISTS (SELECT 1 FROM libri_tag x WHERE x.libro_id = l.id)),0) AS con_tag, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati FROM libri l {w}"), params_from_iter(&p), row_json)?;
+    let mut all = c.query_row(&format!("SELECT count(*) AS libri, coalesce(sum(stato_lettura='letto'),0) AS letti, coalesce(sum(stato_lettura='da_leggere'),0) AS da_leggere, coalesce(sum(preferito),0) AS preferiti, coalesce(sum(collana_id IS NOT NULL),0) AS in_collana, coalesce(sum(EXISTS (SELECT 1 FROM raccolte_libri x WHERE x.libro_id = l.id)),0) AS in_raccolta, coalesce(sum(EXISTS (SELECT 1 FROM libri_tag x WHERE x.libro_id = l.id)),0) AS con_tag, coalesce(sum(EXISTS (SELECT 1 FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)),0) AS prestati, coalesce(sum({}),0) AS disponibili FROM libri l {w}", available()), params_from_iter(&p), row_json)?;
     // wishes follow the kind of item only: they have no shelf and nobody has read them
     let wishes: i64 = match r.q("media") {
         "" => c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL AND is_desiderata = 1 AND desidera = 1", [], |x| x.get(0))?,

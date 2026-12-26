@@ -62,3 +62,29 @@ test('a record says it in its own words', async ({ app }) => {
   await expect(app.locator('.tracce li')).toHaveCount(2);
   await expect(app.locator('.segni')).toContainText('Da ascoltare');
 });
+
+test('the parts of the page start on one line, with the covers under their title', async ({ app }) => {
+  for (const [at, width] of [[4, 1440], [4, 390], [1, 1440]]) {
+    await app.setViewportSize({ width, height: 860 });
+    await app.open('/scheda/' + ids[at]);
+    const boxes = await app.locator('main').evaluate(m => {
+      const box = e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: r.y, end: r.bottom }; };
+      return { page: box(m.querySelector('.interno')), rows: [...m.querySelectorAll('.vicini')].map(v => ({ title: box(v.querySelector('h2')), cover: box(v.querySelector('.cop')), at: box(v) })) };
+    });
+    expect(boxes.rows.length).toBeGreaterThan(0);
+    let above = boxes.page.end;
+    for (const r of boxes.rows) {
+      expect([r.title.x, r.cover.x]).toEqual([boxes.page.x, boxes.page.x]);
+      expect(r.cover.y).toBeGreaterThan(r.title.end);
+      expect(r.title.y - above).toBeGreaterThan(40);
+      above = r.at.end;
+    }
+  }
+});
+
+test('rows of tables and lists are told apart by space, not by rules', async ({ app }) => {
+  await app.open('/libri');
+  await app.locator('#vista').click();
+  await expect(app.locator('.tab tbody tr').first()).toBeVisible();
+  expect(await app.locator('.tab :is(th, td)').evaluateAll(l => l.filter(e => parseFloat(getComputedStyle(e).borderBlockEndWidth)).length)).toBe(0);
+});
