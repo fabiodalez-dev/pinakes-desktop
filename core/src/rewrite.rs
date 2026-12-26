@@ -68,7 +68,8 @@ pub fn adopt(app: &App, f: &Value, make: impl FnOnce(&Path) -> Res<()>) -> Res<(
         // somebody else may have changed it in the meantime
         let n = c.execute("UPDATE main.digitali SET originale = coalesce(originale, posto), posto = ?, collegato = 0, dimensione = ?, impronta = ? WHERE id = ? AND posto = ?", params![name, seen.size as i64, seen.print, f["id"].as_i64(), f["posto"].as_str()])?;
         if n == 0 { return Err(Error::new(409, "Il file è stato modificato nel frattempo: riapri la pagina.")); }
-        digital::sweep(app, &c)
+        digital::tidy(app, &c);
+        Ok(())
     });
     if done.is_err() { let _ = std::fs::remove_file(&part); if digital::one(&app.db(), f["id"].as_i64().unwrap_or(0)).is_ok_and(|x| x["posto"] != name.as_str()) { let _ = std::fs::remove_file(&to); } }
     done
@@ -83,7 +84,9 @@ pub fn original(app: &App, f: &Value, back: bool) -> Res<()> {
         let seen = digital::look(&p, "x.epub")?;
         app.db().execute("UPDATE main.digitali SET posto = originale, collegato = ?, originale = NULL, dimensione = ?, impronta = ? WHERE id = ?", params![link, seen.size as i64, seen.print, id])?;
     } else { app.db().execute("UPDATE main.digitali SET originale = NULL WHERE id = ?", [id])?; }
-    digital::sweep(app, &app.db())
+    digital::tidy(app, &app.db());
+    if back { crate::edit::realign(app, id.unwrap_or(0)); }
+    Ok(())
 }
 
 // ---- the description of a book -----------------------------------------------------

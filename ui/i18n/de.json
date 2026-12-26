@@ -1650,6 +1650,7 @@
 "Nel file manca la colonna del titolo o dell'ISBN.": "In der Datei fehlt die Spalte mit Titel oder ISBN.",
 "Nel file manca la colonna del titolo.": "In der Datei fehlt die Titelspalte.",
 "Nel file, «Apri la biblioteca con questo elenco» porta qui ciò che è stato annotato. In alternativa l’elenco copiato si incolla qui sotto.": "In der Datei bringt „Bibliothek mit dieser Liste öffnen“ das Notierte hierher. Alternativ wird die kopierte Liste unten eingefügt.",
+"Nel frattempo il file è cambiato nella biblioteca. In Calibre salva la copia con un altro nome, poi scarta questa: quella salvata si può aggiungere come file nuovo.": "Die Datei in der Bibliothek hat sich inzwischen geändert. Die Kopie in Calibre unter einem anderen Namen speichern und diese hier verwerfen: Die gespeicherte lässt sich als neue Datei hinzufügen.",
 "Nella biblioteca resta solo il file modificato. Un originale collegato rimane nella sua cartella.": "In der Bibliothek bleibt nur die geänderte Datei. Ein verknüpftes Original bleibt in seinem Ordner.",
 "Nella collana {n}": "In der Reihe {n}",
 "Nella collezione c’è un titolo simile:": "In der Sammlung gibt es einen ähnlichen Titel:",

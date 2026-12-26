@@ -90,11 +90,13 @@ export async function editBook(el, m) {
   el.onclick = e => { const b = e.target.closest('[data-apri]'); if (b && S.parti.some(p => p.percorso === b.dataset.apri)) open(b.dataset.apri, +b.dataset.riga).catch(fail); };
   $('#controlla', el).onclick = async () => { try { say((await api('POST', `/digital/${id}/check`, body())).problemi); $('#problemi', el).scrollIntoView({ block: 'nearest' }); } catch (e) { fail(e); } };
   $('#salva', el).onclick = async e => {
-    const b = e.currentTarget; b.disabled = true;
+    const b = e.currentTarget, sent = { ...drafts }, listed = contents; b.disabled = true;
     try {
       S = await api('POST', `/digital/${id}/source`, { ...body(), impronta: S.impronta });
-      for (const p in drafts) { had[p] = drafts[p]; delete drafts[p]; }
-      contents = null; touch(); say(S.problemi); index();
+      // what was written while it was being saved is still to be saved
+      for (const p in sent) { had[p] = sent[p]; if (drafts[p] === sent[p]) delete drafts[p]; }
+      if (contents === listed) contents = null;
+      touch(); say(S.problemi); index();
       toast(t('Salvato.'));
     } catch (x) {
       b.disabled = false; toast(x.message, true);

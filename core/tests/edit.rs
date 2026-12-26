@@ -84,3 +84,15 @@ fn the_contents_are_written_in_both_places() {
     assert!(x.contains("Uno &amp; \"due\"") && x.contains("src=\"testo/tre.xhtml#fine\"") && x.contains("playOrder=\"4\""), "{x}");
     for bad in [json!([{ "titolo": "", "percorso": ONE }]), json!([{ "titolo": "x", "percorso": "../fuori" }])] { assert_eq!(l.no("POST", &format!("{u}/source"), json!({ "impronta": v["impronta"], "indice": bad })).0, 422); }
 }
+
+#[test]
+fn a_copy_that_cannot_be_read_does_not_make_a_change_a_failure() {
+    let l = lib();
+    let (_, u) = book(&l);
+    std::fs::create_dir_all(l.1.join("copie")).unwrap();
+    std::fs::write(l.1.join("copie/20200101-100000-giorno.db"), b"niente").unwrap();
+    assert!(l.get("/api/copies")["items"].as_array().unwrap().iter().any(|c| c["nome"] == "20200101-100000-giorno.db"), "{}", l.get("/api/copies"));
+    let (s, t) = (l.get(&format!("{u}/source")), text(&l, &u, ONE));
+    let v = l.post(&format!("{u}/source"), json!({ "impronta": s["impronta"], "parti": { ONE: t.replacen("<p", "<p>Nuovo.</p><p", 1) } }));
+    assert_ne!(v["impronta"], s["impronta"]);
+}

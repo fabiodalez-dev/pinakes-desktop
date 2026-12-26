@@ -231,7 +231,7 @@ pub fn route(app: &App, a: &Value, at: &str, p: &[&str], r: &Req, token: &str) -
 
 // ---- the setting on the reader, with a cable -----------------------------------------
 
-fn setting(root: &Path) -> Option<PathBuf> { let root = root.canonicalize().ok()?; root.join(".kobo/Kobo/Kobo eReader.conf").canonicalize().ok().filter(|p| p.starts_with(&root) && p.is_file()) }
+fn setting(root: &Path) -> Option<PathBuf> { let root = crate::digital::real(root).ok()?; crate::digital::real(&root.join(".kobo/Kobo/Kobo eReader.conf")).ok().filter(|p| p.starts_with(&root) && p.is_file()) }
 fn written(p: &Path) -> Res<String> {
     let bad = || Error::new(422, "Il file di configurazione del Kobo non è leggibile.");
     if std::fs::metadata(p)?.len() > 4 << 20 { return Err(bad()); }

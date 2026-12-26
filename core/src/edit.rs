@@ -218,6 +218,17 @@ fn follow(c: &Connection, id: i64, words: &HashMap<usize, Vec<char>>) -> Res<()>
     Ok(())
 }
 
+/// The same for a file that has changed as a whole: every chapter is looked at again. The file is already in its place, so what goes wrong here is only noted.
+pub fn realign(app: &App, id: i64) {
+    let done = (|| {
+        let (_, mut e) = open(app, id)?;
+        let at = reader::spine(&e);
+        let words = at.iter().filter_map(|(p, n)| Some((*n, reader::letters(&mut e, p)?))).collect();
+        tx(app, |c| follow(c, id, &words))
+    })();
+    if let Err(e) = done { app.log(&format!("highlights not moved: {} {}", e.msg, e.data)); }
+}
+
 pub fn route(app: &App, m: &str, id: i64, what: &str, r: &Req) -> Res<Value> {
     let (f, mut e) = open(app, id)?;
     match (m, what, r.q("p")) {

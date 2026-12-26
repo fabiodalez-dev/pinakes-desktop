@@ -45,9 +45,9 @@ fn state(app: &App) -> Res<Value> {
 fn choose(app: &App, p: &str) -> Res<Value> {
     if p.is_empty() { db::set_setting(&app.db(), PLACE, "")?; return state(app); }
     let bad = || Error::new(422, "In questa posizione non c’è Calibre.").with(json!({ "field": "percorso" }));
-    let dir = Some(Path::new(p)).filter(|p| p.is_absolute()).and_then(within).and_then(|d| std::fs::canonicalize(d).ok()).ok_or_else(bad)?;
+    let dir = Some(Path::new(p)).filter(|p| p.is_absolute()).and_then(within).and_then(|d| digital::real(&d).ok()).ok_or_else(bad)?;
     // nothing that came into the library is ever run
-    if std::fs::canonicalize(&app.dir).is_ok_and(|a| dir.starts_with(a)) { return Err(bad()); }
+    if digital::real(&app.dir).is_ok_and(|a| dir.starts_with(a)) { return Err(bad()); }
     let (ok, said) = run(quiet(&dir.join(format!("ebook-convert{EXE}"))).arg("--version"), Duration::from_secs(60), &Arc::default())?;
     if !ok || !said.to_lowercase().contains("calibre") { return Err(bad()); }
     db::set_setting(&app.db(), PLACE, dir.to_str().ok_or_else(bad)?)?;
@@ -120,18 +120,27 @@ pub fn convert(app: &App, id: i64, into: &str) -> Res<Value> {
 
 /// The copy the editor works on. The file of the library changes only when somebody takes it back.
 pub fn bench(app: &App, id: i64) -> PathBuf { digital::folder(app).join(format!("modifica-{id}.epub")) }
+/// Beside it, what the file was when it was given to the editor, and what the library had then: a correction made here in the
+/// meantime is not lost under the copy.
+fn born(app: &App, id: i64) -> PathBuf { digital::folder(app).join(format!("modifica-{id}.da")) }
 fn editor(app: &App, m: &str, id: i64) -> Res<Value> {
     let f = digital::one(&app.db(), id)?;
-    let at = bench(app, id);
+    let (at, note) = (bench(app, id), born(app, id));
+    let now = f["impronta"].as_str().unwrap_or("");
+    let was = std::fs::read_to_string(&note).unwrap_or_default();
+    let (copied, had) = was.split_once('\n').unwrap_or((now, now));
     match m {
         "POST" => {
             if f["formato"] != "epub" { return Err(Error::new(422, "Solo gli EPUB possono essere modificati.")); }
             if f["protetto"] == 1 { return Err(crate::reader::locked()); }
             let (with, from) = (tool(app, "ebook-edit")?, digital::there(app, &f)?);
             // one already begun is opened again as it was left
-            if !at.exists() {
+            // begun on a file that has changed since, and never touched: it is made again
+            let stale = at.exists() && had != now && digital::print_of(&at).is_ok_and(|p| p.0 == copied);
+            if !at.exists() || stale {
                 digital::room(&digital::folder(app), std::fs::metadata(&from)?.len())?;
                 std::fs::copy(&from, &at)?;
+                std::fs::write(&note, format!("{}\n{now}", digital::print_of(&at)?.0))?;
             }
             // left open since another day, or put there by somebody: it is still a book, or it is not opened
             if ebook::kind(&at, "x.epub").ok() != Some("epub") { return Err(Error::new(422, "Il file è illeggibile o danneggiato.")); }
@@ -140,13 +149,16 @@ fn editor(app: &App, m: &str, id: i64) -> Res<Value> {
         }
         "PUT" => {
             if !at.is_file() { return Err(gone()); }
-            if digital::print_of(&at)?.0 == f["impronta"].as_str().unwrap_or("") { return Err(Error::new(409, "Il file non è stato ancora modificato: salvalo in Calibre e riprova.")); }
+            if digital::print_of(&at)?.0 == copied { return Err(Error::new(409, "Il file non è stato ancora modificato: salvalo in Calibre e riprova.")); }
+            if had != now { return Err(Error::new(409, "Nel frattempo il file è cambiato nella biblioteca. In Calibre salva la copia con un altro nome, poi scarta questa: quella salvata si può aggiungere come file nuovo.")); }
             let e = ebook::Epub::open(&at)?;
             if e.locked || e.spine.is_empty() { return Err(Error::new(422, "Il file è illeggibile o danneggiato.")); }
             drop(e);
             rewrite::adopt(app, &f, |to| Ok(std::fs::rename(&at, to)?))?;
+            let _ = std::fs::remove_file(&note);
+            crate::edit::realign(app, id);
         }
-        _ => { if at.exists() { std::fs::remove_file(&at)?; } }
+        _ => { if at.exists() { std::fs::remove_file(&at)?; } let _ = std::fs::remove_file(&note); }
     }
     Ok(json!({}))
 }

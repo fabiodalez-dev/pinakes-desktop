@@ -1650,6 +1650,7 @@
 "Nel file manca la colonna del titolo o dell'ISBN.": "Filen mangler kolonnen med titel eller ISBN.",
 "Nel file manca la colonna del titolo.": "Titelkolonnen mangler i filen.",
 "Nel file, «Apri la biblioteca con questo elenco» porta qui ciò che è stato annotato. In alternativa l’elenco copiato si incolla qui sotto.": "I filen bringer »Åbn biblioteket med denne liste« det noterede hertil. Ellers indsættes den kopierede liste herunder.",
+"Nel frattempo il file è cambiato nella biblioteca. In Calibre salva la copia con un altro nome, poi scarta questa: quella salvata si può aggiungere come file nuovo.": "Filen i biblioteket er ændret i mellemtiden. Gem kopien i Calibre under et andet navn, og kassér så denne: Den gemte kopi kan tilføjes som en ny fil.",
 "Nella biblioteca resta solo il file modificato. Un originale collegato rimane nella sua cartella.": "Kun den ændrede fil bliver i biblioteket. En tilknyttet original bliver i sin mappe.",
 "Nella collana {n}": "I serien {n}",
 "Nella collezione c’è un titolo simile:": "Der er en lignende titel i samlingen:",

@@ -46,6 +46,23 @@ test('a book is read inside the program, and nothing of it can act', async ({ ap
   await expect(app.locator('main h1')).toHaveText('Da leggere');
 });
 
+test('the place in a chapter stays after the page is closed', async ({ app, lib }) => {
+  const { f } = await open(app, lib, 'pinocchio.epub', { stato_lettura: 'in_lettura' });
+  const at = async () => { const d = await lib.api('GET', `/digital/${f}`); return [d.punto, d.fatto]; };
+  const away = [() => app.getByRole('button', { name: 'Indietro' }).click(), () => app.evaluate(() => { location.hash = '#/libri'; })];
+  for (const go of away) {
+    if (go !== away[0]) { await app.open(`/leggi/${f}`); await expect(app.locator('.leggio footer')).toContainText('%'); }
+    await app.getByRole('slider', { name: 'Posizione nel libro' }).fill('400');
+    await expect(app.locator('[data-quanto]')).not.toHaveText('0%');
+    await app.waitForTimeout(2500); // long enough for the place to be saved by itself
+    const was = await at();
+    expect(was[1]).toBeGreaterThan(0.2);
+    await go();
+    await expect(app.locator('.leggio')).toHaveCount(0);
+    await app.waitForTimeout(1000); // what the closed page still had to say has been said
+    expect(await at()).toEqual(was);
+  }
+});
 test('the page left is the page found, and the bookmark of the diary follows', async ({ app, lib }) => {
   const { id, f } = await open(app, lib, 'dante.pdf', { numero_pagine: 5, stato_lettura: 'in_lettura' });
   await expect(app.locator('[data-dove]')).toHaveText('Pagina 1 di 5');

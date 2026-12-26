@@ -57,7 +57,7 @@ fn choose(app: &App, list: &Value) -> Res<Value> {
         // one whose disk is away stays in the list
         let p = if had.iter().any(|h| h == f) { f.to_string() } else {
             if !crate::markdown::good_folder(app, f) { return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(json!({ "field": "cartella" }))); }
-            std::fs::canonicalize(f)?.to_str().ok_or_else(|| Error::new(422, "Il nome del file contiene caratteri non validi: cambialo e riprova."))?.to_string()
+            digital::real(Path::new(f))?.to_str().ok_or_else(|| Error::new(422, "Il nome del file contiene caratteri non validi: cambialo e riprova."))?.to_string()
         };
         if all.iter().any(|a| within(&p, a)) { return Err(Error::new(409, "Questa cartella è già seguita.").with(json!({ "field": "cartella" }))); }
         all.retain(|a| !within(a, &p));
@@ -96,15 +96,16 @@ fn walk(root: &Path, left: &mut usize, out: &mut HashMap<String, (i64, i64)>) {
 
 /// Goes through the folders. What was seen already and has not changed is not opened again.
 pub fn scan(app: &App) -> Res<Value> {
-    let (all, start) = (folders(&app.db())?, Instant::now());
+    let all = folders(&app.db())?;
     if all.is_empty() { return Ok(json!({ "finito": true, "nuovi": 0, "spostati": 0, "letti": 0, "troppi": false })); }
     let (mut left, mut seen, mut read) = (NAMES, HashMap::new(), 0);
     let there: Vec<&String> = all.iter().filter(|f| Path::new(f).is_dir()).collect();
     for f in &there { walk(Path::new(f), &mut left, &mut seen); }
     let known: HashMap<String, (i64, i64)> = rows(&app.db(), "SELECT percorso, dimensione, modificato FROM seguiti", &[])?.into_iter().map(|x| (x["percorso"].as_str().unwrap_or("").to_string(), (x["dimensione"].as_i64().unwrap_or(0), x["modificato"].as_i64().unwrap_or(0)))).collect();
-    let mut end = true;
+    // to walk a slow disk may take long: who asks goes on only as long as something is read
+    let (start, mut end) = (Instant::now(), true);
     for (p, (size, when)) in seen.iter().filter(|(p, x)| known.get(*p) != Some(x)) {
-        if start.elapsed() > TURN { end = false; break; }
+        if read > 0 && start.elapsed() > TURN { end = false; break; }
         // one that cannot be read now is tried again the next time
         let Ok((print, _)) = digital::print_of(Path::new(p)) else { continue };
         let c = app.db();
@@ -143,7 +144,7 @@ fn new(app: &App, after: &str) -> Res<Value> {
     let items: Vec<Value> = paths.iter().take(PAGE).map(|p| {
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // a folder may have become, since then, a link to another place
-        let here = std::fs::canonicalize(p).is_ok_and(|x| x.to_str().is_some_and(|x| all.iter().any(|f| within(x, f))));
+        let here = digital::real(p).is_ok_and(|x| x.to_str().is_some_and(|x| all.iter().any(|f| within(x, f))));
         let mut v = if here { digital::proposal(app, p, &name) } else { Err(Error::new(404, "File non trovato: è stato spostato o il disco non è collegato.")) }.unwrap_or_else(|e| json!({ "nome": name, "errore": e.msg }));
         v["percorso"] = json!(p);
         v

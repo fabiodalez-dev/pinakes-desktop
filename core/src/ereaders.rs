@@ -34,9 +34,9 @@ fn connected(app: &App) -> Res<Vec<Reader>> {
         // a folder called documents is on many disks: on a Kindle there is also that of its system
         if *mark == "documents" && (!d.join("system").is_dir() || d.join("Windows").exists()) { continue; }
         // a link on the disk does not lead out of it
-        let Ok(root) = std::fs::canonicalize(&d) else { continue };
+        let Ok(root) = digital::real(&d) else { continue };
         let to = root.join(to);
-        let dir = if std::fs::symlink_metadata(&to).is_ok() { std::fs::canonicalize(&to).ok().filter(|p| p.starts_with(&root) && p.is_dir()) } else { Some(to) };
+        let dir = if std::fs::symlink_metadata(&to).is_ok() { digital::real(&to).ok().filter(|p| p.starts_with(&root) && p.is_dir()) } else { Some(to) };
         if let Some(dir) = dir { all.push(Reader { id: format!("cavo:{}", d.display()), name: name.to_string(), dir, takes: takes.to_vec() }); }
     }
     if let Some(p) = db::setting(&app.db(), FOLDER)?.filter(|p| !p.is_empty()).map(PathBuf::from) {
@@ -106,7 +106,7 @@ pub fn hand(app: &App, to: &str, from: &Path, kind: &str, title: &str, who: &str
     let name = format!("{}.{kind}", stem.trim());
     Ok(if let Some(r) = near {
         // the disk may have gone since it was looked at: a folder is made only on one that is there
-        if !r.dir.parent().is_some_and(Path::is_dir) { return Err(absent()); }
+        if !r.dir.is_dir() && !r.dir.parent().is_some_and(Path::is_dir) { return Err(absent()); }
         std::fs::create_dir_all(&r.dir)?;
         carry(from, &r.dir, &name)?;
         r.name

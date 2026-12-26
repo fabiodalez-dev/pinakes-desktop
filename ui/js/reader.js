@@ -266,8 +266,11 @@ export async function reader(el, m, q) {
   let marks = S.segni, open = '', secs = 0, busy = Date.now(), sent = '', due = 0, found = '', started = false, sending = Promise.resolve();
   const alive = () => { busy = Date.now(); };
 
+  // a page taken out of the window measures nothing any more: what counts is the last place seen in it
+  let spot = null;
   const tell = () => {
     const f = Math.min(1, view.done());
+    if (el.isConnected) spot = { punto: view.here(), fatto: f };
     if (document.activeElement !== bar) bar.value = Math.round(f * 1000);
     bar.setAttribute('aria-valuetext', `${view.where()}, ${Math.round(f * 100)}%`);
     $('[data-dove]', el).textContent = view.where(); $('[data-quanto]', el).textContent = `${Math.round(f * 100)}%`;
@@ -277,7 +280,9 @@ export async function reader(el, m, q) {
   const send = last => {
     due = 0;
     if (!started) return sending;
-    const p = { punto: view.here(), fatto: view.done(), secondi: Math.min(120, Math.round(secs)) }, now = JSON.stringify([p.punto, p.fatto]);
+    if (el.isConnected) spot = { punto: view.here(), fatto: view.done() };
+    if (!spot) return sending;
+    const p = { ...spot, secondi: Math.min(120, Math.round(secs)) }, now = JSON.stringify([p.punto, p.fatto]);
     if (now === sent && !p.secondi) return sending;
     sent = now; secs = 0;
     if (only) { stored(mine, p); return sending; }

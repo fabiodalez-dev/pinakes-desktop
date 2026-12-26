@@ -17,8 +17,8 @@ const KEYS: [&str; 30] = ["pinakes", "titolo", "sottotitolo", "autori", "tradutt
 
 /// The folder is one the person chose: it has to be there, and not to be that of the library.
 pub fn good_folder(app: &App, p: &str) -> bool {
-    let (Ok(p), true) = (std::fs::canonicalize(p), Path::new(p).is_absolute()) else { return false };
-    p.is_dir() && std::fs::canonicalize(&app.dir).is_ok_and(|d| !p.starts_with(d))
+    let (Ok(p), true) = (crate::digital::real(Path::new(p)), Path::new(p).is_absolute()) else { return false };
+    p.is_dir() && crate::digital::real(&app.dir).is_ok_and(|d| !p.starts_with(d))
 }
 
 /// A name every system takes, Windows with its rules too, and that a link between two notes can hold.
@@ -148,7 +148,7 @@ pub fn export(app: &App, b: &Value) -> Res<Value> {
     let _one = app.files();
     let dir = b["cartella"].as_str().unwrap_or("").trim().to_string();
     if !good_folder(app, &dir) { return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(json!({ "field": "cartella" }))); }
-    let dir = std::fs::canonicalize(dir)?;
+    let dir = crate::digital::real(Path::new(&dir))?;
     let (notes, say) = {
         let c = app.db();
         let mut q = Req::new("GET", "/api/books", vec![]);

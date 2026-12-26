@@ -453,7 +453,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 }
                 Ok(x)
             })?;
-            digital::sweep(app, &app.db())?;
+            digital::tidy(app, &app.db());
             drop_covers(app, &gone.iter().flat_map(|b| std::iter::once(&b["copertina"]).chain(b["foto"].as_array().into_iter().flatten().map(|f| &f["file"]))).collect::<Vec<_>>());
             ok(json!({ "eliminati": gone.len() }))
         }

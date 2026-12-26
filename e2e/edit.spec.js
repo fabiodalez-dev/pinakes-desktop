@@ -52,3 +52,23 @@ test('what does not hold is shown where it is, and leaving asks first', async ({
   await app.locator('dialog').getByRole('button', { name: 'Esci' }).click();
   await expect(app.locator('h1')).toHaveText('pinocchio.epub');
 });
+
+test('what is written while it is being saved is not lost', async ({ app }) => {
+  await app.open(at + '/modifica');
+  const text = app.getByLabel('Testo della parte'), save = app.getByRole('button', { name: 'Salva', exact: true });
+  await expect(text).toHaveValue(/Marasca/);
+  const was = await text.inputValue();
+  let free; const held = new Promise(ok => { free = ok; });
+  await app.route(/\/source$/, async r => { if (r.request().method() === 'POST') await held; await r.continue(); });
+  await text.fill(was.replace('Marasca', 'Prima'));
+  await save.click();
+  await text.fill(was.replace('Marasca', 'Dopo'));
+  free();
+  await app.toast('Salvato.');
+  await expect(text).toHaveValue(/Dopo/);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await app.reload();
+  await expect(text).toHaveValue(/Dopo/);
+});

@@ -120,7 +120,47 @@ fn the_editor_works_on_a_copy() {
     l.del(&u);
     assert!(!copy.exists());
 }
-fn change(p: &Path) {
+#[test]
+fn a_correction_made_here_is_not_lost_under_the_copy_of_the_editor() {
+    let l = bare();
+    let (_, f) = item(&l, "pinocchio.epub");
+    let _d = with(&l, "exit 0");
+    let (u, d) = (format!("/api/digital/{f}/editor"), format!("/api/digital/{f}"));
+    let copy = l.1.join(format!("digitali/modifica-{f}.epub"));
+    let correct = |word: &str| {
+        let s = l.get(&format!("{d}/source"));
+        let p = s["parti"][0]["percorso"].as_str().unwrap().to_string();
+        let t = l.get(&format!("{d}/source?p={p}"))["testo"].as_str().unwrap().replacen("<p", &format!("<p>{word}</p><p"), 1);
+        l.post(&format!("{d}/source"), json!({ "impronta": s["impronta"], "parti": { p: t } }));
+    };
+    let read = || l.get(&format!("{d}/part/0"))["html"].as_str().unwrap().to_string();
+    l.post(&u, Value::Null);
+    correct("Corretto qui");
+    // the copy was never touched: there is nothing to bring back, and opened again it starts from what is here now
+    assert_eq!(l.no("PUT", &u, Value::Null).0, 409);
+    assert!(read().contains("Corretto qui"));
+    l.post(&u, Value::Null);
+    // a highlight goes along with its words when the whole file changes
+    let hit = l.get(&format!("{d}/find?q=pezzo%20di%20legno"))["items"][0].clone();
+    l.post(&format!("{d}/marks"), json!({ "tipo": "evidenza", "punto": { "parte": hit["parte"], "da": hit["da"], "a": hit["a"] }, "testo": hit["trovato"] }));
+    change(&copy);
+    l.put(&u, Value::Null);
+    assert!(read().contains("Corretto qui") && read().contains("Cambiato fuori"));
+    let same = || { let (m, h) = (l.get(&format!("{d}/marks"))["segni"][0].clone(), l.get(&format!("{d}/find?q=pezzo%20di%20legno"))["items"][0].clone()); assert_eq!(m["punto"]["da"], h["da"]); h["da"].clone() };
+    let after = same();
+    // changed on both sides: the one here stays, and the copy too
+    l.post(&u, Value::Null);
+    correct("Ancora qui");
+    change_to(&copy, "Cambiato fuori</h1>", "Due volte</h1>");
+    assert_eq!(l.no("PUT", &u, Value::Null).0, 409);
+    assert!(copy.exists() && read().contains("Ancora qui") && !read().contains("Due volte"));
+    l.del(&u);
+    assert!(!l.1.join(format!("digitali/modifica-{f}.da")).exists() && !copy.exists());
+    l.post(&format!("{d}/original"), Value::Null);
+    assert_ne!(same(), after);
+}
+fn change(p: &Path) { change_to(p, "Capitolo primo</h1>", "Cambiato fuori</h1>") }
+fn change_to(p: &Path, from: &str, to: &str) {
     use std::io::{Read, Write};
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(std::fs::read(p).unwrap())).unwrap();
     let mut out = zip::ZipWriter::new(std::fs::File::create(p).unwrap());
@@ -128,7 +168,7 @@ fn change(p: &Path) {
         let mut f = z.by_index(i).unwrap();
         let (n, mut s) = (f.name().unwrap().to_string(), vec![]);
         f.read_to_end(&mut s).unwrap();
-        if n.ends_with("uno.xhtml") { s = String::from_utf8(s).unwrap().replacen("Capitolo primo</h1>", "Cambiato fuori</h1>", 1).into_bytes(); }
+        if n.ends_with("uno.xhtml") { s = String::from_utf8(s).unwrap().replacen(from, to, 1).into_bytes(); }
         out.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
         out.write_all(&s).unwrap();
     }

@@ -1650,6 +1650,7 @@
 "Nel file manca la colonna del titolo o dell'ISBN.": "The file has no title or ISBN column.",
 "Nel file manca la colonna del titolo.": "The file has no title column.",
 "Nel file, «Apri la biblioteca con questo elenco» porta qui ciò che è stato annotato. In alternativa l’elenco copiato si incolla qui sotto.": "In the file, “Open the library with this list” brings here what was noted. Otherwise the copied list is pasted below.",
+"Nel frattempo il file è cambiato nella biblioteca. In Calibre salva la copia con un altro nome, poi scarta questa: quella salvata si può aggiungere come file nuovo.": "The file in the library has changed in the meantime. In Calibre, save the copy under another name, then discard this one: the saved copy can be added as a new file.",
 "Nella biblioteca resta solo il file modificato. Un originale collegato rimane nella sua cartella.": "Only the changed file stays in the library. A linked original remains in its folder.",
 "Nella collana {n}": "In the series {n}",
 "Nella collezione c’è un titolo simile:": "A similar title is in the collection:",

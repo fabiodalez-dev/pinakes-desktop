@@ -43,6 +43,14 @@ fn called(name: &str, kind: &str) -> String {
     if ends(Path::new(&n), kind) { n } else { format!("{n}.{kind}") }
 }
 fn ends(p: &Path, kind: &str) -> bool { p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).is_some_and(|e| e == kind || e == "azw" && ["azw3", "mobi"].contains(&kind)) }
+/// Where a path really leads, written as people and the other programs write it: Windows answers with `\\?\C:\…`, which here
+/// would look like a device and nobody would recognise.
+pub fn real(p: &Path) -> std::io::Result<PathBuf> { Ok(plain(p.canonicalize()?)) }
+fn plain(p: PathBuf) -> PathBuf {
+    let Some(rest) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) else { return p };
+    if let Some(share) = rest.strip_prefix(r"UNC\") { return format!(r"\\{share}").into(); }
+    if re!(r"\A[A-Za-z]:\\").is_match(rest) { rest.into() } else { p }
+}
 /// Not a file but a device, or a name that goes around the rules of the system.
 fn device(p: &Path) -> bool { let p = p.to_string_lossy().replace('\\', "/"); ["//./", "//?/", "/dev/", "/proc/", "/sys/"].iter().any(|x| p.starts_with(x)) }
 /// The place of a file that is only linked, as it is written in the library.
@@ -272,7 +280,7 @@ pub fn nice(f: &Value) -> String { safe_title(f["nome"].as_str().unwrap_or(""), 
 pub fn file(app: &App, id: i64) -> Res<(String, PathBuf, bool)> {
     let f = one(&app.db(), id)?;
     let (p, k, link) = (there(app, &f)?, f["formato"].as_str().unwrap_or(""), f["collegato"] == 1);
-    if link && !(ends(&p, k) && ends(&p.canonicalize()?, k)) { return Err(Error::new(422, "Il nome del file non corrisponde al suo formato: copialo nella biblioteca per aprirlo.")); }
+    if link && !(ends(&p, k) && ends(&real(&p)?, k)) { return Err(Error::new(422, "Il nome del file non corrisponde al suo formato: copialo nella biblioteca per aprirlo.")); }
     Ok((called(&nice(&f), k), p, link))
 }
 
@@ -288,12 +296,15 @@ pub fn room(to: &Path, bytes: u64) -> Res<()> {
 /// The files of its own a library names. The copies of older versions have no such table.
 pub fn names(c: &Connection, into: &mut HashSet<String>) -> Res<()> {
     if c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'digitali'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
-    for n in c.prepare("SELECT posto FROM digitali WHERE collegato = 0")?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
-    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
-    for n in c.prepare("SELECT originale FROM digitali WHERE originale IS NOT NULL")?.query_map([], |r| r.get::<_, String>(0))? { let n = n?; if is_file(&n) { into.insert(n); } }
+    for n in c.prepare("SELECT posto FROM main.digitali WHERE collegato = 0")?.query_map([], |r| r.get::<_, String>(0))? { into.insert(n?); }
+    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali', 'main') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    for n in c.prepare("SELECT originale FROM main.digitali WHERE originale IS NOT NULL")?.query_map([], |r| r.get::<_, String>(0))? { let n = n?; if is_file(&n) { into.insert(n); } }
     Ok(())
 }
-/// Deletes the files neither the library nor any of its copies names. Never one that is only linked.
+/// The same after something that has already been done: a copy that cannot be read does not make it a failure.
+pub fn tidy(app: &App, c: &Connection) { if let Err(e) = sweep(app, c) { app.log(&format!("digital files not swept: {} {}", e.msg, e.data)); } }
+/// Deletes the files neither the library nor any of its copies names. Never one that is only linked. The tables are those of the
+/// library itself: what is hidden from who is asking is not left without an owner.
 pub fn sweep(app: &App, c: &Connection) -> Res<()> {
     let mut used = HashSet::new();
     names(c, &mut used)?;
@@ -304,7 +315,7 @@ pub fn sweep(app: &App, c: &Connection) -> Res<()> {
         if is_file(&n) && !used.contains(&n) && aged(&f, 3600) { let _ = std::fs::remove_file(f.path()); }
         // what another program was working on goes with the file it came from
         if let Some(m) = re!(r"\A(converte|modifica)-(\d{1,18})(?:-in)?\.[a-z0-9]+\z").captures(&n) {
-            let there = &m[1] == "modifica" && c.query_row("SELECT count(*) FROM digitali WHERE id = ?", [&m[2]], |r| r.get::<_, i64>(0))? > 0;
+            let there = &m[1] == "modifica" && c.query_row("SELECT count(*) FROM main.digitali WHERE id = ?", [&m[2]], |r| r.get::<_, i64>(0))? > 0;
             if !there && aged(&f, 86_400) { let _ = std::fs::remove_file(f.path()); }
         }
     }
@@ -324,7 +335,7 @@ pub fn tidy_up(c: &Connection) -> Res<()> {
 }
 /// Where a corrected file was linked from is of this computer only: no copy says it, and none is believed.
 pub fn own_originals(c: &Connection) -> Res<()> {
-    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
+    if c.query_row("SELECT count(*) FROM pragma_table_info('digitali', 'main') WHERE name = 'originale'", [], |r| r.get::<_, i64>(0))? == 0 { return Ok(()); }
     for x in rows(c, "SELECT id, originale FROM digitali WHERE originale IS NOT NULL", &[])? { if !is_file(x["originale"].as_str().unwrap_or("")) { c.execute("UPDATE main.digitali SET originale = NULL WHERE id = ?", [x["id"].as_i64()])?; } }
     Ok(())
 }
@@ -370,7 +381,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             ok(json!({}))
         }
         // a linked one is only let go of; one of ours stays until no copy of the library names it
-        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM main.digitali WHERE id = ?", [f["id"].as_i64()])?; sweep(app, &c)?; ok(json!({})) }
+        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM main.digitali WHERE id = ?", [f["id"].as_i64()])?; tidy(app, &c); ok(json!({})) }
         // a linked file that is elsewhere now, or was of another computer: where the reading got to stays
         ("POST", [id, "link"]) => {
             let (p, name, came) = source(app, &r.json()?)?;
@@ -403,3 +414,13 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
 
 /// Whether the whole copies carry these files too: yes, until somebody says no.
 pub fn in_copies(c: &Connection) -> Res<bool> { Ok(db::setting(c, "copia_digitali")?.as_deref() != Some("no")) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_path_is_written_as_the_others_write_it() {
+        for (a, b) in [(r"\\?\C:\Libri\a.epub", r"C:\Libri\a.epub"), (r"\\?\UNC\nas\Libri\a.epub", r"\\nas\Libri\a.epub"), (r"\\?\Volume{1-2}\a", r"\\?\Volume{1-2}\a"), ("/Users/a.epub", "/Users/a.epub")] { assert_eq!(plain(a.into()), PathBuf::from(b)); }
+        assert!(!device(&plain(r"\\?\C:\Libri\a.epub".into())) && device(Path::new(r"\\?\Volume{1-2}\a")) && device(Path::new(r"\\.\COM1")));
+    }
+}

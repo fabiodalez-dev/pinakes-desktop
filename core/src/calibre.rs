@@ -15,13 +15,13 @@ fn none() -> Error { Error::new(404, "In questa cartella non c’è una bibliote
 
 fn root(b: &Value) -> Res<PathBuf> {
     let p = PathBuf::from(b["cartella"].as_str().unwrap_or("").trim());
-    if p.is_absolute() && p.join("metadata.db").is_file() { Ok(p.canonicalize()?) } else { Err(none()) }
+    if p.is_absolute() && p.join("metadata.db").is_file() { Ok(digital::real(&p)?) } else { Err(none()) }
 }
 /// A file the database names, only when it really is inside the folder of the library.
 fn inside(root: &Path, dir: &str, name: &str) -> Option<PathBuf> {
     let p = Path::new(dir).join(name);
     if name.contains(['/', '\\']) || !p.components().all(|c| matches!(c, Component::Normal(_))) { return None; }
-    root.join(p).canonicalize().ok().filter(|p| p.starts_with(root) && p.is_file())
+    digital::real(&root.join(p)).ok().filter(|p| p.starts_with(root) && p.is_file())
 }
 
 /// The copy of the database, and which of its names are tables and not questions made to look like one.
@@ -186,7 +186,7 @@ fn field(c: &Connection, col: &Column) -> Res<i64> {
 /// Some books, from the one after `da`. What is already here is only filled where it is empty.
 pub fn import(app: &App, b: &Value) -> Res<Value> {
     let (root, copy) = (root(b)?, digital::part(app, b["arrivo"].as_str().unwrap_or(""))?);
-    let (k, from, start) = (Books::open(&copy)?, b["da"].as_i64().unwrap_or(0), Instant::now());
+    let (k, from) = (Books::open(&copy)?, b["da"].as_i64().unwrap_or(0));
     let with = b["file"].as_str().unwrap_or("copia");
     if from == 0 { copies::make(app, &app.db(), "importazione")?; }
     let want: Vec<i64> = b["colonne"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
@@ -195,8 +195,10 @@ pub fn import(app: &App, b: &Value) -> Res<Value> {
     let (mut last, mut done, mut new, mut filled, mut same, mut files, mut ids, mut wrong) = (from, 0, 0, 0, 0, 0, vec![], vec![]);
     let batch = rows(&k.c, "SELECT * FROM books WHERE id > ? ORDER BY id LIMIT ?", &[Sql::Integer(from), Sql::Integer(BATCH as i64)])?;
     let whole = batch.len() < BATCH;
+    // the copy may have taken long, and a request that brings nothing would be made again for ever
+    let start = Instant::now();
     for b in &batch {
-        if start.elapsed() > TURN { break; }
+        if done > 0 && start.elapsed() > TURN { break; }
         last = b["id"].as_i64().unwrap_or(i64::MAX);
         done += 1;
         let x = k.read(b);
