@@ -118,6 +118,7 @@ pub fn keep(app: &App, book: i64, kind: &str, from: &Path) -> Res<String> {
 /// What is known of a file before it belongs to anything.
 pub struct Seen { pub kind: &'static str, pub info: ebook::Info, pub print: String, pub size: u64 }
 pub fn look(path: &Path, name: &str) -> Res<Seen> {
+    let path = &plain(path.to_path_buf());
     if device(path) || !path.is_file() { return Err(missing()); }
     let kind = ebook::kind(path, name)?;
     let (print, size) = print_of(path)?;

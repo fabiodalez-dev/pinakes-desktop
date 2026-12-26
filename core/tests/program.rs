@@ -8,7 +8,7 @@ use std::{os::unix::fs::PermissionsExt, path::{Path, PathBuf}};
 /// A folder with programs that answer as those of Calibre do. `script` is what the conversion does with "$1" and "$2".
 fn calibre(script: &str) -> (tempfile::TempDir, PathBuf) {
     let d = tempfile::tempdir().unwrap();
-    let at = d.path().canonicalize().unwrap();
+    let at = pinakes_core::digital::real(d.path()).unwrap();
     for (n, s) in [("ebook-convert", format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'ebook-convert (calibre 7.0)'; exit 0; fi\n{script}\n")), ("ebook-edit", "#!/bin/sh\nprintf x > \"$1.aperto\"\n".into())] {
         std::fs::write(at.join(n), s).unwrap();
         std::fs::set_permissions(at.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();

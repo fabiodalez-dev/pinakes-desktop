@@ -10,7 +10,7 @@ fn names(p: &Path) -> Vec<String> { zip::ZipArchive::new(std::fs::File::open(p).
 /// An item with this file, linked where it is outside the library.
 fn linked(l: &Lib, file: &str) -> (tempfile::TempDir, std::path::PathBuf, Value) {
     let d = tempfile::tempdir().unwrap();
-    let p = d.path().canonicalize().unwrap().join(file);
+    let p = pinakes_core::digital::real(d.path()).unwrap().join(file);
     std::fs::copy(fixtures().join(file), &p).unwrap();
     let b = l.post("/api/digital/new", json!({ "percorso": p, "collega": true }));
     (d, p, b)

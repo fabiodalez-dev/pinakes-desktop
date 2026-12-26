@@ -494,7 +494,7 @@ fn what_was_highlighted_is_not_for_guests() {
     if alone(&app) { return; }
     let b = ask(&app, "POST", "/api/books", json!({ "titolo": "Commedia" }))["id"].clone();
     ask(&app, "POST", &format!("/api/books/{b}/notes"), json!({ "testo": "Scritta a mano", "citazione": 1 }));
-    let f = ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": std::fs::canonicalize("tests/fixtures/dante.pdf").unwrap() }))["id"].clone();
+    let f = ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": pinakes_core::digital::real("tests/fixtures/dante.pdf".as_ref()).unwrap() }))["id"].clone();
     ask(&app, "POST", &format!("/api/digital/{f}/marks"), json!({ "tipo": "evidenza", "punto": { "parte": 1, "da": 0, "a": 9 }, "testo": "NASCOSTO", "nota": "NASCOSTO" }));
     let at = format!("/api/books/{b}/diary");
     let g = invited(&app, 18562, false);
@@ -818,7 +818,7 @@ fn the_file_of_a_book_kept_from_a_person_is_not_there_for_them() {
     if alone(&app) { return; }
     let item = |t: &str, f: &str| {
         let b = ask(&app, "POST", "/api/books", json!({ "titolo": t }))["id"].clone();
-        (b.clone(), ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": std::fs::canonicalize(format!("tests/fixtures/{f}")).unwrap() }))["id"].clone())
+        (b.clone(), ask(&app, "POST", "/api/digital", json!({ "libro_id": b, "percorso": pinakes_core::digital::real(format!("tests/fixtures/{f}").as_ref()).unwrap() }))["id"].clone())
     };
     let ((b, f), (hidden, shut)) = (item("Commedia", "dante.pdf"), item("Nascosto", "pinocchio.epub"));
     ask(&app, "POST", &format!("/api/digital/{f}/marks"), json!({ "tipo": "evidenza", "punto": { "parte": 1, "da": 0, "a": 9 }, "testo": "DI CHI LA TIENE" }));

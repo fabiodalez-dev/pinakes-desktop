@@ -29,7 +29,7 @@ fn a_file_for_each_item_and_what_is_added_by_hand_stays() {
         &format!("![](pinakes-{a}.png)"), "> Stat rosa\n> pristina nomine\n\n— pagina 503", "Da rileggere", "01/01/2020 – 01/02/2020, 3.5/5", "Regalo"] { assert!(s.contains(x), "{x}\n{s}"); }
     assert!(s.starts_with("---\npinakes: \"") && s.matches("<!-- pinakes:fine -->").count() == 1 && !s.contains("<script"));
     assert_eq!(std::fs::read(d.join(format!("pinakes-{a}.png"))).unwrap(), PNG);
-    assert_eq!(l.get("/api/settings")["cartella_note"].as_str().map(Path::new), Some(std::fs::canonicalize(d).unwrap().as_path()));
+    assert_eq!(l.get("/api/settings")["cartella_note"].as_str().map(Path::new), Some(pinakes_core::digital::real(d).unwrap().as_path()));
     // nothing has changed: nothing is written
     assert_eq!(go(&l, d)["uguali"], 2);
 

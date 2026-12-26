@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked -p pinakes-core
+      - run: cargo test --locked -p pinakes-core --no-fail-fast
   window:
     runs-on: ubuntu-22.04
     steps:

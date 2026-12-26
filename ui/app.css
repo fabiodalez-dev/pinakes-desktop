@@ -484,7 +484,7 @@ fieldset details>summary{cursor:pointer;min-height:36px;color:var(--ink);font-we
 .indice-g{position:relative;margin-top:22px}.sez-g{margin-bottom:52px}.capo-g{display:flex;align-items:flex-end;gap:24px;min-height:44px;margin-bottom:18px}
 .capo-g h2{min-width:0;font:500 calc(26px*var(--t))/1.2 Fraunces,Georgia,serif}.capo-g small{font:400 calc(15px*var(--t))/1.2 Geist,system-ui,sans-serif}.capo-g .ventaglio{transform:scale(.6);transform-origin:left bottom;margin-block:-36px 0}
 .ramo-g{display:grid;grid-template-columns:200px minmax(0,1fr);gap:4px 32px;margin-top:26px}.ramo-g h3{margin:0;font-size:calc(16px*var(--t));font-weight:600}
-.indice-g ul{list-style:none;margin:0;padding:0;columns:3 210px;column-gap:28px}.indice-g li{break-inside:avoid}
+.indice-g ul{list-style:none;margin:0;padding:0;columns:3 260px;column-gap:28px}.indice-g li{break-inside:avoid}
 .voce-g{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:38px;padding-block:4px;line-height:1.35}.voce-g>span{min-width:0;overflow-wrap:anywhere}
 .voce-g a{display:inline-block;color:var(--ink);text-decoration:none}.voce-g a::first-letter{text-transform:uppercase}.voce-g a:hover{text-decoration:underline;text-underline-offset:3px}.indice-g li .con a{font-weight:600}
 .voce-g small{margin-inline-start:4px;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}.voce-g .dove-g{display:block;margin:2px 0 0;font-size:calc(13px*var(--t))}

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 /// A folder outside the library, with these books in it.
 fn shelf(l: &Lib, books: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let d = tempfile::tempdir().unwrap();
-    let at = d.path().canonicalize().unwrap();
+    let at = pinakes_core::digital::real(d.path()).unwrap();
     for (n, from) in books { let p = at.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::copy(fixtures().join(from), p).unwrap(); }
     l.put("/api/folders", json!({ "cartelle": [at] }));
     (d, at)
@@ -129,7 +129,7 @@ fn a_library_from_elsewhere_opens_no_file_here() {
     let l = lib();
     let (_d, at) = shelf(&l, &[("a/dante.pdf", "dante.pdf")]);
     let out = tempfile::tempdir().unwrap();
-    let secret = out.path().canonicalize().unwrap().join("segreto.epub");
+    let secret = pinakes_core::digital::real(out.path()).unwrap().join("segreto.epub");
     std::fs::copy(fixtures().join("pinocchio.epub"), &secret).unwrap();
     scan(&l);
     let round = format!("{}/../{}/segreto.epub", at.display(), secret.parent().unwrap().file_name().unwrap().to_string_lossy());

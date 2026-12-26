@@ -131,7 +131,7 @@ pub fn write(app: &App, b: &Value) -> Res<Value> {
     let of = || json!({ "field": "cartella" });
     let full = || Error::new(422, "La cartella contiene altri file: scegline una vuota.").with(of());
     if !markdown::good_folder(app, dir) { return Err(Error::new(422, "Scegli una cartella che esiste, fuori da quella dei dati.").with(of())); }
-    let dir = std::fs::canonicalize(dir)?;
+    let dir = crate::digital::real(Path::new(dir))?;
     let mine = Some(dir.join(LIST)).filter(|f| plain(f)).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["formato"] == MARK);
     // what a system leaves in a folder by itself is not something of the person
     if !mine && std::fs::read_dir(&dir)?.flatten().any(|f| !f.file_name().to_string_lossy().starts_with('.')) { return Err(full()); }
