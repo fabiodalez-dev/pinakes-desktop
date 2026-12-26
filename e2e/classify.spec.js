@@ -141,9 +141,9 @@ test('who only looks finds names and genres, and nothing to change', async ({ ap
   await expect(btn(app, 'Modifica')).toHaveCount(0);
   await app.locator('#parti').getByRole('link', { name: 'Generi' }).click();
   // only what is used: not the whole tree Pinakes brings
-  await expect(app.locator('.albero a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
-  await expect(app.locator('.albero [data-del], .albero [data-mod], #n, #gruppi')).toHaveCount(0);
-  await app.locator('.albero a', { hasText: 'Radice' }).click();
+  await expect(app.locator('.indice-g a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
+  await expect(app.locator('.indice-g button, #n, #gruppi')).toHaveCount(0);
+  await app.locator('.indice-g a', { hasText: 'Radice' }).click();
   await expect(app).toHaveURL(new RegExp(`catalogo\\?genere=${ids.root}$`));
   await expect(app.locator('.filtrato')).toContainText('Filtrato per genere');
   await expect(app.locator('.volume')).toHaveCount(2);
@@ -157,22 +157,43 @@ test('who only looks finds names and genres, and nothing to change', async ({ ap
 
 test('the page of the genres shows the tree, finds and counts', async ({ app }) => {
   await app.open('/archivio/generi');
-  // the second level is there without a click
-  await expect(app.getByRole('link', { name: 'Narrativa', exact: true })).toBeVisible();
+  // everything is there without a click, down to the last level
+  for (const name of ['Narrativa', 'Fiaba', 'Ramo', 'Foglia']) await expect(app.getByRole('link', { name, exact: true })).toBeVisible();
   await expect(app.getByRole('status').first()).toContainText('184 generi: 4 principali, 180 sottogeneri.');
-  // the arrow stands beside the name, not over it, and every row reaches the edge of its column
-  expect(await app.locator('.albero li').evaluateAll(l => l.filter(x => x.offsetParent).map(x => { const [a, n, d] = ['.apre', 'div > a, div > span', 'div'].map(s => x.querySelector(':scope > ' + s)?.getBoundingClientRect()), r = document.createRange(); r.selectNodeContents(x.querySelector('div a')); return [!a || a.right <= r.getBoundingClientRect().left, Math.abs(d.right - x.getClientRects()[0].right) < 1, !!n]; }).filter(v => v.includes(false)))).toEqual([]);
-  await btn(app, 'Apri tutto').click();
-  await expect(app.getByRole('link', { name: 'Fiaba', exact: true })).toBeVisible();
-  await btn(app, 'Chiudi tutto').click();
-  await expect(app.getByRole('link', { name: 'Narrativa', exact: true })).toBeHidden();
-  await btn(app, 'Apri tutto').click();
+  // the number stands beside its name, and no row goes over the one after it
+  expect(await app.locator('.indice-g li').evaluateAll(l => l.map(x => { const r = x.getBoundingClientRect(), a = x.querySelector('a').getBoundingClientRect(), n = x.querySelector('small')?.getBoundingClientRect(); return a.top >= r.top && a.bottom <= r.bottom && a.right <= r.right + 1 && (!n || n.left - a.right < 12); }))).not.toContain(false);
+  // one main genre alone, and the address remembers it
+  const tabs = app.locator('.generi-cat a');
+  await tabs.filter({ hasText: 'Radice' }).click();
+  await expect(app.locator('.indice-g a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
+  await expect(app).toHaveURL(new RegExp(`di=${ids.root}$`));
+  await app.reload();
+  await expect(app.locator('.indice-g a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
+  await expect(tabs.filter({ hasText: 'Radice' })).toHaveAttribute('aria-current', 'true');
+  await tabs.first().click();
+  await expect(app.locator('.sez-g')).toHaveCount(4);
   await box(app, 'Cerca').fill('gotico');
-  await expect(app.locator('.albero li')).toHaveCount(1);
-  await expect(app.locator('.albero li')).toContainText('Prosa › Narrativa');
+  await expect(app.locator('.indice-g li')).toHaveCount(1);
+  await expect(app.locator('.indice-g li')).toContainText('Prosa › Narrativa');
   await box(app, 'Cerca').fill('');
   await app.locator('main [name=usati]').selectOption('1');
-  await expect(app.locator('.albero a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
+  await expect(app.locator('.indice-g a')).toHaveText(['Radice', 'Ramo', 'Foglia']);
+});
+test('the actions of a genre open beside it, stay on the page and shut again', async ({ app }) => {
+  await app.open('/archivio/generi');
+  const of = n => btn(app, `Azioni per ${n}`), menu = app.locator('.menu-g');
+  for (const n of ['Radice', 'Ramo', 'Foglia']) {
+    await of(n).click();
+    await expect(menu.getByRole('button')).toHaveText([...n === 'Foglia' ? [] : ['Aggiungi un sottogenere'], 'Modifica', 'Unisci', 'Elimina']);
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await app.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(of(n)).toBeFocused();
+  }
+  await of('Ramo').click();
+  await app.locator('main h1').click();
+  await expect(menu).toHaveCount(0);
+  await expect(of('Ramo')).toHaveAttribute('aria-expanded', 'false');
 });
 test('a genre has its page: what is under it, its books, and the way to change it', async ({ app, lib }) => {
   await app.open('/genere/' + ids.mid);
@@ -210,7 +231,7 @@ test('the genres that are not literature are a click away', async ({ app, lib })
   await dlg(app).getByLabel('Film e serie').uncheck();
   await btn(dlg(app), 'Aggiungi').click();
   await app.toast('Generi aggiunti:');
-  for (const n of ['Saggistica', 'Fumetti', 'Musica', 'Jazz']) await expect(app.getByRole('link', { name: n, exact: true })).toBeVisible();
+  for (const n of ['Saggistica', 'Fumetti', 'Musica', 'Jazz']) await expect(app.locator('.indice-g').getByRole('link', { name: n, exact: true })).toBeVisible();
   await btn(app, 'Aggiungi altri generi').click();
   await expect(dlg(app).getByRole('checkbox')).toHaveCount(1);
   await btn(dlg(app), 'Annulla').click();

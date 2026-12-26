@@ -35,7 +35,7 @@ test('2.3 the side menu opens every page', async ({ app, lib }) => {
   await app.locator('#side a.voce', { hasText: /^Autori/ }).click();
   await expect(app.locator('tbody')).toContainText('Autore Menu');
   await app.locator('#side a.voce', { hasText: 'Come si divide la collezione' }).click();
-  await expect(app.locator('.albero li').first()).toBeVisible();
+  await expect(app.locator('.indice-g li').first()).toBeVisible();
 });
 
 test('3.1-3.5 6.1-6.4 a book by hand, kept to the letter, then changed', async ({ app, lib }) => {
@@ -526,13 +526,15 @@ test('nothing in the archive goes without a yes', async ({ app, lib }) => {
     await app.open('/archivio/' + page);
     const del = btn(app, 'Elimina ' + nome), sent = [];
     app.on('request', r => (r.method() === 'DELETE' && r.url().endsWith(`/${k}/${id}`) || r.url().endsWith(`/${k}/delete`) && r.postData() === JSON.stringify({ ids: [id] })) && sent.push(1));
-    await del.click(); await app.keyboard.press('Escape');
+    // the genres keep their actions behind a button
+    const menu = async () => { if (k === 'genres') await btn(app, 'Azioni per ' + nome).click(); };
+    await menu(); await del.click(); await app.keyboard.press('Escape');
     await expect(dlg(app)).toHaveCount(0);
-    await expect(del).toBeVisible();
+    await menu(); await expect(del).toBeVisible();
     await del.click(); await expect(dlg(app)).toContainText(nome);
     await btn(dlg(app), 'Elimina').click();
     await app.toast('Eliminato.');
-    await expect(del).toHaveCount(0);
+    await expect(app.getByRole('link', { name: nome })).toHaveCount(0);
     expect(sent.length, page).toBe(1);
   }
 });
@@ -559,7 +561,7 @@ test('a genre without a name is refused, one with a name is there for the books'
   await expect(dlg(app).getByRole('alert')).toBeVisible();
   await expect(dlg(app).getByRole('alert')).not.toContainText(/sql|constraint|panic/i);
   await box(dlg(app), 'Nome').fill('Narrativa di prova'); await btn(dlg(app), 'Salva').click();
-  await expect(app.getByRole('link', { name: 'Narrativa di prova' })).toBeVisible();
+  await expect(app.locator('.indice-g').getByRole('link', { name: 'Narrativa di prova' })).toBeVisible();
   await app.open('/nuovo');
   await box(app, 'Titolo').fill('Con il genere nuovo'); await box(app, 'Genere').fill('Narrativa di prova'); await add(app);
   await expect(row(app, 'Genere')).toHaveText('Narrativa di prova');

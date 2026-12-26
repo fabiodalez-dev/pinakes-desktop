@@ -214,14 +214,17 @@ test('genres: renamed, moved, shown as a path of links, filtered by name', async
   const a = await g('ParentA'), b = await g('ParentB'), c = await g('ChildX', a);
   const { id } = await lib.api('POST', '/books', { titolo: 'Nel genere', genere_id: c });
   await app.open('/archivio/generi');
+  await app.getByRole('button', { name: 'Azioni per ParentA' }).click();
   await app.getByRole('button', { name: 'Elimina ParentA' }).click();
   await expect(app.getByRole('dialog')).toContainText('Vengono eliminati anche i sottogeneri: 1. Restano senza genere: 1.');
   await press(app, 'Annulla');
+  await app.getByRole('button', { name: 'Azioni per ChildX' }).click();
   await app.getByRole('button', { name: 'Modifica ChildX' }).click();
   await expect(dlg(app, 'Nome')).toHaveValue('ChildX');
   await expect(dlg(app, 'Dentro').locator('option:checked')).toHaveText('ParentA');
   await press(app, 'Annulla');
   await expect(app.getByRole('link', { name: 'ChildX' })).toBeVisible();
+  await app.getByRole('button', { name: 'Azioni per ChildX' }).click();
   await app.getByRole('button', { name: 'Modifica ChildX' }).click();
   await dlg(app, 'Nome').fill('ChildY');
   await dlg(app, 'Dentro').selectOption({ label: 'ParentB' });

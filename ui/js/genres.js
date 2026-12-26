@@ -38,45 +38,74 @@ async function more() {
   if (r) { toast(t('Generi aggiunti: {n}', { n: count(r.aggiunti) })); render(); }
 }
 
-// the branches one has opened or shut stay so while the program is open; at first the main ones are open
-const opened = new Map();
+/** The whole tree laid open as an index: the main genres one under the other, and each of their branches with everything in it. */
 export async function genreList(el, m, q) {
-  const look = front(), p = Object.fromEntries(q), { items } = await get('/genres');
-  const known = look || p.usati ? items.filter(g => g.in_casa) : items, { kids, flat } = genreTree(known), whole = genreTree(items);
-  const isOpen = g => opened.get(g.id) ?? g.parent_id == null;
-  const tools = g => look ? '' : h`<div class="attrezzi"><button type="button" class="b ico q" data-sub="${g.id}" aria-label="${t('Aggiungi sottogenere a {t}', { t: g.nome })}" ${g.path.length > 2 ? h`hidden` : ''}>${icon('piu')}</button><button type="button" class="b ico q" data-mod="${g.id}" aria-label="${t('Modifica')} ${g.nome}">${icon('matita')}</button><button type="button" class="b ico q" data-uni="${g.id}" aria-label="${t('Unisci')} ${g.nome}">${icon('unisci')}</button><button type="button" class="b ico q" data-del="${g.id}" aria-label="${t('Elimina')} ${g.nome}">${icon('cestino')}</button></div>`;
-  const by = new Map(flat.map(g => [g.id, g]));
-  const line = (g, over) => h`<div class="${g.in_casa ? '' : 'zero'}">${g.opere && !over ? fan(g) : ''}<a href="#${look ? '/catalogo' : '/libri'}?genere=${g.id}">${over ? h`<small>${over} › </small>` : ''}${g.nome}</a><small>${count(g.in_casa)}<span class="sr"> ${t('Libri')}</span></small>${tools(g)}</div>`;
-  const branch = pid => h`<ul class="albero ${pid ? '' : 'radici'}">${kids[pid].map(k => by.get(k.id)).map(g => { const on = kids[g.id]?.length && isOpen(g); return h`<li>${kids[g.id]?.length ? h`<button type="button" class="b ico q apre" data-apri="${g.id}" aria-expanded="${String(!!on)}" aria-label="${t('Sottogeneri di {t}', { t: g.nome })}">${icon('giu')}</button>` : ''}${line(g)}${kids[g.id]?.length ? h`<div class="rami" ${on ? '' : h`hidden`}>${branch(g.id)}</div>` : ''}</li>`; })}</ul>`;
-  const main = known.filter(g => g.parent_id == null).length;
-  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Generi')}</h1><p>${t('Classificazione della collezione. Apri una voce per vederne il contenuto.')} <span role="status">${t('{n} generi: {a} principali, {b} sottogeneri.', { n: count(known.length), a: count(main), b: count(known.length - main) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="gruppi">${icon('pila')}${t('Aggiungi altri generi')}</button></div>`}</div>
+  const look = front(), p = Object.fromEntries(q), { items } = await get('/genres'), whole = genreTree(items);
+  const known = look || p.usati ? items.filter(g => g.in_casa) : items, { kids, flat } = genreTree(known);
+  const main = flat.filter(g => g.path.length === 1), under = g => (kids[g.id] || []).map(k => flat.find(x => x.id === k.id));
+  // a genre with nothing in it has no books to show: its page is where it is put in order
+  const to = g => look ? `#/catalogo?genere=${g.id}` : g.in_casa ? `#/libri?genere=${g.id}` : `#/genere/${g.id}`;
+  const name = (g, over) => h`<span class="voce-g ${g.in_casa ? 'con' : ''}"><span><a href="${to(g)}">${g.nome}</a>${g.in_casa ? h` <small>${count(g.in_casa)}<span class="sr"> ${t('Libri')}</span></small>` : ''}${over ? h`<small class="dove-g">${over}</small>` : ''}</span>${look ? '' : h`<button type="button" class="b ico q" data-menu="${g.id}" aria-haspopup="true" aria-expanded="false" aria-label="${t('Azioni per {t}', { t: g.nome })}">${icon('puntini')}</button>`}</span>`;
+  const names = l => h`<ul>${l.map(g => h`<li>${name(g)}</li>`)}</ul>`;
+  const section = g => {
+    const l = under(g), alone = l.filter(x => !kids[x.id]?.length), groups = l.filter(x => kids[x.id]?.length);
+    return h`<section class="sez-g" aria-label="${g.nome}"><div class="capo-g"><h2>${name(g)}</h2>${g.opere?.length ? fan(g) : ''}</div>
+      ${alone.length ? names(alone) : ''}${groups.map(x => h`<div class="ramo-g"><h3>${name(x)}</h3>${names(under(x))}</div>`)}</section>`;
+  };
+  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Generi')}</h1><p>${t('Classificazione della collezione. Apri una voce per vederne il contenuto.')} <span role="status">${t('{n} generi: {a} principali, {b} sottogeneri.', { n: count(known.length), a: count(main.length), b: count(known.length - main.length) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="gruppi">${icon('pila')}${t('Aggiungi altri generi')}</button></div>`}</div>
     ${look ? '' : genreTabs('generi')}
     <form class="barra" role="search" aria-label="${t('Generi')}"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Cerca un genere')}"></label>
-      ${look ? '' : h`<label><span class="sr">${t('Mostra')}</span><select name="usati">${[['', t('Tutti i generi')], ['1', t('Solo quelli usati')]].map(([v, l]) => h`<option value="${v}" ${v === (p.usati || '') ? h`selected` : ''}>${l}</option>`)}</select></label>`}
-      <button type="button" class="b" id="tutto"></button></form>
-    <div id="esito"></div></div>`);
-  const bar = $('.barra', el), out = $('#esito', el), all = $('#tutto', el), parents = flat.filter(g => kids[g.id]?.length);
+      ${look ? '' : h`<label><span class="sr">${t('Mostra')}</span><select name="usati">${[['', t('Tutti i generi')], ['1', t('Solo quelli usati')]].map(([v, l]) => h`<option value="${v}" ${v === (p.usati || '') ? h`selected` : ''}>${l}</option>`)}</select></label>`}</form>
+    <nav class="generi-cat" aria-label="${t('Primo livello')}"></nav><div class="indice-g" id="esito"></div></div>`);
+  const bar = $('.barra', el), out = $('#esito', el), tabs = $('.generi-cat', el);
+  let shut = () => {};
   const draw = () => {
-    const w = plain(bar.q.value).split(/\s+/).filter(Boolean), open = parents.every(isOpen);
-    all.hidden = w.length > 0 || !parents.length; all.textContent = open ? t('Chiudi tutto') : t('Apri tutto');
-    const hits = w.length ? flat.filter(g => { const s = plain(g.path.join(' ')); return w.every(x => s.includes(x)); }) : flat;
+    shut();
+    const w = plain(bar.q.value).split(/\s+/).filter(Boolean), one = main.find(g => g.id == p.di);
+    tabs.hidden = w.length > 0 || main.length < 2;
+    put(tabs, h`${[{ id: '', nome: t('Tutti') }, ...main].map(g => h`<a href="#" data-di="${g.id}" ${g.id === (one?.id ?? '') ? h`aria-current="true"` : ''}>${g.nome}${g.in_casa ? h` <b>${count(g.in_casa)}</b>` : ''}</a>`)}`);
+    const hits = flat.filter(g => { const s = plain(g.path.join(' ')); return w.every(x => s.includes(x)); });
+    // the ones called so come before the ones that only stand under them
+    if (w.length) hits.sort((a, b) => w.every(x => plain(b.nome).includes(x)) - w.every(x => plain(a.nome).includes(x)));
     put(out, !hits.length ? h`<div class="vuoto"><h2>${known.length ? t('Nessun risultato') : t('Nessun genere')}</h2><p></p></div>`
-      : w.length ? h`<ul class="albero">${hits.map(g => h`<li>${line(g, g.path.slice(0, -1).join(' › '))}</li>`)}</ul>` : branch(0));
+      : w.length ? h`<ul class="trovati-g">${hits.map(g => h`<li>${name(g, g.path.slice(0, -1).join(' › '))}</li>`)}</ul>` : (one ? [one] : main).map(section));
   };
+  // the address keeps the search and the main genre, so that coming back finds them again; the list is all here and needs no new page
+  const keep = n => { Object.assign(p, n); draw(); const u = new URLSearchParams(Object.entries(p).filter(([, v]) => v)).toString(); history.replaceState(history.state, '', location.hash.split('?')[0] + (u ? '?' + u : '')); };
   draw();
   bar.onsubmit = e => e.preventDefault();
-  // the address keeps the search, so that coming back finds it again; the list is all here and needs no new page
-  bar.q.oninput = () => { draw(); const u = new URLSearchParams(Object.entries({ ...p, q: bar.q.value.trim() }).filter(([, v]) => v)).toString(); history.replaceState(history.state, '', location.hash.split('?')[0] + (u ? '?' + u : '')); };
-  bar.usati?.addEventListener('change', e => { const u = new URLSearchParams(Object.entries({ q: bar.q.value.trim(), usati: e.target.value }).filter(([, v]) => v)).toString(); go('/archivio/generi' + (u ? '?' + u : '')); });
-  all.onclick = () => { const on = !parents.every(isOpen); parents.forEach(g => opened.set(g.id, on)); draw(); };
-  $('#n', el)?.addEventListener('click', async () => { if (await genreDialog(whole.flat)) render(); });
+  bar.q.oninput = () => keep({ q: bar.q.value.trim() });
+  bar.usati?.addEventListener('change', e => { const u = new URLSearchParams(Object.entries({ ...p, q: bar.q.value.trim(), usati: e.target.value }).filter(([, v]) => v)).toString(); go('/archivio/generi' + (u ? '?' + u : '')); });
+  tabs.onclick = e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); keep({ di: a.dataset.di }); $('[aria-current]', tabs).focus(); };
+  $('#n', el)?.addEventListener('click', async () => { if (await genreDialog(whole.flat, null, p.di)) render(); });
   $('#gruppi', el)?.addEventListener('click', () => more().catch(fail));
-  out.onclick = async e => {
+
+  const act = async (d, g) => {
+    if (d.sub ? await genreDialog(whole.flat, null, g.id) : d.mod ? await genreDialog(whole.flat, g) : d.uni ? await merge(g, whole.flat) : await remove(g, whole.kids)) render();
+  };
+  const menu = b => {
+    const g = whole.flat.find(x => x.id == b.dataset.menu), box = document.createElement('div');
+    box.className = 'menu-g'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', b.getAttribute('aria-label'));
+    const item = (k, i, l, says) => h`<button type="button" data-${k}="${g.id}" aria-label="${says}">${icon(i)}${l}</button>`;
+    put(box, h`${g.path.length < 3 ? item('sub', 'piu', t('Aggiungi un sottogenere'), t('Aggiungi sottogenere a {t}', { t: g.nome })) : ''}${item('mod', 'matita', t('Modifica'), `${t('Modifica')} ${g.nome}`)}${item('uni', 'unisci', t('Unisci'), `${t('Unisci')} ${g.nome}`)}${item('del', 'cestino', t('Elimina'), `${t('Elimina')} ${g.nome}`)}`);
+    out.append(box);
+    // under its button, inside the page on both sides, above it when there is no room below
+    const r = b.getBoundingClientRect(), o = out.getBoundingClientRect(), high = box.offsetHeight, wide = box.offsetWidth;
+    box.style.left = Math.max(0, Math.min(r.right - o.left - wide, o.width - wide)) + 'px';
+    box.style.top = (r.bottom + high + 8 > innerHeight && r.top > high + 8 ? r.top - o.top - high - 4 : r.bottom - o.top + 4) + 'px';
+    b.setAttribute('aria-expanded', 'true');
+    // in Safari a click on a button gives the focus to what is around it
+    const away = e => { if (!el.isConnected || !box.contains(e.target) && !b.contains(e.target) && !(e.type === 'focusin' && e.target.contains(box))) shut(); }, esc = e => { if (e.key === 'Escape') { shut(); b.focus(); } };
+    document.addEventListener('pointerdown', away); document.addEventListener('focusin', away); document.addEventListener('keydown', esc);
+    shut = () => { shut = () => {}; box.remove(); b.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away); document.removeEventListener('focusin', away); document.removeEventListener('keydown', esc); };
+    $('button', box).focus({ preventScroll: true });
+  };
+  out.onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    const d = b.dataset, g = whole.flat.find(x => x.id == (d.apri ?? d.sub ?? d.mod ?? d.uni ?? d.del));
-    if (d.apri) { const on = !isOpen(g); opened.set(g.id, on); b.setAttribute('aria-expanded', String(on)); $(':scope > .rami', b.parentElement).hidden = !on; all.textContent = parents.every(isOpen) ? t('Chiudi tutto') : t('Apri tutto'); return; }
-    if (d.sub) { if (await genreDialog(whole.flat, null, g.id)) { opened.set(g.id, true); render(); } }
-    else if (d.mod ? await genreDialog(whole.flat, g) : d.uni ? await merge(g, whole.flat) : await remove(g, whole.kids)) render();
+    if (b.dataset.menu) { const open = b.getAttribute('aria-expanded') === 'true'; shut(); if (!open) menu(b); return; }
+    const d = { ...b.dataset }, g = whole.flat.find(x => x.id == (d.sub ?? d.mod ?? d.uni ?? d.del));
+    // the menu goes, and what comes back from the window finds the button it came from
+    shut(); $(`[data-menu="${g.id}"]`, out)?.focus({ preventScroll: true }); act(d, g);
   };
 }
 

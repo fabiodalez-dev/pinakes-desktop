@@ -146,16 +146,14 @@ test('authors and publishers are merged, renamed, removed', async ({ app, lib })
   await app.getByRole('dialog').getByRole('button', { name: 'Salva' }).click();
   await expect(app.locator('tbody')).toContainText('Feltrinelli Tascabili');
 });
-test('genres: open the branch, add below, merge', async ({ app }) => {
+test('genres: add below, merge', async ({ app }) => {
   await app.open('/archivio/generi');
+  await app.getByRole('button', { name: 'Azioni per Prova uno' }).click();
   await app.getByRole('button', { name: 'Aggiungi sottogenere a Prova uno' }).click();
   await app.getByRole('dialog').getByLabel('Nome').fill('Prova quattro');
   await app.getByRole('dialog').getByRole('button', { name: 'Salva' }).click();
-  // the main branches are open from the start
   await expect(app.getByRole('link', { name: 'Prova quattro' })).toBeVisible();
-  await app.getByRole('button', { name: 'Sottogeneri di Prova uno' }).click();
-  await expect(app.getByRole('link', { name: 'Prova quattro' })).toBeHidden();
-  await app.getByRole('button', { name: 'Sottogeneri di Prova uno' }).click();
+  await app.getByRole('button', { name: 'Azioni per Prova quattro' }).click();
   await app.getByRole('button', { name: 'Unisci Prova quattro' }).click();
   await app.getByRole('dialog').getByLabel('Voce da tenere').selectOption({ label: 'Prova uno › Prova due' });
   await app.getByRole('dialog').getByRole('button', { name: 'Unisci' }).click();
