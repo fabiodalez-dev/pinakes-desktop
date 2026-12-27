@@ -22,6 +22,7 @@ jobs:
       - run: cargo +1.89.0 clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p pinakes-desktop
   interface:
+    strategy: { fail-fast: false, matrix: { shard: [1, 2] } }
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -30,8 +31,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p pinakes-devserver
       - run: npm ci
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm test
+      - name: Install Chromium and WebKit
+        id: browsers
+        timeout-minutes: 5
+        continue-on-error: true
+        run: npx playwright install --with-deps chromium webkit
+      - name: Retry browser installation
+        if: steps.browsers.outcome == 'failure'
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium webkit
+      - run: npm test -- --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v4
         if: failure()
-        with: { name: playwright, path: test-results }
+        with: { name: 'playwright-${{ matrix.shard }}', path: test-results }

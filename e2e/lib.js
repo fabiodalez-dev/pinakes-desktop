@@ -29,7 +29,7 @@ const test = base.extend({
     const again = page.reload.bind(page);
     page.reload = async o => { leaving = true; const r = await again(o); leaving = false; return r; };
     page.toast = t => expect(page.locator('#toasts')).toContainText(t);
-    page.save_ = async f => { const [d] = await Promise.all([page.waitForEvent('download'), f()]); return fs.readFileSync(await d.path()); };
+    page.save_ = async f => { const [d] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), f()]); return fs.readFileSync(await d.path()); };
     await use(page);
     expect(wrong).toEqual([]);
   },
