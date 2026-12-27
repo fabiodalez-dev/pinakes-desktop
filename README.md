@@ -55,7 +55,7 @@ There is no server, no account and no database to install. The library works off
 
 ## Install
 
-Install 0.6.0 manually once if you are upgrading from an earlier version. In Settings, check for updates on demand or enable automatic checks on startup, at most once a day. Checks are off by default. Once you confirm an update, Pinakes verifies the package signature and version, backs up the library database, then installs and restarts. A failed verification or backup stops installation.
+If you are upgrading from a version older than 0.6.0, install the latest release manually once. In Settings, check for updates on demand or enable automatic checks on startup, at most once a day. Checks are off by default. Once you confirm an update, Pinakes verifies the package signature and version, backs up the library database, then installs and restarts. A failed verification or backup stops installation.
 
 Installers are on the [releases page](https://github.com/fabiodalez-dev/pinakes-desktop/releases). They are not signed with a paid certificate, so the first time the system asks for confirmation:
 
