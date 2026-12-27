@@ -9,6 +9,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
+mod updates;
+
 type Lib<'a> = State<'a, Arc<App>>;
 
 fn answer(r: Reply) -> Value {
@@ -282,6 +284,7 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // where the window was and how large; whether it was hidden is left out, or a failed start would hide the next one
@@ -308,7 +311,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme])
+        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme, updates::check_update, updates::install_update])
         .run(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
 }

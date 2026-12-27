@@ -2,6 +2,8 @@ Pinakes Desktop 0.6.0 brings a multilingual catalogue, new ways to complete your
 
 **Language and classification.** Choose Italian, English, French, Spanish, German, Arabic, Simplified Chinese, Catalan or Danish at first launch. Change it later in Settings. Arabic uses a right-to-left layout. Search and browse 1,321 Dewey codes offline in all nine languages. Item pages show the subject next to the code. Your existing codes and catalogue text stay unchanged.
 
+**Updates.** Install 0.6.0 manually once if you are upgrading from an earlier version. In Settings, check for updates on demand or enable automatic checks on startup, at most once a day. Checks are off by default. Once you confirm an update, Pinakes verifies the package signature and version, backs up the library database, then installs and restarts. A failed verification or backup stops installation.
+
 **Your collection.** Browse covers, cards or lists, search with filters and view authors, publishers, collections and series. Add portraits and publisher logos. Compare a series with its online index to find missing volumes, check uncertain matches and correct the index locally. Review your reading over a chosen period.
 
 **Filling gaps.** Find missing covers and descriptions in batches without replacing existing entries. The item editor includes specialist fields for different media. You can connect LibraryThing with your own developer token in the import settings. Availability of online results depends on the catalogue and the edition.

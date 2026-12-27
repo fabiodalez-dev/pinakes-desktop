@@ -2,7 +2,7 @@
 
 Your own library, on your own computer: books, records and films, the shelves they stand on, who has borrowed them, what you have read. It is the home edition of [Pinakes](https://github.com/fabiodalez-dev/Pinakes), the library system for the web, rewritten in Rust as an application for macOS, Windows and Linux.
 
-There is no server, no account and no database to install. The application goes out to the internet only to ask the catalogues about a book you are adding. It opens no network port, unless you turn on *On the phones at home* in the settings.
+There is no server, no account and no database to install. The library works offline. Optional services include online catalogues and update checks on GitHub. It opens no network port, unless you turn on *On the phones at home* in the settings.
 
 ## What it does
 
@@ -54,6 +54,8 @@ There is no server, no account and no database to install. The application goes 
 *Import and export → Export → CSV and personal data for Pinakes web* writes an archive with two files and the instructions for importing them in order. Authors and roles, copies, genres, series, ratings, reviews, reading dates and private notes arrive on the other side. Tested against Pinakes 0.9.9.
 
 ## Install
+
+Install 0.6.0 manually once if you are upgrading from an earlier version. In Settings, check for updates on demand or enable automatic checks on startup, at most once a day. Checks are off by default. Once you confirm an update, Pinakes verifies the package signature and version, backs up the library database, then installs and restarts. A failed verification or backup stops installation.
 
 Installers are on the [releases page](https://github.com/fabiodalez-dev/pinakes-desktop/releases). They are not signed with a paid certificate, so the first time the system asks for confirmation:
 

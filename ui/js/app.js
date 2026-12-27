@@ -3,6 +3,7 @@ import * as books from './books.js';
 import { desktop, personalPage } from './shelf.js';
 import * as rest from './rest.js';
 import { autoMetadata } from './metadata.js';
+import { autoUpdate } from './updates.js';
 import { autoFill, fillStatus } from './fill.js';
 import { settings } from './settings.js';
 import { catalogue, catalogueKeys, resetCatalogue } from './catalogue.js';
@@ -401,6 +402,7 @@ async function start() {
   window.onhashchange = render;
   timer();
   await render();
+  autoUpdate(go).catch(fail);
   autoFill(s).catch(fail);
   autoMetadata(s).catch(fail);
 }

@@ -26,7 +26,7 @@ test('a goal for the year, and what was read in it', async ({ app, lib }) => {
 });
 test('the program looks for a newer version only when asked', async ({ app }) => {
   const asked = [];
-  app.on('request', r => r.url().includes('/update') && asked.push(r.url()));
+  app.on('request', r => r.url().includes('/api/update') && asked.push(r.url()));
   await app.open('/impostazioni');
   expect(asked).toEqual([]);
   await app.getByRole('button', { name: 'Controlla aggiornamenti' }).click();
@@ -41,4 +41,49 @@ test('a Goodreads file from the page of the imports', async ({ app, lib }) => {
   await expect.poll(async () => (await lib.api('GET', '/books?q=emma')).items[0]?.collana ?? (await lib.api('GET', '/books?q=emma')).total).toBeTruthy();
   const b = await lib.api('GET', '/books/' + (await lib.api('GET', '/books?q=emma')).items[0].id);
   expect([b.titolo, b.collana, b.rating, b.date_read]).toEqual(['Emma', 'Classics', 4, '2022-05-06']);
+});
+
+test('native updates require consent and stop on backup failure', async ({ app }) => {
+  await app.addInitScript(() => {
+    window.updates = { checks: 0, installs: [], version: '0.6.1' };
+    window.__TAURI__ = { core: {
+      convertFileSrc: x => x, Channel: class {},
+      invoke: async (cmd, a) => {
+        if (cmd === 'check_update') { window.updates.checks++; return window.updates.version; }
+        if (cmd === 'install_update') {
+          window.updates.installs.push(a.version);
+          a.progress.onmessage(44);
+          await new Promise(resolve => { window.completeUpdate = resolve; });
+          throw 'backup';
+        }
+        if (cmd !== 'api') return;
+        const r = await fetch(a.path, { method: a.method, body: a.body == null ? undefined : JSON.stringify(a.body) });
+        return { status: r.status, body: await r.json() };
+      },
+    } };
+  });
+  await app.open('/impostazioni');
+  const area = app.locator('#aggiornamenti');
+  await expect(area).toBeVisible();
+  expect(await app.evaluate(() => window.updates.checks)).toBe(0);
+  await area.getByRole('checkbox').check();
+  await app.reload();
+  await expect(area).toContainText('0.6.1');
+  expect(await app.evaluate(() => window.updates.checks)).toBe(1);
+  const install = area.getByRole('button', { name: 'Installa e riavvia' });
+  await install.click();
+  await app.getByRole('button', { name: 'Annulla', exact: true }).click();
+  expect(await app.evaluate(() => window.updates.installs)).toEqual([]);
+  await install.click();
+  await app.locator('dialog').getByRole('button', { name: 'Installa e riavvia' }).click();
+  await expect(app.getByRole('progressbar')).toHaveJSProperty('value', 44);
+  await app.evaluate(() => window.completeUpdate());
+  await expect(area).toContainText('Aggiornamento annullato.');
+  expect(await app.evaluate(() => window.updates.installs)).toEqual(['0.6.1']);
+  await app.reload();
+  await expect(area.getByRole('checkbox')).toBeChecked();
+  expect(await app.evaluate(() => window.updates.checks)).toBe(0);
+  await app.evaluate(() => { window.updates.version = null; });
+  await area.locator('#agg').click();
+  await expect(area).toContainText('Hai già l’ultima versione.');
 });

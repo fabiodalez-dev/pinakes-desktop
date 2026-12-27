@@ -1,4 +1,5 @@
 import { $, $$, api, checkbox, fail, field, frameTheme, get, h, icon, inside, LANGS, native, openFolder, openLink, put, showError, t, toast } from './lib.js';
+import { wireUpdates } from './updates.js';
 import { restart } from './app.js';
 import { homeBox } from './home.js';
 import { programsBox } from './programs.js';
@@ -56,6 +57,7 @@ export async function settings(el) {
     ['servizi', 'rete', t('Servizi di importazione')], ['fonti', 'lista', t('Servizi interrogati')],
     ['casa', 'gente', t('Persone di casa')], ['rete', 'telefono', t('Sui telefoni di casa')],
     ['programmi', 'ruota', t('Per i tuoi programmi')], ['strumenti', 'scatola', t('Strumenti')],
+    ...(native ? [['aggiornamenti', 'rete', t('Aggiornamento del programma')]] : []),
     ['info', 'bollo', t('Chi siamo')], ['crediti', 'foglio', t('Fonti e crediti')],
   ];
   el.className = 'preferenze';
@@ -106,22 +108,28 @@ export async function settings(el) {
     <section class="blocco"><h2>${t('Estensioni')}</h2><p>${t('Altri cataloghi, formati di importazione e di esportazione, temi e lingue, da un file.')}</p><br><a class="b" href="#/estensioni">${icon('piu')}${t('Apri le estensioni')}</a></section>
     <section class="blocco"><h2>${t('Servizi collegati')}</h2><p>${t('Un server Jellyfin per aprire i film e la musica da qui, un account Mastodon per pubblicare le proprie letture.')}</p><br><a class="b" href="#/collegati">${icon('rete')}${t('Apri i servizi collegati')}</a></section>
     </div>
+    ${native ? h`<section class="blocco" id="aggiornamenti">
+      <h2>${t('Aggiornamento del programma')}</h2>
+      <p>Pinakes Desktop · ${s.versione}</p>
+      <label class="check"><input id="auto-update" type="checkbox"> ${t('Cerca aggiornamenti su GitHub all’avvio, al massimo una volta al giorno')}</label>
+      <div class="azioni"><button class="b" type="button" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button></div>
+      <p id="nuove" role="status"></p></section>` : ''}
     <section class="blocco" id="info">
       <h2>${t('Chi siamo')}</h2>
       <div class="identita"><img src="icon.png" alt=""><div><strong>Pinakes Desktop</strong><p>${t('Versione')} ${s.versione} · ${t('Autore')} <button type="button" class="link" id="autore-app">fabiodalez-dev</button></p></div></div>
       <p>${t('Pinakes Desktop è l’edizione di Pinakes per la biblioteca di casa. Puoi ritrovare un libro sullo scaffale, seguire le tue letture e ricordare a chi hai prestato un disco.')}</p>
       <dl><dt>${t('Licenza')}</dt><dd><button type="button" class="link" id="licenza">GPL-3.0-or-later</button></dd>
         <dt>${t('Cartella dei dati')}</dt><dd>${s.cartella}${native ? h` <button type="button" class="link" id="apri">${t('Apri la cartella')}</button>` : ''}</dd></dl>
-      <div class="azioni"><button class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button>
+      <div class="azioni">${native ? '' : h`<button class="b" id="agg">${icon('rete')}${t('Controlla aggiornamenti')}</button>`}
       <button class="link" id="progetto">${t('Codice sorgente')}</button><button class="link" id="segnala">${t('Segnala un problema')}</button></div>
-      <p id="nuove" role="status"></p><button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button>
+      ${native ? '' : h`<p id="nuove" role="status"></p>`}<button class="link" id="web">${t('Pinakes web, il gestionale per biblioteche')}</button>
     </section>
     ${credits()}</div></div>`);
   wireIndex(el);
   homeBox($('#rete', el)).catch(fail); readersBox($('#casa', el)).catch(fail); programsBox($('#programmi', el)).catch(fail);
   $('#apri', el)?.addEventListener('click', () => openFolder().catch(fail));
-  // only when asked: the program calls nobody by itself
-  $('#agg', el).onclick = async e => {
+  // The browser has no local installer.
+  if (!native) $('#agg', el).onclick = async e => {
     const b = e.currentTarget, say = $('#nuove', el); b.disabled = true;
     try {
       const u = await get('/update');
@@ -142,6 +150,7 @@ export async function settings(el) {
   const changes = () => Object.fromEntries(Object.entries({ ...entries(), servizi_spenti: turnedOff(form) }).filter(([k, v]) => saved[k] !== v));
   const dirty = () => { pending.textContent = appearance.pending() || Object.keys(changes()).length ? t('Da salvare') : ''; };
   const appearance = lookBox($('#aspetto', el), s, dirty);
+  if (native) wireUpdates(el, () => save.disabled || appearance.pending() || Object.keys(changes()).length);
   form.addEventListener('input', dirty);
   for (const card of $$('.servizio', form)) {
     const id = card.dataset.fonte, button = $('[data-prova]', card), mark = $('.stato', card), note = $('.esito', card);

@@ -12,6 +12,14 @@
       "csp": "default-src 'self'; img-src 'self' data: blob: cover: http://cover.localhost libro: http://libro.localhost; media-src 'self' libro: http://libro.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1MkVFNDE1REFGNjVGNTIKUldSU1gvYmFGZVF1WlFhc1dhMFlMNHFKWGFnNnJ1SUdjYzNLZ0swbFFVL3h4bGRITlJFdFNHL0sK",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/fabiodalez-dev/pinakes-desktop/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
