@@ -67,8 +67,14 @@ test('what is written while it is being saved is not lost', async ({ app }) => {
   await app.toast('Salvato.');
   await expect(text).toHaveValue(/Dopo/);
   await expect(save).toBeEnabled();
+  // The button disables on click, before the write and the debounced preview finish.
+  const preview = app.frameLocator('.bozza iframe').locator('body');
+  const written = app.waitForResponse(r => r.url().endsWith('/source') && r.request().method() === 'POST');
   await save.click();
+  expect((await written).ok()).toBe(true);
   await expect(save).toBeDisabled();
+  await expect(preview).toContainText('maestro Dopo & C');
   await app.reload();
   await expect(text).toHaveValue(/Dopo/);
+  await expect(preview).toContainText('maestro Dopo & C');
 });
