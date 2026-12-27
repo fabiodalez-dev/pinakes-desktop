@@ -49,6 +49,7 @@ pub fn from_discogs(r: &Value) -> Option<Book> {
     put(&mut b, "titolo", s(&r["title"]));
     credited(&mut b, list(&r["artists"]).map(|a| plain(s(&a["name"]))).filter(|n| !n.eq_ignore_ascii_case("various")));
     if let Some(y) = r["year"].as_i64().filter(|y| *y > 0) { b.insert("anno_pubblicazione".into(), json!(y)); }
+    crate::metadata::discogs(&mut b,r);
     let l = &r["labels"][0];
     if !s(&l["name"]).is_empty() { b.insert("editori".into(), json!([plain(s(&l["name"]))])); }
     if !s(&l["catno"]).eq_ignore_ascii_case("none") { put(&mut b, "numero_catalogo", s(&l["catno"])); }
@@ -108,6 +109,11 @@ pub fn from_musicbrainz(r: &Value) -> Option<Book> {
     put(&mut b, "edizione", s(&r["disambiguation"]));
     credited(&mut b, mb_artists(r));
     if let Some(y) = year(s(&r["date"])).or(year(s(&r["release-group"]["first-release-date"]))) { b.insert("anno_pubblicazione".into(), json!(y)); }
+    crate::metadata::scalar(&mut b,"data_pubblicazione",&r["date"]);
+    crate::metadata::scalar(&mut b,"prima_uscita",&r["release-group"]["first-release-date"]);
+    crate::metadata::scalar(&mut b,"tipo_uscita",&r["release-group"]["primary-type"]);
+    crate::metadata::scalar(&mut b,"confezione",&r["packaging"]);
+    if let Some(media)=r["media"].as_array().filter(|l| !l.is_empty()) {crate::metadata::add(&mut b,"supporti",&media.len().to_string());}
     let l = &r["label-info"][0];
     if !s(&l["label"]["name"]).is_empty() { b.insert("editori".into(), json!([s(&l["label"]["name"])])); }
     put(&mut b, "numero_catalogo", s(&l["catalog-number"]));
@@ -121,6 +127,7 @@ pub fn from_musicbrainz(r: &Value) -> Option<Book> {
     let mut words: Vec<&str> = vec![];
     for w in genres.into_iter().map(|g| s(&g["name"])) { if !words.contains(&w) { words.push(w) } }
     put(&mut b, "parole_chiave", words.into_iter().take(8).collect::<Vec<_>>().join(", "));
+    if let Some(v)=b.get("parole_chiave").cloned(){crate::metadata::scalar(&mut b,"generi",&v);}
     let many = list(&r["media"]).count() > 1;
     let (mut tracks, mut total) = (vec![], 0);
     for m in list(&r["media"]) {
@@ -150,6 +157,8 @@ fn from_deezer(r: &Value) -> Option<Book> {
     if !s(&r["label"]).is_empty() { b.insert("editori".into(), json!([s(&r["label"])])); }
     b.insert("tipo_media".into(), json!("disco"));
     put(&mut b, "parole_chiave", list(&r["genres"]["data"]).map(|g| s(&g["name"])).collect::<Vec<_>>().join(", "));
+    crate::metadata::add(&mut b,"generi",&crate::metadata::joined(&r["genres"]["data"],"name"));
+    crate::metadata::scalar(&mut b,"tipo_uscita",&r["record_type"]);
     let time = |t: &Value| t["duration"].as_i64().unwrap_or(0);
     let tracks: Vec<String> = list(&r["tracks"]["data"]).enumerate().map(|(i, t)| format!("{}. {} ({})", i + 1, s(&t["title"]), clock(time(t)))).collect();
     if !tracks.is_empty() { b.insert("tracce".into(), json!(tracks.join("\n"))); }
@@ -267,6 +276,7 @@ fn game(web: &dyn Fetch, q: &str, e: &Value, l: &str) -> Got<Option<Book>> {
     let age = amount(e, "P2899", &["1", "Q24564698", "Q577"]).map(|a| format!("{a}+"));
     put(&mut b, "classificazione_eta", age.unwrap_or(if pegi.is_empty() || pegi.contains("PEGI") { pegi } else { format!("PEGI {pegi}") }));
     if let Some(y) = first_year(e) { b.insert("anno_pubblicazione".into(), json!(y)); }
+    crate::metadata::wikidata(web,&mut b,e,l,if table {"gioco"}else{"videogioco"});
     numbered(&mut b, &[("wikidata", q.into()), ("bgg", word(e, "P2339").unwrap_or_default())]);
     told(web, e, l, &mut b);
     Ok(b.contains_key("titolo").then_some(b))
@@ -295,6 +305,7 @@ fn film(web: &dyn Fetch, q: &str, l: &str) -> Got<Option<Book>> {
     let long = &e["claims"]["P2047"][0]["mainsnak"]["datavalue"]["value"];
     if let Some(m) = s(&long["amount"]).trim_start_matches('+').parse::<f64>().ok().filter(|_| s(&long["unit"]).ends_with("Q7727")) { b.insert("durata_minuti".into(), json!(m.round() as i64)); }
     b.insert("tipo_media".into(), json!("dvd"));
+    crate::metadata::wikidata(web,&mut b,e,l,"dvd");
     elsewhere(&mut b, q, e);
     told(web, e, l, &mut b);
     Ok(b.contains_key("titolo").then_some(b))
@@ -321,7 +332,8 @@ fn film_of_tmdb(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Got<Option<
         for (k, v) in w {
             if k == "identificatori" {
                 for (k, v) in v.as_object().unwrap() { b["identificatori"].as_object_mut().unwrap().entry(k.clone()).or_insert(v.clone()); }
-            } else { b.entry(k).or_insert(v); }
+            } else if k=="extra" {crate::metadata::merge(&mut b,&v);}
+            else { b.entry(k).or_insert(v); }
         }
     }
     Ok(Some(b))
@@ -347,6 +359,7 @@ fn none() -> Error {
 pub(crate) fn down(e: String) -> Error {
     // the connection works: the catalogue only wants fewer questions
     if e.ends_with(" 429") { return Error::new(429, "Troppe ricerche ravvicinate per questo catalogo: riprova tra un minuto.").with(json!({ "attesa": 60 })); }
+    if e == "bgg" { return Error::new(502,"BoardGameGeek rifiuta il token. Controllalo nelle impostazioni."); }
     if e == "europeana" { return Error::new(502, "Europeana rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "tmdb" { return Error::new(502, "TMDB rifiuta la chiave: controllala nelle impostazioni."); }
     if e == "comicvine" { return Error::new(502, "Comic Vine rifiuta la chiave: controllala nelle impostazioni."); }
@@ -370,7 +383,8 @@ pub fn by_code(web: &dyn Fetch, code: &str, keys: &Keys) -> Res<Value> {
     };
     let own = b.remove("copertina_url");
     for (k, x) in v["libro"].as_object().into_iter().flatten() {
-        if k != "copertina_url" { b.entry(k.clone()).or_insert(x.clone()); }
+        if k == "extra" {crate::metadata::merge(&mut b,x);}
+        else if k != "copertina_url" { b.entry(k.clone()).or_insert(x.clone()); }
     }
     let covers = v["copertine"].as_array_mut().unwrap();
     let late = scrape::own_cover_first(web, covers, own);
@@ -431,7 +445,21 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
         }
         Some(("musicbrainz", i)) if re!(r"\A[0-9a-f-]{36}\z").is_match(i) => answer(web, get_json(web, &format!("{MB}/{i}?inc=artists+labels+recordings+release-groups+genres&fmt=json"), None).map_err(down)?.as_ref().and_then(from_musicbrainz), "MusicBrainz"),
         Some(("deezer", i)) if re!(r"\A\d{1,15}\z").is_match(i) => answer(web, get_json(web, &format!("{DZ}/album/{i}"), None).map_err(down)?.as_ref().and_then(from_deezer), "Deezer"),
-        Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata"),
+        Some(("bgg", i)) if services::number("bgg",i).as_deref()==Some(i) => answer(web, crate::bgg::read(web,i,keys.bgg.as_deref().ok_or_else(none)?).map_err(down)?, "BoardGameGeek"),
+        Some(("wikidata", i)) if re!(r"\AQ\d{1,12}\z").is_match(i) => {
+            let mut item=answer(web, film(web, i, if keys.lingua.is_empty() { "it" } else { &keys.lingua }).map_err(down)?, "Wikidata")?;
+            if let (Some(key),Some(id))=(keys.bgg.as_deref(),item["libro"]["identificatori"]["bgg"].as_str()){
+                if let Ok(Some(game))=crate::bgg::read(web,id,key){
+                    let book=item["libro"].as_object_mut().unwrap();
+                    for (k,v) in game{
+                        if k=="extra"{crate::metadata::merge(book,&v);}
+                        else{book.entry(k).or_insert(v);}
+                    }
+                    item["fonti"]=json!(["Wikidata","BoardGameGeek"]);
+                }
+            }
+            Ok(item)
+        },
         Some(("europeana", i)) => {
             let t = keys.europeana.as_deref().ok_or_else(none)?;
             answer(web, crate::europeana::one(web, i, t).map_err(down)?, "Europeana")
@@ -449,7 +477,7 @@ pub fn by_ref(web: &dyn Fetch, r: &str, keys: &Keys) -> Res<Value> {
 /// A catalogue that cannot answer now is an error, not an item without a number.
 pub fn by_number(web: &dyn Fetch, numbers: &Value, keys: &Keys) -> Res<Option<Value>> {
     let mut busy = None;
-    for (k, r) in [("tmdb", "tmdb"), ("discogs_release", "discogs"), ("mb_release", "musicbrainz"), ("comicvine", "comicvine"), ("wikidata", "wikidata")] {
+    for (k, r) in [("tmdb", "tmdb"), ("discogs_release", "discogs"), ("mb_release", "musicbrainz"), ("comicvine", "comicvine"), ("wikidata", "wikidata"), ("bgg", "bgg")] {
         let Some(n) = numbers[k].as_str() else { continue };
         match by_ref(web, &format!("{r}:{n}"), keys) {
             Ok(v) => return Ok(Some(v)),

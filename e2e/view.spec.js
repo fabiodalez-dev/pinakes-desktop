@@ -84,7 +84,7 @@ test('the parts of the page start on one line, with the covers under their title
 
 test('rows of tables and lists are told apart by space, not by rules', async ({ app }) => {
   await app.open('/libri');
-  await app.locator('#vista').click();
+  await app.locator('[data-vista=lista]').click();
   await expect(app.locator('.tab tbody tr').first()).toBeVisible();
   expect(await app.locator('.tab :is(th, td)').evaluateAll(l => l.filter(e => parseFloat(getComputedStyle(e).borderBlockEndWidth)).length)).toBe(0);
 });

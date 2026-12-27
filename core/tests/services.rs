@@ -14,6 +14,7 @@ impl Fetch for Net {
         self.1.lock().unwrap().push((url.into(), k.map(|(a, b)| format!("{a}={b}")).unwrap_or_default()));
         match self.0.iter().find(|(p, _, _)| url.contains(p)) {
             Some((_, 0, _)) => Err("down".into()),
+            Some((_, status, Value::String(xml))) if xml.starts_with('<') => Ok(Page {status:*status,bytes:xml.as_bytes().to_vec()}),
             Some((_, s, b)) => Ok(Page { status: *s, bytes: b.to_string().into_bytes() }),
             None => Recorded(fixtures()).get(url, None),
         }
@@ -213,7 +214,7 @@ fn a_service_turned_off_is_never_asked() {
 }
 #[test]
 fn the_new_keys_stay_in_this_computer() {
-    let (l, _) = with(vec![], json!({ "omdb_key": "chiave-omdb", "tmdb_key": "chiave-tmdb", "nome": "Casa" }));
+    let (l, _) = with(vec![], json!({ "librarything_key": "chiave-librarything", "omdb_key": "chiave-omdb", "tmdb_key": "chiave-tmdb", "nome": "Casa" }));
     let zip = l.file("/api/backup");
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(&zip)).unwrap();
     for i in 0..z.len() {
@@ -449,4 +450,173 @@ fn disabled_catalogues_keep_their_keys_and_explain_why_they_cannot_be_tested() {
     assert_eq!(l.get("/api/settings")["google_key"], "test");
     l.put("/api/settings", json!({ "servizi_spenti": "" }));
     assert_eq!(l.get("/api/settings/omdb")["stato"], "assente");
+}
+
+#[test]
+fn automatic_specific_data_respects_the_reader_edits_and_provider_switch() {
+    let (l, asked) = with(vec![("/movie/439?", 200, movie())], json!({"tmdb_key":"test"}));
+    let id = l.book(json!({"tipo_media":"dvd","titolo":"La dolce vita","identificatori":{"tmdb":"movie/439"},
+        "extra":{"generi":"Personale","note_varie":"Riservato"}}));
+    let path=format!("/api/books/{id}/specific");
+    let profile=json!({"profilo":"metadati_automatici"});
+    assert_eq!(l.no("POST",&path,profile.clone()).0,409);
+    assert!(asked.lock().unwrap().is_empty());
+    l.put("/api/settings",json!({"metadati_automatici":"1"}));
+    assert_eq!(l.get("/api/books/specific")["ids"],json!([id]));
+    let result=l.post(&path,profile.clone());
+    assert!(result["completati"].as_array().unwrap().contains(&json!("sceneggiatura")),"{result}");
+    let b=l.get(&format!("/api/books/{id}"));
+    assert_eq!(b["extra"]["sceneggiatura"],"Ennio Flaiano");
+    assert_eq!(b["extra"]["prima_uscita"],"1960-02-05");
+    assert_eq!(b["extra"]["generi"],"Personale");
+    assert_eq!(b["extra"]["note_varie"],"Riservato");
+    assert_eq!(l.post(&path,profile)["completati"],json!([]));
+    assert_eq!(l.titles("/api/books?q=Flaiano").len(),1);
+    let diff=l.get(&format!("/api/books/{id}/compare"));
+    let x=diff["campi"].as_array().unwrap().iter().find(|r|r["campo"]=="extra").unwrap();
+    assert_eq!(x["trovato"],json!({"generi":"Dramma, Commedia"}));
+    assert_eq!(l.no("POST",&path,json!({"profilo":"altro"})).0,409);
+}
+
+#[test]
+fn record_and_book_specific_data_are_merged_field_by_field() {
+    let disc=items::from_discogs(&json!({"title":"Disco","genres":["Jazz"],"styles":["Bop"],"released":"1959",
+        "formats":[{"name":"Vinyl","qty":"2","descriptions":["LP","33 ⅓ RPM","Stereo"]}],
+        "identifiers":[{"type":"Matrix / Runout","value":"A 001"}]})).unwrap();
+    assert_eq!(disc["extra"]["matrice"],"A 001");
+    assert_eq!(disc["extra"]["canali"],"Stereo");
+    assert_eq!(disc["extra"]["supporti"],"2");
+    let mb=items::from_musicbrainz(&json!({"title":"Disco","packaging":"Jewel Case","release-group":{"primary-type":"Album"}})).unwrap();
+    assert_eq!(mb["extra"]["confezione"],"Jewel Case");
+    let (l,_) = with(vec![
+        ("openlibrary.org/isbn/",200,json!({"title":"Libro","publish_date":"2001","physical_format":"hardcover","table_of_contents":[{"title":"Premessa"},{"title":"Conclusioni"}]})),
+        ("googleapis.com/books",200,json!({"items":[{"volumeInfo":{"title":"Libro","categories":["Storia"]}}]})),
+        ("catalogue.example",200,json!({"title":"Libro","extra":{"bid":"TEST001","note_varie":"non importare","inventato":"x"}})),
+    ],json!({"custom_url":"https://catalogue.example/{isbn}","google_key":"test"}));
+    let b=l.get("/api/lookup?isbn=9780306406157")["libro"].clone();
+    assert_eq!(b["extra"]["indice"],"Premessa\nConclusioni","{b}");
+    assert_eq!(b["extra"]["bid"],"TEST001");
+    assert_eq!(b["extra"]["soggetti"],"Storia");
+    assert!(b["extra"]["note_varie"].is_null() && b["extra"]["inventato"].is_null());
+    let id=l.book(json!({"titolo":"Libro","isbn13":"9780306406157","extra":{"legatura":"Tela","indice":"Manuale"}}));
+    let updated=l.post(&format!("/api/books/{id}/enrich"),Value::Null);
+    assert_eq!(updated["libro"]["extra"]["legatura"],"Tela");
+    assert_eq!(updated["libro"]["extra"]["indice"],"Manuale");
+    assert_eq!(updated["libro"]["extra"]["soggetti"],"Storia");
+}
+
+#[test]
+fn bgg_token_only_travels_in_a_header() {
+    let (l, asked) = with(vec![("boardgamegeek.com", 401, json!({}))], json!({"bgg_token":"privato"}));
+    assert_eq!(l.get("/api/settings/bgg")["stato"], "rifiutato");
+    let calls = asked.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].0.contains("privato"));
+    assert_eq!(calls[0].1, "Authorization=Bearer privato");
+}
+
+#[test]
+fn the_personal_catalogue_can_fill_every_specialist_key() {
+    let mut extra = json!({});
+    for key in pinakes_core::catalog::DETAILS.into_iter().skip_while(|key| *key != "titolo_originale") {
+        extra[key] = json!(format!("Dato {key}"));
+    }
+    assert_eq!(extra.as_object().unwrap().len(), 58);
+    let (library, _) = with(
+        vec![("catalogue.example", 200, json!({"title":"Prova","extra":extra}))],
+        json!({"custom_url":"https://catalogue.example/{isbn}", "metadati_automatici":"1"}),
+    );
+    let id = library.book(json!({"titolo":"Prova", "isbn13":"9780306406157"}));
+    let path = format!("/api/books/{id}");
+    library.post(&format!("{path}/specific"), json!({"profilo":"metadati_automatici"}));
+    let saved = library.get(&path);
+    for (key, value) in extra.as_object().unwrap() {
+        assert_eq!(&saved["extra"][key], value, "{key}");
+    }
+}
+
+#[test]
+fn librarything_is_opt_in_and_the_token_never_returns_to_the_interface() {
+    let xml = json!("<isbnlist><isbn>0441172717</isbn><isbn>9780441172719</isbn><isbn>bad</isbn></isbnlist>");
+    let (l, asked) = with(vec![("thingISBN/", 200, xml), ("thingTitle/", 200, json!("<isbnlist link=\"https://www.librarything.com/work/12\"><isbn>0441172717</isbn></isbnlist>"))], json!({}));
+    assert_eq!(l.get("/api/settings/librarything")["stato"], "assente");
+    assert_eq!(l.no("PUT","/api/settings",json!({"librarything_key":"../invalid?token"})).0,422);
+    let v = l.put("/api/settings", json!({"librarything_key": "  private-test  "}));
+    assert_eq!(v["librarything_key"], "••••••••");
+    assert!(!l.get("/api/settings").to_string().contains("private-test"));
+    l.put("/api/settings", json!({"librarything_key":v["librarything_key"], "servizi_spenti":"librarything"}));
+    assert_eq!(l.post("/api/librarything/editions",json!({"q":"Dune"}))["stato"],"spento");
+    assert!(asked.lock().unwrap().is_empty());
+    l.put("/api/settings", json!({"servizi_spenti":""}));
+    assert_eq!(l.get("/api/settings/librarything")["stato"],"ok");
+    let a = l.post("/api/librarything/editions",json!({"q":"0-441-17271-7"}));
+    assert_eq!(a["items"],json!([{"codice":"9780441172719","locale":null}]));
+    assert_eq!(l.post("/api/librarything/editions",json!({"q":"Dune / #?"}))["opera"],"12");
+    let calls=asked.lock().unwrap();
+    assert_eq!(calls.len(),3);
+    assert!(calls.iter().all(|(url,k)| !url.contains("private-test") && k=="@librarything=private-test"));
+    assert!(calls[2].0.ends_with("thingTitle/Dune+%2F+%23%3F"));
+    drop(calls);
+    l.put("/api/settings",json!({"librarything_key":""}));
+    assert_eq!(l.get("/api/settings/librarything")["stato"],"assente");
+}
+
+#[test]
+fn librarything_mixed_media_and_talpa_only_expose_validated_identifiers() {
+    let rec=json!({"request":[{"work":"15000922"}],"recommendations":[{"work":16361323,"isbns":["0385537840"]},{"work":8752,"upcs":["024543391937"]}]});
+    let talpa=json!({"request":{"token":"private"},"response":{"resultlist":[{"title":"debug","work_id":13265773,"isbns":["9780306406157"]},{"work_id":"bad"}]}});
+    let (l, asked)=with(vec![("talpa.php",200,talpa),("multirecommendations",200,rec)],json!({"librarything_key":"private"}));
+    assert_eq!(l.post("/api/librarything/recommend",json!({"q":"bad-code"}))["stato"],"codici");
+    let r=l.post("/api/librarything/recommend",json!({"q":"0300178727,024543391937"}));
+    assert_eq!(r["opera"],"15000922");
+    assert_eq!(r["items"][0]["codice"],"0385537840");
+    assert_eq!(r["items"][1]["codice"],"0024543391937");
+    let a=l.post("/api/librarything/talpa",json!({"q":"an astronaut"}));
+    assert_eq!(a["items"],json!([{"opera":"13265773","codice":"9780306406157","locale":null}]));
+    assert!(!a.to_string().contains("private"));
+    let calls=asked.lock().unwrap();
+    assert!(calls[0].0.contains("isbns=0300178727&upcs=024543391937"));
+    assert_eq!(calls[0].1,"?apiKey=private");
+    assert_eq!(calls[1].1,"?token=private");
+}
+
+#[test]
+fn librarything_handles_bad_tokens_limits_and_malformed_replies() {
+    for (status, data, want) in [(200,json!({"error":{"code":101}}),"finito"),(429,json!({}),"finito"),(403,json!({}),"rifiutato"),(0,json!({}),"muto"),(200,json!({}),"strano")] {
+        let (l,_)=with(vec![("talpa.php",status,data)],json!({"librarything_key":"test"}));
+        assert_eq!(l.post("/api/librarything/talpa",json!({"q":"test"}))["stato"],want);
+    }
+    for (xml,want) in [("<error>Token issue: invalid or over quota.</error>","token"),("<html/>","strano"),("<isbnlist>","strano")] {
+        let (l,_)=with(vec![("thingISBN",200,json!(xml))],json!({"librarything_key":"test"}));
+        assert_eq!(l.get("/api/settings/librarything")["stato"],want);
+    }
+}
+
+#[test]
+fn librarything_resolves_titles_by_identifier_when_requested_and_enabled() {
+    let (l, calls) = with(vec![
+        ("talpa.php", 200, json!({"response":{"resultlist":[{"work_id":123,"isbns":["9780441172719"]}]}})),
+        ("openlibrary.org/search", 200, json!({"docs":[{"isbn":["9780306406157"],"title":"Wrong"},{"isbn":["0441172717"],"title":"Dune","author_name":["Frank Herbert"]}]})),
+    ], json!({"librarything_key":"secret"}));
+    let ask = || l.post("/api/librarything/talpa", json!({"q":"sand","titoli":true}));
+    let v = ask();
+    assert_eq!(v["items"][0]["titolo"],"Dune");
+    assert_eq!(v["items"][0]["autore"],"Frank Herbert");
+    l.put("/api/settings", json!({"servizi_spenti":"openlibrary"}));
+    assert!(ask()["items"][0]["titolo"].is_null());
+    let sent = calls.lock().unwrap();
+    assert_eq!(sent.len(),3);
+    assert!(sent[1].0.contains("9780441172719") && sent[1].1.is_empty());
+}
+
+#[test]
+fn an_alternative_cover_never_replaces_one_saved_in_the_meantime() {
+    let l = lib();
+    let id = l.post("/api/books", json!({"titolo":"Dune"}))["id"].as_i64().unwrap();
+    let path = format!("/api/books/{id}/cover-url");
+    let request = json!({"url":"https://notizie.example/porto.png", "mancante":true});
+    let before = l.post(&path, request.clone());
+    assert!(before["copertina"].is_string());
+    let after = l.post(&path, request);
+    assert_eq!(before["copertina"],after["copertina"]);
 }

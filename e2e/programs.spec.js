@@ -11,7 +11,7 @@ test('a key is made in the settings, a program uses it, and once revoked it open
   const call = (key, path, o = {}) => fetch(door + path, { ...o, headers: { authorization: `Bearer ${key}` } });
   await app.open('/impostazioni');
   const box = app.locator('#programmi');
-  await box.getByRole('button', { name: 'Attiva l’accesso' }).click();
+  await box.getByRole('button', { name: 'Attiva l’accesso', exact: true }).click();
   await app.locator('dialog').getByLabel('Porta').fill(String(at));
   await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
   other.close();
@@ -40,6 +40,6 @@ test('a key is made in the settings, a program uses it, and once revoked it open
   await expect(box.locator('#chiavi')).toHaveCount(0);
   expect((await call(key, '/books')).status).toBe(401);
   await box.getByRole('button', { name: 'Disattiva l’accesso' }).click();
-  await expect(box.getByRole('button', { name: 'Attiva l’accesso' })).toBeVisible();
+  await expect(box.getByRole('button', { name: 'Attiva l’accesso', exact: true })).toBeVisible();
   await expect(call(key, '/books')).rejects.toThrow();
 });

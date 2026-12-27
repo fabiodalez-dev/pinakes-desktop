@@ -160,7 +160,12 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Value> {
         ("GET", ["new"]) => new(app, r.q("dopo")),
         ("POST", ["ignore"]) => {
             let c = app.db();
-            for x in r.json()?["percorsi"].as_array().into_iter().flatten().filter_map(Value::as_str) { c.execute("UPDATE seguiti SET ignorato = 1 WHERE percorso = ?", [x])?; }
+            for x in r.json()?["percorsi"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                // read_dir uses native separators even when the caller supplied a mixed Windows path.
+                #[cfg(windows)]
+                let x = x.replace('/', "\\");
+                c.execute("UPDATE seguiti SET ignorato = 1 WHERE percorso = ?", [x])?;
+            }
             Ok(json!({}))
         }
         ("DELETE", ["ignore"]) => { let c = app.db(); c.execute("DELETE FROM seguiti WHERE substr(percorso, 1, ?) = ?", params![SET_ASIDE.len() as i64, SET_ASIDE])?; c.execute("UPDATE seguiti SET ignorato = 0", [])?; Ok(json!({})) }

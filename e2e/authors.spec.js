@@ -51,3 +51,24 @@ test('the portrait can be taken away, and a name nobody has is said', async ({ a
   await app.getByRole('button', { name: 'Cerca su Wikipedia' }).click();
   await app.toast('Wikidata non conosce nessuno con questo nome.');
 });
+
+test('local portraits and transparent marks can be uploaded, viewed and removed', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Il veliero', autori: [{ nome: 'Elio Verdi' }], editori: ['Vela'] });
+  for (const [k, key, noun, css] of [['autori', 'autore', 'ritratto', '.ritratto'], ['editori', 'editore', 'logo', '.marchio-editore']]) {
+    const id = b[k][0].id;
+    await app.open('/archivio/' + k);
+    await app.locator(`[data-immagine="${id}"]`).click();
+    const d = app.locator('dialog');
+    await d.locator('input[type=file]').setInputFiles('ui/icon.png');
+    await expect.poll(() => d.locator('img').evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+    await d.locator('.azioni .p').click();
+    await app.toast('Salvato.');
+    await app.open(`/catalogo?${key}=${id}`);
+    await expect.poll(() => app.locator('.filtrato ' + css).evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+    await expect(app.locator('[data-immagine]')).toHaveCount(0);
+    await app.open(`/libri?${key}=${id}`);
+    await app.getByRole('button', { name: 'Togli il ' + noun }).click();
+    await d.locator('.azioni .d').click();
+    await expect(app.locator('.filtrato ' + css)).toHaveCount(0);
+  }
+});

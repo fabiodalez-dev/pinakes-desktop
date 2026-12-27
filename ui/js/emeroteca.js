@@ -2,6 +2,7 @@
 // One area keeps them in order; the other is for leafing through them.
 import { $, $$, api, ask, checkbox, count, day, fail, field, genreSearch, get, h, icon, issueUrl, locale, money, names, native, openPdf, pager, put, ROLES, save, scanButton, shelf, showError, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
+import { deweyFields, wireDewey } from './classify.js';
 import { outside } from './services.js';
 
 // what a masthead is, how often it comes out, whether it still does
@@ -150,7 +151,7 @@ export async function masthead(el, m, q) {
   const pic = x.logo ?? all.items.filter(f => f.copertina).sort((a, b) => (b.data_pubblicazione ?? String(b.anno)).localeCompare(a.data_pubblicazione ?? String(a.anno)))[0]?.copertina;
   const facts = [t(KIND[x.tipo]), t(SERIES[x.periodicita] ?? ''), years(x), x.stato === 'attiva' || look && x.stato === 'dismessa' ? '' : t(LEVELS[x.stato])].filter(Boolean).join(' · ');
   const house = e => h`<a href="${look ? '#/catalogo/emeroteca' : '#/emeroteca'}?editore=${e.id}">${e.nome}</a>`, near = l => joined(l.map(o => h`${link('', o)}${years(o) ? ` (${years(o)})` : ''}`));
-  const rows = dl([[t('Editore'), x.editori.length ? joined(x.editori.map(house)) : ''], [t('Direttore'), x.direttore], [t('Luogo'), x.luogo], [t('Lingua'), x.lingua], ['ISSN', x.issn], ['ISSN-L', x.issn_l !== x.issn && x.issn_l], [t('ISSN dell’edizione digitale'), x.e_issn], [t('Genere'), x.genere && h`<a href="${at()}?genere=${x.genere_id}">${x.genere}</a>`], ['Dewey', x.classificazione_dewey], [t('Registrazione'), x.registrazione], [t('Posizione'), x.posizione], [t('Prezzo di copertina'), money(x.prezzo_copertina)],
+  const rows = dl([[t('Editore'), x.editori.length ? joined(x.editori.map(house)) : ''], [t('Direttore'), x.direttore], [t('Luogo'), x.luogo], [t('Lingua'), x.lingua], ['ISSN', x.issn], ['ISSN-L', x.issn_l !== x.issn && x.issn_l], [t('ISSN dell’edizione digitale'), x.e_issn], [t('Genere'), x.genere && h`<a href="${at()}?genere=${x.genere_id}">${x.genere}</a>`], [t('Dewey'), [x.classificazione_dewey, x.dewey_nome].filter(Boolean).join(' · ')], [t('Registrazione'), x.registrazione], [t('Posizione'), x.posizione], [t('Prezzo di copertina'), money(x.prezzo_copertina)],
     [t('Continua'), x.precedente && near([x.precedente])], [t('Poi diventa'), x.seguenti.length ? near(x.seguenti) : ''], [t('Supplemento di'), x.madre && near([x.madre])], [t('Supplementi'), x.figlie.length ? near(x.figlie) : '']]);
   const words = (x.parole_chiave || '').split(/[,;]/).map(w => w.trim()).filter(Boolean);
   put(el, h`<div class="${look ? 'corpo' : ''}">${back()}
@@ -377,7 +378,7 @@ export async function editMasthead(el, m, q) {
       <div class="griglia">${field('tipo', t('Tipo'), x.tipo, { options: options(KIND) })}${field('periodicita', t('Periodicità'), x.periodicita, { options: options(SERIES, t('Non indicata')), help: t('Serve a preparare i numeri attesi.') })}${field('stato', t('Stato'), x.stato, { options: options(LEVELS) })}${f('issn', 'ISSN', { ph: '1234-5679' })}</div>
       ${field('editori', t('Editore'), x.editori.map(e => e.nome).join('; '), { sugg: 1, help: t('Più editori: separali con un punto e virgola') })}
       <div class="griglia">${f('anno_inizio', t('Primo anno'), { attrs: num })}${f('anno_fine', t('Ultimo anno'), { attrs: num, help: t('Vuoto per una testata in corso.') })}${f('luogo', t('Luogo'))}${f('lingua', t('Lingua'), { sugg: 1 })}</div>${f('direttore', t('Direttore'))}${f('descrizione', t('Descrizione'), { area: 1 })}</section>
-    <section class="blocco"><h2>${t('Dove sta')}</h2><div class="griglia">${field('posizione_id', t('Posizione'), x.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}${field('genere', t('Genere'), genre.label(x.genere_id), { sugg: 1 })}${f('classificazione_dewey', 'Dewey')}</div>${f('parole_chiave', t('Parole chiave'), { help: t('Separate da virgole') })}</section>
+    <section class="blocco"><h2>${t('Dove sta')}</h2><div class="griglia">${field('posizione_id', t('Posizione'), x.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}${field('genere', t('Genere'), genre.label(x.genere_id), { sugg: 1 })}${deweyFields(x)}</div>${f('parole_chiave', t('Parole chiave'), { help: t('Separate da virgole') })}</section>
     ${more(t('Storia'), some('precedente', 'madre'), h`<div class="griglia">${pickField('precedente_id', t('Continua'), x.precedente, { help: t('La testata che c’era prima, con un altro nome.') })}${pickField('supplemento_di', t('Supplemento di'), x.madre)}</div>`)}
     ${more(t('Altri dati'), some('crediti', 'registrazione', 'e_issn', 'issn_l', 'codice_base', 'sito_web', 'prezzo_copertina'), h`<div class="griglia">${f('codice_base', t('Codice a barre'), { scan: 1, help: t('Le 13 cifre uguali su tutti i numeri.') })}${f('e_issn', t('ISSN dell’edizione digitale'))}${f('issn_l', 'ISSN-L')}${f('prezzo_copertina', t('Prezzo di copertina'), { attrs: 'inputmode="decimal"' })}${f('registrazione', t('Registrazione'), { ph: t('Tribunale di Milano n. 12 del 1998') })}${f('sito_web', t('Sito web'), { ph: 'https://' })}</div>${f('crediti', t('Redazione'), { area: 1 })}`)}
     <section class="blocco">${f('note_private', t('Note'), { area: 1, help: t('Non visibili a chi accede dalla rete di casa in sola lettura.') })}</section>${foot(`/emeroteca${id ? '/' + id : ''}`)}</form>`);
@@ -386,6 +387,7 @@ export async function editMasthead(el, m, q) {
     v.genere_id = genre.id(genere); v.editori = v.editori.split(';').map(s => s.trim()).filter(Boolean).map(nome => x.editori.find(e => e.nome === nome) ?? { nome });
     return `/emeroteca/${(await api(id ? 'PUT' : 'POST', `/periodicals${id ? '/' + id : ''}`, v)).id}`;
   });
+  wireDewey(form);
   pickWire(form, 'precedente_id', id); pickWire(form, 'supplemento_di', id);
   genre.wire(form.elements.genere); listed(form.elements.editori, 'publishers'); wireLanguage(form.elements.lingua);
 }

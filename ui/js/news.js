@@ -53,7 +53,7 @@ export async function news(el) {
   $('#quando form', el)?.addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target;
-    try { await api('PUT', '/news/settings', { giorni: $$('[data-giorno]:checked', f).map(x => +x.dataset.giorno), durata: f.elements.durata.value, immagini: f.elements.immagini.checked }); toast(t('Salvato.')); await again(); } catch (x) { fail(x); }
+    try { await api('PUT', '/news/settings', { giorni: $$('[data-giorno]:checked', f).map(x => +x.dataset.giorno), durata: f.elements.durata.value, immagini: f.elements.immagini.checked }); await again(); toast(t('Salvato.')); } catch (x) { fail(x); }
   });
   $$('[data-f]', el).forEach(b => { b.onclick = async () => {
     const f = s.fonti.find(x => x.id === +b.closest('li').dataset.fonte), at = '/news/sources/' + f.id;

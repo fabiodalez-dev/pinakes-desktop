@@ -35,7 +35,7 @@ test('a sitting written by hand moves the bookmark, and tells the pace', async (
   await app.open(`/libro/${b.id}`);
   await expect(app.locator('#tempo')).toContainText('Si legge in circa 7 h 30 min. Stima basata su 40 pagine l’ora');
   await expect(app.locator('#sedute')).toHaveCount(0); // not begun: the page is as simple as it was
-  await app.getByLabel('Lettura', { exact: true }).selectOption({ label: 'In lettura' });
+  await app.getByRole('combobox', { name: 'Lettura', exact: true }).selectOption({ label: 'In lettura' });
   await app.locator('#sedute').getByRole('button', { name: 'Aggiungi una sessione' }).click();
   await sheet(app).getByRole('button', { name: 'Salva' }).click();
   await expect(sheet(app).getByRole('alert')).toHaveText('Scrivi quante pagine o quanti minuti.');
@@ -103,6 +103,8 @@ test('the bookmark on the first page speaks the unit of each', async ({ app, lib
   const b = await lib.api('POST', '/books', { titolo: 'Voce narrante', tipo_media: 'audiolibro', durata_minuti: 90, stato_lettura: 'in_lettura' });
   await app.open('/');
   const card = app.locator(`.lettura article[data-id="${b.id}"]`);
+  await expect(card.locator('form label')).toHaveText('Minuto');
+  await expect(card.locator('form span')).toHaveText('/ 90');
   await card.getByLabel('Minuto').fill('45');
   await card.getByRole('button', { name: 'Segna' }).click();
   await app.toast('Segnalibro salvato.');
@@ -149,4 +151,33 @@ test('the figures of the years, in drawings that can be read and saved', async (
   await app.setViewportSize({ width: 420, height: 800 });
   await app.open('/statistiche?anno=2025');
   expect(await app.evaluate(() => { const m = document.querySelector('#main'); return m.scrollWidth - m.clientWidth; })).toBeLessThanOrEqual(0);
+});
+
+test('a bookmark without a page count survives a cancelled conversion', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Senza totale', stato_lettura: 'in_lettura' });
+  await app.open('/');
+  const card = app.locator(`.lettura article[data-id="${b.id}"]`);
+  await expect(card.locator('form label')).toHaveText('Pagina');
+  await expect(card.getByRole('progressbar')).toHaveCount(0);
+  await card.getByLabel('Pagina').fill('33');
+  await card.getByRole('button', { name: 'Segna' }).click();
+  await app.toast('Segnalibro salvato.');
+  expect(await lib.api('GET', `/books/${b.id}`)).toMatchObject({ stato_lettura: 'in_lettura', pagina_corrente: 33 });
+  await app.open(`/scheda/${b.id}`);
+  await expect(app.locator('.punto-lettura')).toHaveText('Pagina 33');
+  await app.open(`/libro/${b.id}`);
+  const unit = app.getByRole('combobox', { name: 'Unità di avanzamento', exact: true });
+  await unit.selectOption('percento');
+  await sheet(app).getByRole('button', { name: 'Annulla' }).click();
+  await expect(unit).toHaveValue('pagine');
+  await expect(app.getByLabel('Pagina', { exact: true })).toHaveValue('33');
+  await unit.selectOption('percento');
+  await sheet(app).getByRole('button', { name: 'Salva' }).click();
+  await expect(sheet(app)).toBeVisible();
+  await sheet(app).getByLabel('Percentuale').fill('25');
+  await sheet(app).getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Segnalibro salvato.');
+  await app.open(`/scheda/${b.id}`);
+  await expect(app.locator('.punto-lettura')).toHaveText('Percentuale 25%');
+  await expect(app.locator('.punto-lettura progress')).toHaveAttribute('value', '25');
 });

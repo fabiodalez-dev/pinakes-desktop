@@ -112,13 +112,13 @@ test('by keyboard: open, move, choose, close', async ({ app }) => {
 });
 test('as a list, and in a narrow window', async ({ app }) => {
   await app.open('/catalogo?sort=titolo');
-  await app.locator('#vista').click();
+  await app.getByRole('button', { name: 'Mostra elenco' }).click();
   await expect(app.locator('#esito tbody tr').first()).toContainText('Un disco');
   await expect(app.locator('#esito input[type=checkbox]')).toHaveCount(0);
   await app.locator('#main').evaluate(m => m.scrollTo(0, m.scrollHeight));
   await expect.poll(() => app.locator('#esito tbody tr').count()).toBeGreaterThan(60);
   await app.locator('#main').evaluate(m => m.scrollTo(0, 0));
-  await app.locator('#vista').click();
+  await app.getByRole('button', { name: 'Mostra copertine' }).click();
   await expect(app.locator('.volume').first()).toBeVisible();
   await app.setViewportSize({ width: 420, height: 800 });
   for (const k of ['autore', 'posizione', 'voto']) {
@@ -252,4 +252,286 @@ test('the covers in the showcase are front-facing and never overlap', async ({ a
       expect(Math.abs(b.ratio - b.shape)).toBeLessThan(0.01);
     }
   }
+});
+
+test('reading cards keep the query, order and place, including the following pages', async ({ app, lib }) => {
+  await app.open('/catalogo?sort=titolo');
+  const mode = name => app.getByRole('button', { name });
+  await mode('Mostra schede').click();
+  await expect(mode('Mostra schede')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator('.giostra')).toHaveCount(0);
+  const items = app.locator('#esito .schede-lettura a');
+  await expect(items.first().locator('h2')).toHaveText('Un disco');
+  await expect(items.filter({ has: app.getByRole('heading', { name: 'Volume 001' }) })).toContainText('Studio');
+  await expect(app).toHaveURL(/sort=titolo$/);
+  expect((await lib.api('GET', '/settings')).vista).toBe('schede');
+  await app.reload();
+  await expect(items.first()).toBeVisible();
+  await app.locator('main').evaluate(el => el.scrollTo(0, el.scrollHeight));
+  await expect.poll(() => items.count()).toBeGreaterThan(60);
+  await items.nth(61).click();
+  await expect(app).toHaveURL(/#\/scheda\/\d+$/);
+  await app.goBack();
+  await expect(items.nth(61)).toBeInViewport();
+  await app.setViewportSize({ width: 390, height: 800 });
+  await app.locator('main').evaluate(el => el.scrollTo(0, 0));
+  await expect(mode('Mostra schede')).toBeInViewport();
+  expect(await app.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await mode('Mostra copertine').click();
+  await expect(app.locator('#esito .scaffale')).toBeVisible();
+});
+
+test('the initial is the one used for filing, and a new search clears it', async ({ app }) => {
+  await app.open('/catalogo/autori');
+  const letter = l => app.locator('.alfabeto').getByRole('button', { name: l, exact: true });
+  await letter('A').click();
+  await expect(app.locator('.nomi strong')).toHaveText(['Élise Ährlich']);
+  await expect(letter('A')).toHaveAttribute('aria-pressed', 'true');
+  await app.reload();
+  await expect(app.locator('.nomi strong')).toHaveText(['Élise Ährlich']);
+  await app.locator('main .cerca input').fill('Numero6');
+  await expect(app.locator('.nomi strong').first()).toContainText('Numero6');
+  await expect(app).not.toHaveURL(/lettera=/);
+  await app.open('/catalogo/editori');
+  await letter('D').click();
+  await expect(app.locator('.nomi strong')).toHaveText(['Dispari']);
+  await app.locator('.nomi a').click();
+  await expect(app.locator('.profilo h2')).toHaveText('Dispari');
+  await app.locator('.profilo .ritorno-indice').click();
+  await expect(app.locator('.nomi strong')).toHaveCount(2);
+});
+
+test('the list uses the illustrated cover even without a file', async ({ app }) => {
+  await app.open('/catalogo?sort=titolo');
+  await app.locator('[data-vista=lista]').click();
+  const cover = app.locator('#esito .cop-elenco .cop').first();
+  await expect(cover).toBeVisible();
+  await expect(cover.locator('.senza svg')).toBeVisible();
+  expect((await cover.boundingBox()).width).toBeGreaterThan(40);
+});
+
+test('shelf, side panel, saved searches and personal queue', async ({ app, lib }) => {
+  await app.open('/catalogo?sort=titolo&q=Volume');
+  await app.locator('[data-vista=scaffale]').click();
+  await expect(app.locator('#biblioteca')).toBeHidden();
+  await expect(app.locator('#side')).toBeHidden();
+  await expect(app.locator('#parti')).toBeVisible();
+  const first = app.locator('.parete a').first();
+  await first.click();
+  const panel = app.locator('.ispettore');
+  await expect(panel.locator('h2')).toHaveText('Volume 001');
+  await app.keyboard.press('ArrowRight');
+  await expect(panel.locator('h2')).toHaveText('Volume 002');
+  await app.locator('#in-coda').click();
+  await expect(app.locator('#in-coda')).toHaveAttribute('aria-pressed', 'true');
+  await app.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await app.locator('[data-action=salva]').click();
+  await app.locator('dialog [name=nome]').fill('Ordinati');
+  await app.locator('dialog .azioni .p').click();
+  await app.locator('#apri-biblioteca').click();
+  await expect(app.locator('.ricerca-salvata a')).toHaveText('Ordinati');
+  await app.locator('#biblioteca a[href="#/catalogo/prossimi"]').click();
+  await expect(app.locator('.taccuino li b')).toHaveText('Volume 002');
+  await app.locator('#apri-biblioteca').click();
+  await app.locator('.ricerca-salvata a').click();
+  await expect(first).toHaveAttribute('title', /Volume 001/);
+  await app.setViewportSize({ width: 390, height: 800 });
+  await expect(app.locator('#biblioteca')).toBeHidden();
+  await first.click();
+  await panel.locator('[data-action=chiudi]').click();
+  await expect(panel).toBeHidden();
+  expect(await app.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect((await lib.api('GET', '/settings')).vista).toBe('scaffale');
+});
+
+test('discover, start and pause the same book without losing the current page', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo/scopri');
+  const first = app.locator('.taccuino ol .azioni').first();
+  const id = await first.getAttribute('data-id');
+  await first.locator('[data-action=hide]').click();
+  await app.locator('.taccuino summary').click();
+  await app.locator('.taccuino [data-action=show]').first().click();
+  await expect(first).toHaveAttribute('data-id', id);
+  await first.locator('[data-action=add]').click();
+  await expect(app.locator('.taccuino [data-id="' + id + '"]')).toHaveCount(0);
+  await app.locator('#apri-biblioteca').click();
+  await app.locator('#biblioteca a[href="#/catalogo/prossimi"]').click();
+  await app.locator('[data-id="' + id + '"] [data-action=start]').click();
+  await expect(app).toHaveURL(new RegExp('#/scheda/' + id + '$'));
+  expect((await lib.api('GET', '/books/' + id)).stato_lettura).toBe('in_lettura');
+  await lib.api('PUT', '/books/' + id, { pagina_corrente: 14 });
+  await app.open('/catalogo?stato=in_lettura');
+  await app.locator('.parete [data-libro="' + id + '"]').click();
+  await app.locator('#in-pausa').click();
+  await app.locator('#apri-biblioteca').click();
+  await app.locator('#biblioteca a[href="#/catalogo/pausa"]').click();
+  await app.locator('[data-action=resume]').click();
+  await expect(app).toHaveURL(new RegExp('#/scheda/' + id + '$'));
+  expect((await lib.api('GET', '/books/' + id)).pagina_corrente).toBe(14);
+});
+
+test('a square image in the home list is loaded without cropping and has a fallback', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Quadrato di prova' });
+  const image = require('node:fs').readFileSync('ui/icon.png');
+  expect((await fetch(lib.url + 'api/books/' + b.id + '/cover', { method: 'POST', body: image })).ok).toBe(true);
+  await lib.api('PUT', '/settings', { vista: 'lista' });
+  await app.open('/catalogo');
+  const cover = app.locator('tr', { hasText: b.titolo }).locator('.cop-elenco');
+  await cover.scrollIntoViewIfNeeded();
+  await expect.poll(() => cover.locator('img').evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(cover.locator('img')).toHaveCSS('object-fit', 'contain');
+  await app.setViewportSize({ width: 390, height: 800 });
+  await expect(cover).toBeVisible();
+  expect(await app.locator('#esito .tabw').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+  await cover.locator('img').evaluate(i => i.dispatchEvent(new Event('error')));
+  await expect(cover.locator('.senza')).toBeVisible();
+});
+
+test('Consulta keeps its header and Gestisci remembers its own view with visible thumbnails', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Copertina nella collezione' });
+  const image = require('node:fs').readFileSync('ui/icon.png');
+  expect((await fetch(lib.url + 'api/books/' + b.id + '/cover', { method: 'POST', body: image })).ok).toBe(true);
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo?q=Copertina+nella+collezione');
+  const menu = app.locator('#biblioteca');
+  await expect(app.locator('.parete a')).toBeVisible();
+  await expect(app.locator('#parti')).toBeVisible();
+  await expect(app.locator('#side')).toBeHidden();
+  await app.locator('#apri-biblioteca').click();
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('a:not([href^="#/catalogo"])')).toHaveCount(0);
+  await app.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(app.locator('#apri-biblioteca')).toBeFocused();
+  await app.locator('[data-area=gestione]').click();
+  await expect(app.locator('#side')).toBeVisible();
+  await expect(app.locator('#sezioni')).toBeHidden();
+  await app.locator('[data-vista=lista]').click();
+  const pic = app.locator('#esito .cop-elenco img').first();
+  await expect.poll(() => pic.evaluate(i => i.naturalWidth)).toBeGreaterThan(0);
+  expect(await pic.evaluate(i => i.offsetHeight === i.parentElement.offsetHeight && i.offsetHeight > 0)).toBe(true);
+  await expect(pic).toHaveCSS('object-fit', 'contain');
+  await app.reload();
+  await expect(app.locator('[data-vista=lista]')).toHaveAttribute('aria-pressed', 'true');
+  await app.locator('[data-area=consulta]').click();
+  await expect(app.locator('[data-vista=scaffale]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator('#biblioteca')).toBeHidden();
+  await expect(app.locator('#parti')).toBeVisible();
+});
+
+test('proposed filters keep a literal alternative and use a whole room, not just one shelf', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'lista' });
+  const shelf = (await lib.api('GET', '/shelves')).items.find(p => p.percorso.startsWith('Studio') && p.tipo === 'mensola');
+  await lib.api('POST', '/books', { titolo: 'Atlante botanico', anno_pubblicazione: 1995, posizione_id: shelf.id, stato_lettura: 'da_leggere' });
+  const q = 'libri da leggere nello Studio del 1995 Atlante';
+  await app.open('/catalogo?q=' + encodeURIComponent(q));
+  await expect(app.locator('#trova input')).toHaveValue(q);
+  const link = app.locator('.frase-catalogo .chips a');
+  await expect(link).toContainText('Studio');
+  await expect(app.locator('.frase-catalogo li')).toContainText('Atlante botanico');
+  await expect(app.locator('.esiti')).toContainText('Risultati suggeriti: 1');
+  await link.click();
+  await expect(app.locator('#esito tbody tr')).toHaveCount(1);
+  await expect(app.locator('#esito tbody tr')).toContainText('Atlante botanico');
+  await expect(app.locator('[data-off=anno_da]')).toHaveText(/^1995Rimuovi$/);
+  await expect(app.locator('#trova input')).toHaveValue('Atlante');
+  await app.locator('[data-action=salva]').click();
+  await app.locator('dialog [name=nome]').fill('In studio');
+  await app.locator('dialog .azioni .p').click();
+  await app.locator('#apri-biblioteca').click();
+  await expect(app.locator('.ricerca-salvata a', { hasText: 'In studio' })).toBeVisible();
+  await app.open('/catalogo?q=' + encodeURIComponent('"libri da leggere nello Studio"'));
+  await expect(app.locator('.esiti')).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+test('rooms sharing a shelf name stay separate in a phrase', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'lista' });
+  const pos = await lib.api('POST', '/shelves', { stanza: 'Camera', scaffale: 'A', mensola: '2' });
+  await lib.api('POST', '/books', { titolo: 'Due luoghi', posizione_id: pos.id, rating: 5 });
+  await app.open('/catalogo?q=libri+disponibili+in+A+con+almeno+4+stelle');
+  const links = app.locator('.frase-catalogo .chips a');
+  await expect(links).toHaveCount(2);
+  await links.filter({ hasText: 'Camera' }).click();
+  await expect(app.locator('#esito tbody tr')).toContainText('Due luoghi');
+  await expect(app.locator('[data-off=voto]')).toContainText('4');
+});
+
+test('shelf selection and inspector survive a detail and an index, not a different search', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo?sort=titolo&q=Volume');
+  const selected = app.locator('.parete [aria-current]');
+  const cover = app.locator('.parete a').nth(3);
+  await cover.click();
+  const id = await selected.getAttribute('data-libro');
+  await app.locator('.ispettore .b.p').click();
+  await expect(app).toHaveURL(new RegExp('/scheda/' + id + '$'));
+  await app.goBack();
+  await expect(selected).toHaveAttribute('data-libro', id);
+  await expect(app.locator('.ispettore')).toBeVisible();
+  await app.locator('#parti a[href="#/catalogo/autori"]').click();
+  await expect(app.locator('.nomi')).toBeVisible();
+  await app.locator('#parti a').first().click();
+  await expect(selected).toHaveAttribute('data-libro', id);
+  await expect(app.locator('.ispettore')).toBeVisible();
+  await app.locator('#trova input').fill('Un disco');
+  await expect(app).toHaveURL(/q=Un\+disco/);
+  await expect(app.locator('.parete a')).toHaveCount(1);
+  await expect(app.locator('.ispettore')).toBeHidden();
+  await expect(selected).toHaveCount(0);
+});
+
+test('the catalogue finds quotations separately from private notes and filters by origin and year', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Il lago', autori: [{ nome: 'Ada Neri' }] });
+  for (const [citazione, quando] of [[1, '2024-01-02'], [1, '2023-08-03'], [0, '2024-01-04']]) {
+    await lib.api('POST', '/books/' + b.id + '/notes', { citazione, quando, testo: 'Papaveri ' + quando });
+  }
+  await app.open('/catalogo?q=Papaveri');
+  await expect(app.locator('.rimando-frasi')).toContainText('Citazioni · 2');
+  await app.locator('.rimando-frasi a').click();
+  await expect(app.locator('.taccuino li')).toHaveCount(2);
+  await app.locator('.taccuino [name=anno]').selectOption('2024');
+  await app.locator('.taccuino [name=fonte]').selectOption('0');
+  await app.locator('.taccuino form button').click();
+  await expect(app.locator('.taccuino li')).toHaveCount(1);
+  await expect(app.locator('.taccuino li')).toContainText('Ada Neri');
+  await expect(app.locator('.taccuino li')).toContainText('Papaveri 2024-01-02');
+});
+
+test('six columns in Consulta, with room for smaller windows and custom sizes', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo?q=Volume');
+  const columns = () => app.locator('#esito > ul').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  for (const width of [1024, 1280, 1600]) {
+    await app.setViewportSize({ width, height: 800 });
+    await expect.poll(columns).toBe(6);
+  }
+  const slider = app.locator('.comandi-parete input');
+  await slider.press('ArrowUp');
+  await expect.poll(columns).toBe(7);
+  await app.reload();
+  await expect.poll(columns).toBe(7);
+  await app.setViewportSize({ width: 390, height: 800 });
+  await expect.poll(columns).toBeLessThan(6);
+  await app.setViewportSize({ width: 1280, height: 800 });
+  await app.locator('[data-vista=griglia]').click();
+  await expect(app.locator('#esito > .scaffale')).toBeVisible();
+  expect(await columns()).toBe(6);
+});
+
+test('a previous pixel size is retained until a different column count is chosen', async ({ app, lib }) => {
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo?q=Volume');
+  await app.evaluate(() => localStorage.setItem('pinakes-formato', '112'));
+  await app.reload();
+  const wall = app.locator('.parete');
+  const columns = () => wall.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  const old = await columns();
+  expect(old).toBeGreaterThan(6);
+  const slider = app.locator('.comandi-parete input');
+  await expect(slider).toHaveValue(String(old));
+  await slider.press('ArrowDown');
+  await app.reload();
+  await expect.poll(columns).toBe(old - 1);
 });

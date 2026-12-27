@@ -1,6 +1,6 @@
 CREATE TABLE editori (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''),
-  sito_web TEXT, note TEXT,
+  sito_web TEXT, note TEXT, logo TEXT,
   indirizzo TEXT, telefono TEXT, email TEXT, referente_nome TEXT, referente_telefono TEXT, referente_email TEXT, codice_fiscale TEXT
 );
 CREATE TABLE autori (
@@ -25,6 +25,7 @@ CREATE TABLE collane (
   parent_id INTEGER REFERENCES collane(id) ON DELETE SET NULL CHECK (parent_id IS NULL OR parent_id <> id), ordine INTEGER NOT NULL DEFAULT 0,
   -- how many volumes it has in all, when one knows: what is missing is worked out from here
   volumi INTEGER CHECK (volumi IS NULL OR volumi BETWEEN 1 AND 9999),
+  indice_volumi TEXT, indice_online TEXT,
   -- series of one world that stand side by side share the group; a cycle has a name and a place among the others
   gruppo TEXT, ciclo TEXT, ordine_ciclo INTEGER CHECK (ordine_ciclo IS NULL OR ordine_ciclo BETWEEN 0 AND 65535),
   -- it is over: no other volume will come out

@@ -109,7 +109,7 @@ pub fn import(app: &App, web: &dyn crate::scrape::Fetch, k: &crate::scrape::Keys
                     let old = catalog::get(&tx, i)?;
                     let mut set = json!({});
                     for (k, v) in b.as_object().unwrap() {
-                        if k == "identificatori" {
+                        if k == "identificatori" || k == "extra" {
                             let new = services::missing(&old[k], v);
                             if !new.as_object().unwrap().is_empty() { set[k] = new; }
                             continue;

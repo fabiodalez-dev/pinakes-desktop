@@ -30,7 +30,7 @@ test('a record by artist and title, a film by title', async ({ app }) => {
   await expect(app.locator('.trovato')).toContainText('2 h 54 min');
   await app.getByRole('button', { name: 'Controlla prima' }).click();
   await app.getByLabel('Salva questa copertina').uncheck();
-  await app.getByLabel('Formato').fill('Blu-ray');
+  await app.getByLabel('Formato', { exact: true }).fill('Blu-ray');
   await app.getByRole('button', { name: 'Aggiungi alla biblioteca' }).click();
   await expect(app.locator('.firme')).toHaveText('Regia: Federico Fellini');
 });

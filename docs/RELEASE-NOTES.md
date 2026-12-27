@@ -1,4 +1,12 @@
-Pinakes Desktop 0.5.0: ebooks and audiobooks, more people in the same house, periodicals, a loan desk, and a cleaner look.
+Pinakes Desktop 0.6.0 brings a multilingual catalogue, new ways to complete your collection, and tools for digital books, periodicals and loans.
+
+**Language and classification.** Choose Italian, English, French, Spanish, German, Arabic, Simplified Chinese, Catalan or Danish at first launch. Change it later in Settings. Arabic uses a right-to-left layout. Search and browse 1,321 Dewey codes offline in all nine languages. Item pages show the subject next to the code. Your existing codes and catalogue text stay unchanged.
+
+**Your collection.** Browse covers, cards or lists, search with filters and view authors, publishers, collections and series. Add portraits and publisher logos. Compare a series with its online index to find missing volumes, check uncertain matches and correct the index locally. Review your reading over a chosen period.
+
+**Filling gaps.** Find missing covers and descriptions in batches without replacing existing entries. The item editor includes specialist fields for different media. You can connect LibraryThing with your own developer token in the import settings. Availability of online results depends on the catalogue and the edition.
+
+**Before opening an existing library**, keep a backup. This version upgrades the library file. Keep the original backup if you plan to use an earlier version again.
 
 **Ebooks and audiobooks.** EPUB, PDF, CBZ and audio files sit next to the paper copy of the same title, or on their own. They open in the program, with your place, highlights and bookmarks kept and a voice that reads aloud; audiobooks have a player with chapters. Title, authors and cover are read from the file. A library made with Calibre comes in without being touched, and a folder can be followed for new files. The data can be written back into an EPUB, whose text can also be edited: the first original is always kept. Files go to a reader by cable, by mail, over OPDS or by Kobo sync. Conversion between formats needs Calibre installed. Books with DRM are kept and never opened; CBR files are kept and not read.
 

@@ -104,7 +104,7 @@ fn rotate(app: &App, c: &Connection) {
 }
 
 /// The columns that hold the name of a file in the folder of the covers.
-pub const PICTURES: [(&str, &str); 10] = [("libri", "copertina"), ("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto"), ("allegati", "file"), ("persone", "foto"),
+pub const PICTURES: [(&str, &str); 11] = [("editori", "logo"), ("libri", "copertina"), ("foto", "file"), ("archivio_file", "file"), ("autori", "ritratto"), ("allegati", "file"), ("persone", "foto"),
     ("emeroteca_testate", "logo"), ("emeroteca_fascicoli", "copertina"), ("emeroteca_fascicoli", "pdf"), ("emeroteca_articoli", "pdf")];
 
 fn covers(c: &Connection, into: &mut HashSet<String>) -> Res<()> {

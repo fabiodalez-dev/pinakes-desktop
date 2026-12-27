@@ -1,8 +1,11 @@
-import { $, $$, api, by, count, cover, day, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
+import { $, $$, api, by, count, cover, day, direction, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
 import * as books from './books.js';
+import { desktop, personalPage } from './shelf.js';
 import * as rest from './rest.js';
+import { autoMetadata } from './metadata.js';
+import { autoFill, fillStatus } from './fill.js';
 import { settings } from './settings.js';
-import { catalogue, catalogueKeys } from './catalogue.js';
+import { catalogue, catalogueKeys, resetCatalogue } from './catalogue.js';
 import { archives, around, editUnit, unit } from './archives.js';
 import * as papers from './emeroteca.js';
 import { group, groups, serie, seriesList } from './groups.js';
@@ -45,6 +48,7 @@ const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi h
 function side() {
   put($('#side'), h`<div class="brand"><a href="#/" aria-label="Pinakes"><img class="logo" src="logo.png" alt=""><img class="segno" src="icon.png" alt=""></a><button id="stringi" class="b q ico" type="button">${icon('barra')}</button><button id="menu" class="b ico" aria-label="${t('Menu')}" aria-expanded="false">${icon('menu')}</button></div>
     ${MENU().map(m => m ? h`<a class="voce" href="#${m[0]}">${icon(m[1])}<span>${m[2]}<small>${m[3]}</small></span>${m[0] === '/prestiti' ? h`<span class="n" id="late"></span>` : ''}</a>` : h`<hr>`)}`);
+  fillStatus();
   $('#side').setAttribute('aria-label', t('Menu'));
   $('#menu').onclick = () => $('#menu').setAttribute('aria-expanded', String($('#side').classList.toggle('aperto')));
 }
@@ -77,7 +81,7 @@ function firstSteps(s, set, shelves) {
   const steps = [
     [s.totali.libri > 0, t('Aggiungi qualcosa'), t('Un codice a barre, un titolo, o un elenco che hai già.'), '#/aggiungi', t('Aggiungi'), '#/scambio', t('Importa un file')],
     [shelves > 0, t('Disegna i tuoi scaffali'), t('Stanza, scaffale e mensola indicano dove si trova ogni titolo.'), '#/scaffali', t('Apri gli scaffali')],
-    [!!(set.discogs_token || set.google_key || set.custom_url), t('Collega i servizi, se vuoi'), t('I cataloghi pubblici sono già attivi. Discogs e Google vogliono una chiave tua, gratuita.'), '#/impostazioni', t('Apri le impostazioni')],
+    [!!(set.librarything_key || set.discogs_token || set.google_key || set.custom_url), t('Collega i servizi, se vuoi'), t('I cataloghi pubblici sono già attivi. Discogs e Google vogliono una chiave tua, gratuita.'), '#/impostazioni', t('Apri le impostazioni')],
     [!!(set.ultimo_backup || set.cartella_copie), t('Metti al sicuro la biblioteca'), t('Scegli una cartella: una copia completa viene salvata ogni settimana.'), '#/scambio', t('Scegli la cartella')],
   ];
   if (steps.every(x => x[0])) return '';
@@ -130,7 +134,7 @@ async function home(el, _m, q) {
     : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
     ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${point(b)[1] ? h`<progress max="${point(b)[1]}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
-      <form><input name="p" type="number" min="0" ${point(b)[1] ? h`max="${point(b)[1]}"` : ''} value="${b.pagina_corrente ?? ''}" aria-label="${point(b)[0]}" placeholder="${point(b)[0]}"><button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
+      <form><label for="punto-${b.id}">${point(b)[0]}</label><input id="punto-${b.id}" name="p" type="number" min="0" ${point(b)[1] ? h`max="${point(b)[1]}"` : ''} value="${b.pagina_corrente ?? ''}">${point(b)[1] ? h`<span>/ ${count(point(b)[1])}</span>` : ''}<button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
     <section class="sez"><div class="testa"><h2>${t('Ultimi arrivi')}</h2><a class="link" href="#${to({}, '/libri')}">${t('Vedi tutti')}</a></div>${books.shelfGrid(last.items)}</section>
     ${first.items.length ? h`<section class="sez" id="attesa"><div class="testa"><h2>${t('Ti aspettano da più tempo')}</h2><a class="link" href="#${to({ stato: 'da_leggere' })}">${t('Vedi tutti')}</a></div>${books.shelfGrid(first.items)}</section>` : ''}
     ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(rooms, 'posizione', shelf)}</section>` : ''}</div>` : ''}
@@ -163,7 +167,9 @@ const looks = p => p === '/catalogo' || p.startsWith('/catalogo/') || p.startsWi
 /** Where somebody who only looks may go, and somebody who lends. */
 const allowed = p => !inside.looks || looks(p) || inside.lends && /^\/(prestiti|persone|banco)(\/|$)/.test(p);
 function area() {
-  put($('#area'), h`<button type="button" class="b" id="indietro" hidden aria-label="${t('Indietro')}" title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><nav id="parti" aria-label="${t('Sezioni')}"></nav>
+  put($('#area'), h`<button type="button" class="b" id="indietro" hidden aria-label="${t('Indietro')}" title="${t('Indietro')} (${/Mac/.test(navigator.platform) ? '⌘[' : 'Alt+←'})">${icon('su')}<span>${t('Indietro')}</span></button><a class="marchio" href="#/catalogo" aria-label="Pinakes"><img src="logo.png" alt=""></a><div id="sezioni"><nav id="parti" aria-label="${t('Sezioni')}"></nav>
+      <button type="button" id="apri-biblioteca" aria-expanded="false" aria-controls="biblioteca">${t('Lettura')}${icon('sotto')}</button>
+      <nav id="biblioteca" aria-label="${t('Lettura')}" hidden></nav></div>
     <form id="trova" role="search"><label>${icon('cerca')}<span class="sr">${t('Cerca nella collezione')}</span><input type="search" name="q" autocomplete="off" spellcheck="false" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}</form><div id="lettore"></div>
     <nav id="aree" aria-label="${t('Area')}"><a data-area="consulta" href="#/catalogo">${t('Consulta')}</a><a data-area="gestione" href="#/">${t('Gestisci')}</a></nav>${inside.is ? h`<button type="button" class="b ico" id="esci" aria-label="${t('Esci dalla biblioteca')}" title="${t('Esci dalla biblioteca')}">${icon('esci')}</button>` : ''}`);
   $('#indietro').onclick = back;
@@ -200,12 +206,14 @@ let parts = {};
 function sections(path) {
   const list = [['/catalogo', t('Catalogo'), true], ['/catalogo/autori', t('Autori'), parts.autori], ['/catalogo/editori', t('Editori'), parts.editori], ['/catalogo/generi', t('Generi'), parts.generi], ['/catalogo/raccolte', t('Raccolte'), parts.raccolte], ['/catalogo/collane', t('Collane'), parts.collane], ['/catalogo/archivi', t('Archivi'), parts.archivi], ['/catalogo/emeroteca', t('Emeroteca'), parts.emeroteca], ['/catalogo/desideri', t('Desideri'), inside.looks && inside.name], ['/catalogo/tasca', t('In tasca'), inside.is]];
   const at = path.startsWith('/catalogo/raccolt') ? '/catalogo/raccolte' : /^\/catalogo\/(collane|serie)/.test(path) ? '/catalogo/collane' : ['/catalogo/desideri', '/catalogo/tasca'].includes(path) ? path : path.startsWith('/catalogo/archivi') ? '/catalogo/archivi' : path.startsWith('/catalogo/emeroteca') ? '/catalogo/emeroteca' : path.startsWith('/catalogo/autor') ? '/catalogo/autori' : path.startsWith('/catalogo/editor') ? '/catalogo/editori' : path.startsWith('/catalogo/gener') ? '/catalogo/generi' : '/catalogo', on = list.filter(x => x[2] || x[0] === at);
-  put($('#parti'), on.length > 1 ? on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`) : '');
+  put($('#parti'), on.map(([p, l]) => h`<a href="#${p === '/catalogo' ? last.consulta : p}" ${p === at ? h`aria-current="true"` : ''}>${l}</a>`));
+  $('#parti [aria-current]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 /** The header follows the page: which area one is in, where the other one takes up again, what was searched. */
 function follow(path, target, qs) {
   const front = looks(path), item = path.match(/^\/(?:scheda|libro)\/(\d+)/)?.[1];
   document.body.classList.toggle('pieno', front);
+  desktop(front, path === '/catalogo' && books.view === 'scaffale');
   document.body.classList.toggle('leggi', path.startsWith('/leggi/'));
   if (path.startsWith('/leggi/')) return;
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
@@ -222,7 +230,7 @@ function follow(path, target, qs) {
     a.href = '#' + (on ? target : inside.lends ? last[a.dataset.area] : item ? (front ? '/libro/' : '/scheda/') + item : whose ? (front ? '/libri?' : '/catalogo?') + whose : names ? (front ? '/archivio/' : '/catalogo/') + names[2] : twin ? (front ? '' : '/catalogo') + twin : last[a.dataset.area]);
   });
   const box = $('#trova [name=q]');
-  if (box && document.activeElement !== box) box.value = new URLSearchParams(qs).get('q') ?? '';
+  if (box && document.activeElement !== box) box.value = path === '/catalogo' ? new URLSearchParams(qs).get('q') ?? '' : '';
   if (!front || (!path.startsWith('/scheda/') && !$('.palco'))) paint(null);
 }
 
@@ -232,12 +240,13 @@ async function lead(_el, m) {
   location.replace('#' + (x.tipo === 'libro' ? '/scheda/' + x.id : x.tipo === 'persona' ? '/banco?persona=' + x.id : inside.looks ? '/catalogo?posizione=' + x.id : '/scaffali/' + x.id));
 }
 const ROUTES = [
+  [/^\/catalogo\/(prossimi|citazioni|pausa|scopri)$/, personalPage],
   [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(-?\d+)$/, reader], [/^\/notizie$/, news], [/^\/dispositivi$/, devices], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/libro\/(\d+)\/file\/(\d+)\/modifica$/, editBook], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/catalogo\/desideri$/, wishes], [/^\/catalogo\/tasca$/, pocket], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],
   [/^\/emeroteca\/mancano$/, papers.gaps], [/^\/emeroteca\/abbonamenti$/, papers.subscriptions], [/^\/emeroteca\/(?:nuova|(\d+)\/modifica)$/, papers.editMasthead], [/^\/emeroteca\/fascicolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editIssue], [/^\/emeroteca\/articolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editArticle],
-  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane|resoconto))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
 
@@ -349,16 +358,37 @@ async function start() {
   if (inside.lends) last.gestione = '/prestiti';
   document.documentElement.classList.toggle('presta', inside.lends);
   document.documentElement.classList.toggle('fuori', inside.is);
+  resetCatalogue();
   books.setView(s.vista);
   window.aspetto(s); frameTheme(s.tema || '');
   if (!s.lingua) {
-    const guess = navigator.language.slice(0, 2);
-    await setLocale(LANGS.some(l => l[0] === guess) ? guess : 'en');
-    document.body.className = 'solo';
-    put($('#main'), h`<div class="benvenuto"><img src="logo.png" alt="Pinakes"><h1>${t('La tua biblioteca, sul tuo computer')}</h1><p class="sotto">${t('Scegli la lingua. I dati restano in questo computer.')}</p><div class="lingue">${LANGS.map(([k, l]) => h`<button class="b" lang="${k}" data-l="${k}">${l}</button>`)}</div></div>`);
-    $$('[data-l]').forEach(b => b.onclick = async () => { try { await api('PUT', '/settings', { lingua: b.dataset.l }); document.body.className = ''; await start(); } catch (e) { fail(e); } });
+    const guess = [...navigator.languages, navigator.language].map(l => l.split('-')[0].toLowerCase()).find(l => LANGS.some(([k]) => k === l)) || 'en';
+    await setLocale(guess);
+    document.body.className = 'solo avvio';
+    put($('#main'), h`<section class="scelta-lingua" aria-labelledby="titolo-lingua">
+      <img src="logo.png" alt="Pinakes">
+      <h1 id="titolo-lingua">${t('La tua biblioteca, sul tuo computer')}</h1>
+      <p>${t('Scegli la lingua. I dati restano in questo computer.')}</p>
+      <div class="lingue">${LANGS.map(([k, name]) => h`<button type="button" class="b" lang="${k}" data-l="${k}"><bdi dir="${direction(k)}">${name}</bdi>${icon('giu')}</button>`)}</div>
+    </section>`);
+    const choices = $$('.lingue [data-l]');
+    choices.forEach(button => button.onclick = async () => {
+      if (button.disabled) return;
+      choices.forEach(b => { b.disabled = true; });
+      try {
+        await api('PUT', '/settings', { lingua: button.dataset.l });
+        document.body.className = '';
+        await start();
+      } catch (e) {
+        choices.forEach(b => { b.disabled = false; });
+        button.focus();
+        fail(e);
+      }
+    });
     return;
   }
+  inside.openLibrary = !(s.servizi_spenti || '').split(',').includes('openlibrary');
+  inside.libraryThing = !inside.is && !!s.librarything_key && !(s.servizi_spenti || '').split(',').includes('librarything');
   await setLocale(s.lingua);
   await loadTypes();
   $('#side').hidden = $('#area').hidden = false;
@@ -371,6 +401,8 @@ async function start() {
   window.onhashchange = render;
   timer();
   await render();
+  autoFill(s).catch(fail);
+  autoMetadata(s).catch(fail);
 }
 export const restart = start;
 document.addEventListener('keydown', e => {

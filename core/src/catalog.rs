@@ -24,7 +24,20 @@ const FIELDS: [(&str, Kind); 64] = [
     ("created_at", Text), ("updated_at", Text),
 ];
 /// What a catalogue notes and a shelf at home seldom needs; they live together in `extra`.
-pub const DETAILS: [&str; 14] = ["data_pubblicazione", "physical_description", "lc_classification", "other_call_number", "lccn", "oclc", "barcode", "bcid", "work_id", "source", "file_url", "audio_url", "comment", "note_varie"];
+pub const DETAILS: [&str; 72] = [
+    "data_pubblicazione", "physical_description", "lc_classification", "other_call_number", "lccn", "oclc",
+    "barcode", "bcid", "work_id", "source", "file_url", "audio_url",
+    "comment", "note_varie", "titolo_originale", "prima_uscita", "soggetti", "ambientazione",
+    "periodo", "indice", "legatura", "illustrazioni", "copertinista", "bid",
+    "bni", "doi", "pubblico", "generi", "stili", "tipo_uscita",
+    "supporti", "velocita", "canali", "matrice", "confezione", "stampa",
+    "produttori", "formato_audio", "versione_audio", "capitoli", "studio_audio", "sceneggiatura",
+    "fotografia", "montaggio", "musiche", "lingue_audio", "formato_video", "proporzioni",
+    "stagioni", "episodi", "data_copertina", "squadre", "luoghi", "variante",
+    "colore", "modalita", "motore", "distributore", "requisiti", "meccaniche",
+    "espansioni", "gioco_base", "componenti", "regole", "categoria", "materiale",
+    "tecnica", "fabbricante", "modello", "seriale", "origine", "diritti",
+];
 const READ_ONLY: [&str; 4] = ["copertina", "extra", "created_at", "updated_at"];
 
 /// The fields of an item, for whoever writes a program.
@@ -440,7 +453,7 @@ fn stored(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
         for k in DETAILS {
             let Some(v) = x.get(k) else { continue };
             let v = text::trim(v.as_str().unwrap_or(""));
-            if v.chars().count() > if ["comment", "note_varie"].contains(&k) { 20_000 } else { 500 } { return Err(bad("Valore non valido.", &format!("extra_{k}"))); }
+            if v.chars().count() > if ["comment", "note_varie", "indice"].contains(&k) { 20_000 } else { 500 } { return Err(bad("Valore non valido.", &format!("extra_{k}"))); }
             if k.ends_with("_url") && !v.is_empty() && !(v.starts_with("https://") || v.starts_with("http://")) { return Err(bad("L'indirizzo deve iniziare con http:// o https://", &format!("extra_{k}"))); }
             if v.is_empty() { all.remove(k); } else { all.insert(k.into(), json!(v)); }
         }
@@ -465,6 +478,9 @@ fn stored(c: &Connection, id: Option<i64>, input: &Value) -> Res<i64> {
     reindex(c, id)?;
     if old.is_none() || ["stato_lettura", "date_started", "date_read", "rating"].iter().any(|k| b.contains_key(*k)) {
         crate::diary::follow(c, id, old.as_ref(), b.contains_key("rating"))?;
+        if b.get("stato_lettura").is_some_and(|s| old.as_ref().is_some_and(|o| &o["stato_lettura"] != s)) {
+            crate::browse::leave_lists(c, id)?;
+        }
     }
     Ok(id)
 }
@@ -477,6 +493,11 @@ pub fn reindex(c: &Connection, id: i64) -> Res<()> {
     for a in b["autori"].as_array().into_iter().flatten() {
         for n in ["nome", "pseudonimo"].iter().filter_map(|k| a[*k].as_str()) {
             parts.extend([n.to_string(), names::invert(n)]);
+        }
+    }
+    for k in DETAILS {
+        if !matches!(k, "source" | "file_url" | "audio_url" | "note_varie" | "seriale" | "bcid" | "barcode" | "other_call_number") {
+            parts.extend(b["extra"][k].as_str().map(String::from));
         }
     }
     parts.extend(b["anno_pubblicazione"].as_i64().map(|y| y.to_string()));
@@ -525,7 +546,7 @@ pub fn rows(c: &Connection, sql: &str, p: &[Sql]) -> Res<Vec<Value>> {
 // Titles, not copies: a title may be both lent out and still on the shelf.
 const PRESENT: &str = "l.copie_totali - (SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato = 'persa')";
 const LENT: &str = "(SELECT count(*) FROM prestiti x WHERE x.libro_id = l.id AND x.data_restituzione IS NULL)";
-fn available() -> String { format!("l.is_desiderata = 0 AND {PRESENT} > {LENT}") }
+pub(crate) fn available() -> String { format!("l.is_desiderata = 0 AND {PRESENT} > {LENT}") }
 
 fn select() -> String {
     let f: Vec<String> = FIELDS.iter().map(|(k, _)| format!("l.{k}")).collect();
@@ -818,7 +839,7 @@ fn entity(kind: &str) -> Res<(&'static str, &'static [&'static str], &'static st
     Ok(match kind {
         "authors" => ("autori", &["nome", "pseudonimo", "data_nascita", "data_morte", "nazionalita", "biografia", "sito_web", "wikidata", "biografia_fonte", "biografia_licenza", "ritratto", "ritratto_fonte", "ritratto_licenza", "ritratto_autore"], "SELECT count(DISTINCT j.libro_id) FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE j.autore_id = t.id AND l.deleted_at IS NULL"),
         "publishers" => ("editori", &["nome", "sito_web", "note", "indirizzo", "telefono", "email", "referente_nome", "referente_telefono", "referente_email", "codice_fiscale"], "SELECT count(*) FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE j.editore_id = t.id AND l.deleted_at IS NULL"),
-        "series" => ("collane", &["nome", "descrizione", "tipo", "parent_id", "volumi", "ordine", "gruppo", "ciclo", "ordine_ciclo", "conclusa"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM collane g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN s ON s.id = j.collana_id)"),
+        "series" => ("collane", &["nome", "descrizione", "tipo", "parent_id", "volumi", "indice_volumi", "ordine", "gruppo", "ciclo", "ordine_ciclo", "conclusa"], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM collane g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.collana_id UNION SELECT j.libro_id FROM libri_collane j JOIN s ON s.id = j.collana_id)"),
         "shelves" => ("posizioni", &[], "SELECT count(*) FROM libri l WHERE l.deleted_at IS NULL AND l.id IN (WITH RECURSIVE s(id) AS (SELECT t.id UNION SELECT g.id FROM posizioni g JOIN s ON g.parent_id = s.id) SELECT x.id FROM libri x JOIN s ON s.id = x.posizione_id UNION SELECT k.libro_id FROM copie k JOIN s ON s.id = k.posizione_id)"),
         "genres" => ("generi", &["nome", "parent_id"], "WITH RECURSIVE sotto(id) AS (SELECT t.id UNION SELECT g.id FROM generi g JOIN sotto ON g.parent_id = sotto.id) SELECT count(*) FROM libri l WHERE l.genere_id IN (SELECT id FROM sotto) AND l.deleted_at IS NULL"),
         _ => return Err(Error::new(404, "Elemento non trovato.")),
@@ -906,6 +927,16 @@ fn genre_height(c: &Connection, id: i64) -> Res<i64> {
 
 pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Res<i64> {
     if kind == "shelves" { return crate::places::save(c, id, b); }
+    if kind == "series" && (b.get("indice_volumi").is_some() || b.get("volumi").is_some()) {
+        let old = id.map(|id| entity_get(c, kind, id)).transpose()?.unwrap_or(Value::Null);
+        let index = b.get("indice_volumi").unwrap_or(&old["indice_volumi"]);
+        let total = b.get("volumi").unwrap_or(&old["volumi"]);
+        if !index.is_null() {
+            let list = crate::collections::reference(index.as_str().ok_or_else(|| bad("Valore non valido.", "indice_volumi"))?)?;
+            let total = total.as_i64().or_else(|| total.as_str()?.trim().parse().ok());
+            if total.is_some_and(|max| list.keys().any(|n| *n > max)) { return Err(bad("L’indice supera il totale dei volumi.", "indice_volumi")); }
+        }
+    }
     let (t, cols, _) = entity(kind)?;
     if let Some(i) = id { entity_get(c, kind, i)?; }
     let main = "nome";
@@ -991,6 +1022,9 @@ pub fn entity_save(c: &Connection, kind: &str, id: Option<i64>, b: &Value) -> Re
             }
         }
         if let Some(n) = b["nome"].as_str().map(text::collapse) {
+            if let (Some(i), "series") = (id,kind) {
+                c.execute("UPDATE main.collane SET indice_online = NULL WHERE id=? AND nome <> ? COLLATE NOCASE", params![i,n])?;
+            }
             let twin = rows(c, &format!("SELECT id, nome FROM {t} WHERE id <> ?"), &[Sql::Integer(id.unwrap_or(0))])?;
             if let Some(x) = twin.iter().find(|x| x["nome"].as_str().unwrap_or("").to_lowercase() == n.to_lowercase()) {
                 // renaming a series to the name of another one joins them, as on the web
@@ -1054,7 +1088,7 @@ pub fn genre_uproot(c: &Connection, id: i64) -> Res<()> {
 /// The genres Pinakes installs are the ones of literature. These are the others, group by group: names in the
 /// languages of the program, the first one being the name of the group.
 fn genre_more() -> Res<serde_json::Map<String, Value>> { Ok(serde_json::from_str(include_str!("../data/genres_more.json"))?) }
-fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da", "es", "ca"].iter().position(|x| *x == l).unwrap_or(1) }
+fn tongue(l: &str) -> usize { ["it", "en", "fr", "de", "da", "es", "ca", "ar", "zh"].iter().position(|x| *x == l).unwrap_or(1) }
 fn genre_named(c: &Connection, name: &str, parent: Option<i64>) -> Res<Option<i64>> {
     let l = rows(c, "SELECT id, nome FROM generi WHERE parent_id IS ?", &[parent.map(Sql::Integer).unwrap_or(Sql::Null)])?;
     Ok(l.iter().find(|x| x["nome"].as_str().unwrap_or("").to_lowercase() == name.to_lowercase()).and_then(|x| x["id"].as_i64()))
@@ -1108,8 +1142,11 @@ pub fn entity_merge(c: &Connection, kind: &str, keep: i64, others: &[i64]) -> Re
                 // principal and co-author of the same book collapse into principal
                 c.execute("DELETE FROM main.libri_autori WHERE autore_id = ?1 AND ruolo = 'co-autore' AND libro_id IN (SELECT libro_id FROM libri_autori WHERE autore_id = ?1 AND ruolo = 'principale')", [keep])?;
             }
-            "publishers" => { c.execute("UPDATE OR IGNORE main.libri_editori SET editore_id = ? WHERE editore_id = ?", [keep, o])?; }
+            "publishers" => {
+                c.execute("UPDATE main.editori SET logo = (SELECT logo FROM editori WHERE id = ?) WHERE id = ? AND logo IS NULL", [o, keep])?;
+                c.execute("UPDATE OR IGNORE main.libri_editori SET editore_id = ? WHERE editore_id = ?", [keep, o])?; }
             "series" => {
+                c.execute("UPDATE main.collane SET indice_online = (SELECT indice_online FROM collane WHERE id=?) WHERE id=? AND indice_online IS NULL", [o,keep])?;
                 c.execute("UPDATE main.libri SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
                 c.execute("UPDATE OR IGNORE main.libri_collane SET collana_id = ? WHERE collana_id = ?", [keep, o])?;
                 c.execute("DELETE FROM main.libri_collane WHERE collana_id = ?1 AND libro_id IN (SELECT id FROM libri WHERE collana_id = ?1)", [keep])?;

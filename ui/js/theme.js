@@ -26,6 +26,7 @@
     root.dataset.densita = now.densita || '';
     for (const k of ['page', 'nav', 'soft', 'card', 'line', 'field', 'ink', 'ink2', 'text', 'muted', 'magenta']) set('--' + k, paint(black)['--' + k]);
     set('--t', TEXT[now.testo]); set('--c', COVERS[now.copertine]);
+    set('--colonne-catalogo', { piccole: 8, grandi: 4 }[now.copertine]);
     set('--magenta', /^#[0-9a-f]{6}$/i.test(now.accento || '') ? readable(now.accento, black) : paint(black)['--magenta']);
   }
   dark.addEventListener('change', draw);

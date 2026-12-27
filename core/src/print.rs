@@ -1,7 +1,7 @@
 //! The library on paper: a catalogue in order of author, place or genre, and an inventory with what things are worth,
 //! as a PDF; the catalogue also as one page for a browser.
 use crate::{catalog, db, exemplars, labels::{Fonts, MM}, names, pictures, text, words::Words, App, Error, Reply, Req, Res};
-use krilla::{geom::{PathBuilder, Point, Rect, Size, Transform}, image::Image, num::NormalizedF32, page::PageSettings, paint::Fill, color::rgb, text::TextDirection, Document};
+use krilla::{geom::{PathBuilder, Point, Rect, Size, Transform}, image::Image, num::NormalizedF32, page::PageSettings, paint::Fill, color::rgb, Document};
 use rusqlite::{types::Value as Sql, Connection};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -132,7 +132,7 @@ impl Paper {
             let at = (W - self.f.width(&foot, false, 8.0)) / 2.0;
             for ink in page.into_iter().chain([Ink::Text(at, H - 10.0 * MM, 8.0, false, true, foot)]) {
                 match ink {
-                    Ink::Text(x, y, size, bold, gray, t) => { s.set_fill(fill(if gray { 90 } else { 0 })); s.draw_text(Point::from_xy(x, y), if bold { self.f.1.clone() } else { self.f.0.clone() }, size, &t, false, TextDirection::Auto); }
+                    Ink::Text(x, y, size, bold, gray, t) => { s.set_fill(fill(if gray { 90 } else { 0 })); self.f.draw(&mut s, Point::from_xy(x, y), bold, size, &t); }
                     Ink::Rule(y) => {
                         s.set_fill(fill(150));
                         let mut l = PathBuilder::new();

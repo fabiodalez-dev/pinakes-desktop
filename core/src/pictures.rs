@@ -104,6 +104,17 @@ pub fn as_kind(bytes: &[u8], png: bool) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
+/// Retain the transparent background of a publisher mark, without embedded metadata.
+pub fn logo(bytes: &[u8]) -> Option<Vec<u8>> {
+    crate::scrape::image_kind(bytes)?;
+    let _one = turn(std::io::Cursor::new(bytes));
+    let image = decode(std::io::Cursor::new(bytes))?;
+    let image = if image.width().max(image.height()) > 1200 { image.thumbnail(1200, 1200) } else { image };
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// A photograph as it is kept: large enough to read a dedication, light enough for a copy of the library,
 /// and without what the camera adds, such as the place where it was taken.
 pub fn photo(bytes: &[u8]) -> Option<Vec<u8>> {

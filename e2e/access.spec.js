@@ -157,3 +157,41 @@ test('what can be undone waits to be read', async ({ app, lib }) => {
   await n.getByRole('button', { name: 'Chiudi l’avviso' }).click();
   await expect(n).toHaveCount(0);
 });
+
+test('reading cards and personal collections in both themes', async ({ app, lib }) => {
+  const x = await lib.api('POST', '/collections', { nome: 'Per le vacanze', nota: 'Da portare in viaggio.' });
+  await lib.api('POST', '/collections/' + x.id + '/books', { ids: [ids.b] });
+  await app.emulateMedia({ reducedMotion: 'reduce' });
+  for (const colorScheme of ['light', 'dark']) {
+    await app.emulateMedia({ colorScheme });
+    await app.open('/catalogo');
+    const cards = app.getByRole('button', { name: 'Mostra schede' });
+    if (await cards.getAttribute('aria-pressed') !== 'true') await cards.click();
+    await expect(app.locator('.schede-lettura h2').first()).toBeVisible();
+    expect(await wrong(app)).toEqual([]);
+    await app.open('/catalogo/raccolte');
+    await expect(app.locator('main .vetrina').first()).toBeVisible();
+    expect(await wrong(app)).toEqual([]);
+    await app.locator('main .vetrina a', { hasText: 'Per le vacanze' }).click();
+    await expect(app.locator('main h1')).toHaveText('Per le vacanze');
+    expect(await wrong(app)).toEqual([]);
+  }
+});
+
+test('the shelf, inspector and personal pages are accessible', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Scaffale di prova', autori: [{ nome: 'Ada' }] });
+  await lib.api('PUT', '/settings', { vista: 'scaffale' });
+  await app.open('/catalogo');
+  await app.locator('#apri-biblioteca').click();
+  await expect(app.locator('#biblioteca')).toBeVisible();
+  expect(await wrong(app)).toEqual([]);
+  await app.keyboard.press('Escape');
+  await app.locator('.parete a').first().click();
+  await expect(app.locator('.ispettore')).toBeVisible();
+  expect(await wrong(app)).toEqual([]);
+  for (const path of ['prossimi', 'citazioni', 'scopri', 'pausa']) {
+    await app.open('/catalogo/' + path);
+    await expect(app.locator('.taccuino')).toBeVisible();
+    expect(await wrong(app)).toEqual([]);
+  }
+});

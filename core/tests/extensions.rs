@@ -163,20 +163,20 @@ fn a_look_and_a_language_come_and_go_with_their_permission() {
     assert_eq!(l.get("/api/settings")["colori"]["chiaro"]["--page"], "#ffffff", "the last allowed is the one that is seen");
     assert_eq!(l.get("/api/extensions")["items"].as_array().unwrap().iter().filter(|e| e["permessi"][0]["dato"] == true).count(), 1);
 
-    let v = |phrases: Value| json!({ "formato": "pinakes-estensione", "versione": 1, "id": "arabo", "nome": "العربية", "parti": [{ "tipo": "lingua", "nome": "العربية", "codice": "ar", "frasi": phrases }] });
-    assert_eq!(place(&l, &v(json!({ "Titoli: {n}": "الكتب" }))), "parti[0].frasi.Titoli: {n}", "a blank that is lost would hide a number");
+    let v = |phrases: Value| json!({ "formato": "pinakes-estensione", "versione": 1, "id": "persiano", "nome": "فارسی", "parti": [{ "tipo": "lingua", "nome": "فارسی", "codice": "fa", "frasi": phrases }] });
+    assert_eq!(place(&l, &v(json!({ "Titoli: {n}": "کتاب‌ها" }))), "parti[0].frasi.Titoli: {n}", "a blank that is lost would hide a number");
     assert_eq!(place(&l, &v(json!({ "Titolo": ["x"] }))), "parti[0].frasi.Titolo");
-    assert_eq!(l.no("PUT", "/api/settings", json!({ "lingua": "ar" })).0, 422);
-    put(&l, &v(json!({ "Titolo": "العنوان", "Non più usata": "x" })), json!([]));
-    assert_eq!(l.no("PUT", "/api/settings", json!({ "lingua": "ar" })).0, 422);
-    l.put("/api/extensions/arabo", json!({ "permessi": ["lingua:0"] }));
-    assert_eq!(l.get("/api/settings")["lingue"], json!([["ar", "العربية"]]));
-    l.put("/api/settings", json!({ "lingua": "ar" }));
+    assert_eq!(l.no("PUT", "/api/settings", json!({ "lingua": "fa" })).0, 422);
+    put(&l, &v(json!({ "Titolo": "عنوان", "Non più usata": "x" })), json!([]));
+    assert_eq!(l.no("PUT", "/api/settings", json!({ "lingua": "fa" })).0, 422);
+    l.put("/api/extensions/persiano", json!({ "permessi": ["lingua:0"] }));
+    assert_eq!(l.get("/api/settings")["lingue"], json!([["fa", "فارسی"]]));
+    l.put("/api/settings", json!({ "lingua": "fa" }));
     let w = l.get("/api/words");
-    assert_eq!((&w["Titolo"], &w["Autore"], &w["Non più usata"]), (&json!("العنوان"), &json!("Author"), &Value::Null), "what is missing is in English");
+    assert_eq!((&w["Titolo"], &w["Autore"], &w["Non più usata"]), (&json!("عنوان"), &json!("Author"), &Value::Null), "what is missing is in English");
     l.book(json!({ "titolo": "Uno" }));
-    assert!(String::from_utf8(l.file("/api/export/page")).unwrap().contains("<html lang=\"ar\" dir=\"rtl\">"));
-    l.del("/api/extensions/arabo");
+    assert!(String::from_utf8(l.file("/api/export/page")).unwrap().contains("<html lang=\"fa\" dir=\"rtl\">"));
+    l.del("/api/extensions/persiano");
     assert_eq!(l.get("/api/settings")["lingua"], "en", "nobody is left in a language that is gone");
 }
 

@@ -14,7 +14,8 @@ pub type Key<'a> = Option<(&'a str, &'a str)>;
 
 pub trait Fetch: Send + Sync {
     /// `key` is a header (name, value) for services that want one. A name that begins with "?" is a piece of the
-    /// address instead, added only as the request leaves: no log, error or recorded name ever holds it.
+    /// query. The LibraryThing lightweight API requires a path segment instead.
+    /// Both are set in Web only when the request leaves the computer.
     fn get(&self, url: &str, key: Key) -> Result<Page, String>;
     /// The same, waiting for as many seconds as said: a server of one's own may be slow.
     fn get_within(&self, url: &str, key: Key, _secs: u64) -> Result<Page, String> {
@@ -84,11 +85,17 @@ impl Web {
             self.wait_turn(u.host_str().unwrap_or(""));
             let mut to = u.clone();
             if let Some((n, k)) = key.and_then(|(n, k)| Some((n.strip_prefix('?')?, k))) { to.query_pairs_mut().append_pair(n, k); }
+            // The Lightweight APIs require a path token. Keep it out of the request
+            // identifier, fixture filenames, redirects and errors.
+            if let Some(("@librarything", token)) = key {
+                if turn != 0 || to.host_str() != Some("www.librarything.com") || !to.path().starts_with("/api/_/thing") { return Err("redirect not allowed".into()); }
+                to.set_path(&to.path().replacen("/api/_/", &format!("/api/{token}/"), 1));
+            }
             let mut rq = self.0.get(to.as_str()).header("Accept", "application/json, application/xml, image/*;q=0.9, */*;q=0.5").header("Accept-Language", "it-IT,it;q=0.9,en;q=0.6");
             if let Some(n) = secs {
                 rq = rq.config().timeout_global(Some(Duration::from_secs(n))).build();
             }
-            if let Some((n, k)) = key.filter(|k| !k.0.starts_with('?')) { rq = rq.header(n, k); }
+            if let Some((n, k)) = key.filter(|k| !k.0.starts_with('?') && k.0 != "@librarything") { rq = rq.header(n, k); }
             let mut r = rq.call().map_err(|e| match key { Some((_, k)) => e.to_string().replace(k, "…"), None => e.to_string() })?;
             let status = r.status().as_u16();
             // MusicBrainz says "busy" now and then, and is not a moment later
@@ -202,11 +209,13 @@ impl Fetch for Recorded {
 }
 
 /// Asks the real catalogues and keeps every good answer in a folder, ready for `Recorded`.
-/// The keys travel in headers: neither the names nor the files hold them.
+/// Keep credentials out of filenames and skip responses that may echo them.
 pub struct Recording(pub Box<dyn Fetch>, pub PathBuf);
 
 impl Recording {
     fn keep(&self, url: &str, r: Result<Page, String>) -> Result<Page, String> {
+        // Talpa can echo a personal token even in a successful response.
+        if url.starts_with("https://www.librarything.com/api/") { return r; }
         if let Ok(p) = &r {
             if p.status == 200 {
                 let _ = std::fs::create_dir_all(&self.1).and_then(|_| std::fs::write(self.1.join(recorded_name(url)), &p.bytes));
@@ -328,6 +337,7 @@ fn sbn_publication(b: &mut Book, p: &str) {
 pub fn sbn_brief(r: &Value) -> Book {
     let mut b = Book::new();
     let s = |k: &str| r[k].as_str().unwrap_or("");
+    crate::metadata::add(&mut b, "bid", s("codiceIdentificativo"));
     sbn_title(&mut b, s("titolo"));
     person(&mut b, s("autorePrincipale"), "principale");
     sbn_publication(&mut b, s("pubblicazione"));
@@ -373,6 +383,7 @@ pub fn sbn_full(r: &Value) -> Book {
         }
     }
     put(&mut b, "edizione", text::clean_edition(&text::normalize_scraped(s("edizione"))));
+    crate::metadata::add(&mut b, "physical_description", s("descrizioneFisica"));
     if let Some(p) = pages(s("descrizioneFisica")) {
         put(&mut b, "numero_pagine", p);
     }
@@ -392,7 +403,11 @@ fn sbn(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
     }
     let bid = r["codiceIdentificativo"].as_str().unwrap_or("");
     match get_json(web, &format!("https://opac.sbn.it/opacmobilegw/full.json?bid={}", enc(bid)), None) {
-        Ok(Some(f)) if f["titolo"].is_string() => Ok(Some(sbn_full(&f))),
+        Ok(Some(f)) if f["titolo"].is_string() => {
+            let mut book = sbn_full(&f);
+            crate::metadata::add(&mut book, "bid", bid);
+            Ok(Some(book))
+        }
         _ => Ok(Some(sbn_brief(r))),
     }
 }
@@ -401,6 +416,35 @@ fn sbn(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
 
 fn ol_text(v: &Value) -> &str {
     v.as_str().or_else(|| v["value"].as_str()).unwrap_or("")
+}
+
+/// Title and author can identify a work even when no ISBN is known.
+#[derive(Default)]
+pub(crate) struct Work {
+    pub description: String,
+    pub unique: bool,
+}
+
+pub(crate) fn work_details(web: &dyn Fetch, title: &str, author: &str) -> Result<Work, String> {
+    let mut result = Work::default();
+    if title.is_empty() || author.is_empty() { return Ok(result); }
+    let url = format!("https://openlibrary.org/search.json?title={}&author={}&fields=key,title,author_name&limit=5", enc(title), enc(author));
+    let Some(found) = get_json(web, &url, None)? else { return Ok(result) };
+    let mut ids = Vec::new();
+    for row in found["docs"].as_array().into_iter().flatten().take(5) {
+        let key = row["key"].as_str().unwrap_or("");
+        if !re!(r"\A/works/OL[0-9]{1,12}W\z").is_match(key) || ids.contains(&key) { continue; }
+        let people: Vec<_> = row["author_name"].as_array().into_iter().flatten().map(|name| json!({"titolo":row["title"],"autore":name})).collect();
+        if pick(&people, title, Some(author), None, None).is_some() { ids.push(key); }
+    }
+    result.unique = ids.len() == 1 && found["numFound"].as_u64().unwrap_or(0) <= 5;
+    for key in ids.into_iter().take(3) {
+        if let Some(work) = get_json(web, &format!("https://openlibrary.org{key}.json"), None)? {
+            result.description = text::html_to_plain(ol_text(&work["description"]));
+            if !result.description.is_empty() { break; }
+        }
+    }
+    Ok(result)
 }
 
 pub fn open_library(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
@@ -414,6 +458,20 @@ pub fn open_library(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
     put(&mut b, "sottotitolo", ol_text(&e["subtitle"]));
     let work = e["works"][0]["key"].as_str().filter(|k| re!(r"\A/works/OL\d+W\z").is_match(k)).and_then(|k| get_json(web, &format!("{B}{k}.json"), None).ok().flatten()).unwrap_or(Value::Null);
     if let Some(w) = e["works"][0]["key"].as_str().and_then(|k| crate::services::number("ol_opera", k.rsplit('/').next()?)) { b.insert("identificatori".into(), json!({ "ol_opera": w })); }
+    use crate::metadata::{add, joined, scalar};
+    scalar(&mut b,"prima_uscita",&work["first_publish_date"]);
+    scalar(&mut b,"data_pubblicazione",&e["publish_date"]);
+    scalar(&mut b,"lc_classification",&e["lc_classifications"][0]);
+    scalar(&mut b,"oclc",&e["oclc_numbers"][0]);
+    scalar(&mut b,"lccn",&e["lccn"][0]);
+    scalar(&mut b,"doi",&e["identifiers"]["doi"][0]);
+    scalar(&mut b,"titolo_originale",&e["translation_of"]);
+    for (field,key) in [("ambientazione","subject_places"),("periodo","subject_times"),("soggetti","subjects")] {
+        add(&mut b,field,&joined(&work[key],"name"));
+        add(&mut b,field,&joined(&e[key],"name"));
+    }
+    put(&mut b,"dimensioni",ol_text(&e["physical_dimensions"]));
+    add(&mut b,"indice",&e["table_of_contents"].as_array().into_iter().flatten().filter_map(|x|x["title"].as_str()).take(200).collect::<Vec<_>>().join("\n"));
     let mut people: Vec<&str> = e["authors"].as_array().into_iter().flatten().filter_map(|a| a["key"].as_str()).collect();
     if people.is_empty() {
         people = work["authors"].as_array().into_iter().flatten().filter_map(|a| a["author"]["key"].as_str()).collect();
@@ -431,6 +489,8 @@ pub fn open_library(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
     }
     for (n, r) in extra {
         let r = r.to_lowercase();
+        if r.contains("narrator") || r.contains("read by") {put(&mut b,"interpreti",n.clone());}
+        if r.contains("cover art") || r.contains("copertina") {add(&mut b,"copertinista",&n);}
         let role = if re!(r"\b(editor|curatore|curatrice)\b").is_match(&r) { "curatore" } else if re!(r"\b(translator|traduttore|traduttrice)\b").is_match(&r) { "traduttore" } else if re!(r"\b(illustrator|illustratore|illustratrice)\b").is_match(&r) { "illustratore" } else { continue };
         person(&mut b, &n, role);
     }
@@ -449,6 +509,8 @@ pub fn open_library(web: &dyn Fetch, i: &str) -> Result<Option<Book>, String> {
     let f = ol_text(&e["physical_format"]).to_lowercase();
     let fmt = if f.contains("mass market") { "Tascabile" } else if f.contains("paperback") { "Brossura" } else if f.contains("hardcover") { "Rilegato" } else if f.contains("ebook") { "eBook" } else { ol_text(&e["physical_format"]) };
     put(&mut b, "formato", fmt);
+    if matches!(fmt,"Brossura"|"Rilegato"){add(&mut b,"legatura",fmt);}
+    if f.contains("audio") { put(&mut b,"tipo_media","audiolibro");add(&mut b,"formato_audio",fmt); }
     let d = if ol_text(&work["description"]).is_empty() { ol_text(&e["description"]) } else { ol_text(&work["description"]) };
     put(&mut b, "descrizione", d);
     if let Some(s) = e["series"][0].as_str() {
@@ -480,6 +542,11 @@ pub fn google(web: &dyn Fetch, i: &str, key: Option<&str>) -> Result<Option<Book
     }
     let mut b = Book::new();
     let s = |k: &str| v[k].as_str().unwrap_or("");
+    crate::metadata::add(&mut b,"data_pubblicazione",s("publishedDate"));
+    crate::metadata::add(&mut b,"soggetti",&crate::metadata::joined(&v["categories"],"name"));
+    if s("maturityRating")=="MATURE"{crate::metadata::add(&mut b,"pubblico","MATURE");}
+    let dims=["height","width","thickness"].iter().filter_map(|k|v["dimensions"][*k].as_str()).collect::<Vec<_>>().join(" × ");
+    put(&mut b,"dimensioni",dims);
     put(&mut b, "titolo", s("title"));
     put(&mut b, "sottotitolo", s("subtitle"));
     for a in v["authors"].as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
@@ -599,6 +666,19 @@ fn marc21_book(m: &Marc) -> Option<Book> {
         put(&mut b, "collana", isbd(sub(f, 'a').unwrap_or("")));
         put(&mut b, "numero_serie", re!(r"\d+").find(sub(f, 'v').unwrap_or("")).map(|x| x.as_str()).unwrap_or(""));
     }
+    for (k,tag,code) in [("titolo_originale","240",'a'),("data_pubblicazione",p,'c'),("lc_classification","050",'a'),("lccn","010",'a'),("indice","505",'a'),("illustrazioni","300",'b'),("pubblico","521",'a'),("soggetti","650",'a'),("ambientazione","651",'a'),("periodo","648",'a'),("canali","344",'g'),("velocita","344",'c'),("formato_audio","347",'b'),("formato_video","346",'a'),("proporzioni","345",'c'),("studio_audio","518",'p')] {
+        crate::metadata::add(&mut b,k,isbd(m.one(tag,code)));
+    }
+    for f in m.all("024"){
+        if sub(f,'2')==Some("doi"){crate::metadata::add(&mut b,"doi",sub(f,'a').unwrap_or(""));}
+    }
+    put(&mut b,"dimensioni",isbd(m.one("300",'c')));
+    let physical=m.one("300",'a').to_lowercase();
+    if physical.contains("audio") || m.one("336",'b')=="spw" {
+        put(&mut b,"interpreti",isbd(m.one("511",'a')));
+        crate::metadata::add(&mut b,"physical_description",m.one("300",'a'));
+        if m.one("336",'b')=="spw"{put(&mut b,"tipo_media","audiolibro");}
+    }
     put(&mut b, "descrizione", m.one("520", 'a'));
     dewey(&mut b, m.one("082", 'a'));
     put(&mut b, "lingua", lang::normalize(m.1.get(35..38).unwrap_or(m.one("041", 'a')).trim_matches(['|', ' '])));
@@ -642,6 +722,10 @@ fn unimarc_book(m: &Marc) -> Option<Book> {
         put(&mut b, "collana", isbd(sub_any(m, tag, &['a', 't'])));
         put(&mut b, "numero_serie", sub_any(m, tag, &['v']));
     }
+    for (k,tag,code) in [("titolo_originale","500",'a'),("data_pubblicazione",p,'d'),("illustrazioni","215",'c'),("indice","327",'a'),("soggetti","606",'a'),("doi","017",'a')] {
+        if tag!="017" || m.one("017",'2')=="doi" {crate::metadata::add(&mut b,k,isbd(m.one(tag,code)));}
+    }
+    put(&mut b,"dimensioni",isbd(m.one("215",'d')));
     put(&mut b, "descrizione", m.one("330", 'a'));
     dewey(&mut b, m.one("676", 'a'));
     put(&mut b, "lingua", lang::normalize(m.one("101", 'a')));
@@ -693,6 +777,7 @@ impl Sru {
 #[derive(Default)]
 pub struct Keys {
     pub discogs: Option<String>,
+    pub bgg: Option<String>,
     /// Language of the interface: films have a title in each.
     pub lingua: String,
     pub google: Option<String>,
@@ -782,6 +867,8 @@ pub(crate) fn custom_book(d: &Value, endpoint: &str) -> Option<Book> {
     ] {
         put(&mut b, k, txt(from));
     }
+    crate::metadata::custom(&mut b,d);
+    put(&mut b,"interpreti",txt(&["narrator","narratore","interpreti"]));
     // the picture may be given as a path of the server itself
     if let Some(u) = Some(txt(&["cover_url", "copertina_url", "image"])).filter(|u| !text::trim(u).is_empty()).and_then(|u| url::Url::parse(&endpoint.replace("{isbn}", "0")).ok()?.join(text::trim(&u)).ok()) {
         put(&mut b, "copertina_url", u.to_string());
@@ -900,13 +987,17 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     }
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();
     let (mut out, mut used, mut covers, mut own) = (Book::new(), vec![], vec![], None);
+    let mut description_source=None;
     for (n, r) in found {
         let Ok(Some(b)) = r else { continue };
+        if b.contains_key("descrizione") && description_source.is_none() { description_source=Some(n); }
         used.push(n);
         for (k, v) in b {
             if k == "copertina_url" {
                 // Open Library covers are larger than Google's thumbnails
                 if n == CUSTOM { own = Some(v) } else if n == "Open Library" { covers.insert(0, v) } else { covers.push(v) }
+            } else if k == "extra" {
+                crate::metadata::merge(&mut out,&v);
             } else if k == "autori" {
                 let have = out.entry("autori").or_insert(json!([])).as_array_mut().unwrap();
                 let roles: Vec<Value> = have.iter().map(|a| a["ruolo"].clone()).collect();
@@ -931,7 +1022,9 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     if let Some(c) = covers.first() {
         out.insert("copertina_url".into(), c.clone());
     }
-    Ok(json!({ "libro": out, "fonti": used, "copertine": covers, "errori": failed }))
+    let mut value=json!({ "libro": out, "fonti": used, "copertine": covers, "errori": failed });
+    if let Some(source)=description_source { value["fonte_descrizione"]=json!(source); }
+    Ok(value)
 }
 
 /// Last resort for a cover: the picture the book's Goodreads page declares.

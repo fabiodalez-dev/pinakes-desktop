@@ -20,9 +20,10 @@ export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 
 let words = {};
 export let locale = 'it';
-export const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['de', 'Deutsch'], ['es', 'Español'], ['ca', 'Català'], ['da', 'Dansk']];
+export const LANGS = [['it', 'Italiano'], ['en', 'English'], ['fr', 'Français'], ['es', 'Español'], ['de', 'Deutsch'], ['ar', 'العربية'], ['zh', '简体中文'], ['ca', 'Català'], ['da', 'Dansk']];
 /** The languages written from right to left: the page turns with them. */
 const RTL = ['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'sd', 'ug', 'dv', 'ckb'];
+export const direction = l => RTL.includes(l.split('-')[0]) ? 'rtl' : 'ltr';
 export const rtl = () => document.documentElement.dir === 'rtl';
 /** -1 for the arrow that goes back, 1 for the one that goes on: they change place in a page that turns. */
 export const arrow = e => ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 0) * (rtl() ? -1 : 1);
@@ -32,7 +33,7 @@ export async function setLocale(l) {
   words = own || (l === 'it' ? {} : await (await fetch(`i18n/${l}.json`)).json());
   locale = l;
   document.documentElement.lang = l;
-  document.documentElement.dir = RTL.includes(l.split('-')[0]) ? 'rtl' : 'ltr';
+  document.documentElement.dir = direction(l);
 }
 export const t = (s, p) => (words[s] || s).replace(/\{(\w+)\}/g, (m, k) => p?.[k] ?? m);
 export const day = s => s ? new Date(s.slice(0, 10) + 'T12:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -106,6 +107,7 @@ const P = {
   puntini: 'M5 12h.01M12 12h.01M19 12h.01', casa_editrice: 'M4 21V6l8-3 8 3v15M2 21h20M9 21v-5h6v5M8 9h2M14 9h2M8 12.500h2M14 12.500h2', albero: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
   collane: 'M4 4h4v16H4zM8 4h4v16H8zM13.2 5.2l3.8-1 3.9 14.6-3.8 1z', pila: 'M5 4h14M4 8h16M3 12h18v8H3z', carte: 'M4 8h16v12H4zM3 4h18v4H3zM10 12h4', camera: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8', telefono: 'M7 3h10v18H7zM11 18h2',
   giornale: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 8h7M7 12h3v4H7zM12.500 12H14M12.500 15.500H14',
+  schede: 'M3 4h18v16H3zM10 4v16M13 9h5m-5 4h4',
   barra: 'M4 5h16v14H4zM9.5 5v14', griglia: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', lista: 'M4 6h16M4 12h16M4 18h16', rete: 'M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5', menu: 'M4 7h16M4 12h16M4 17h16', giu: 'M9 6l6 6-6 6', su: 'M15 6l-6 6 6 6', foto: 'M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', tag: 'M4 12V4h8l8 8-8 8zM8 8h.01', disco: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.500h4M4 14.500h4M16 9.500h4M16 14.500h4', fumetto: 'M4 4h16v12h-8l-5 5v-5H4zM8 8h8M8 12h5', pad: 'M7 8h10a5 5 0 0 1 4.800 6.400l-.8 2.800a2 2 0 0 1-3.500.7L15 15H9l-2.500 2.900a2 2 0 0 1-3.500-.7l-.8-2.800A5 5 0 0 1 7 8zM8 10v3M6.500 11.500h3M15.500 10.500h.01M17.500 12.500h.01', dado: 'M4 4h16v16H4zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
   bollo: 'M5 4h14v16H5zM8 7h8v7H8zM8 17h5', moneta: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.500 9a3.500 3.500 0 1 0 0 6', mappa: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14', attrezzo: 'M14.500 6a4 4 0 0 1 5-3L17 5.500 18.500 7 21 4.500a4 4 0 0 1-5 5l-9 10a2 2 0 0 1-3-3z',
   meno: 'M5 12h14', suona: 'M8 5v14l11-7z', pausa: 'M8 5v14M16 5v14', segnalibro: 'M6 3h12v18l-6-4.500L6 21z', voce: 'M4 9v6h4l5 4V5L8 9zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11', lettera: 'M3 19 8.500 5h1L15 19M5 14.500h8M21 19v-8M21 13.500a3 3 0 1 0 0 4', intero: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',

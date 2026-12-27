@@ -375,7 +375,7 @@ pub fn ways(c: &Connection) -> Res<Value> {
 /// Whether the interface can speak it.
 pub fn language(c: &Connection, l: &str) -> Res<bool> { Ok(words::LANGS.contains(&l) || allowed(c, "lingua")?.iter().any(|x| x.2["codice"] == l)) }
 /// The languages added, with their names.
-pub fn languages(c: &Connection) -> Res<Vec<Value>> { Ok(allowed(c, "lingua")?.into_iter().map(|x| json!([x.2["codice"], x.2["nome"]])).collect()) }
+pub fn languages(c: &Connection) -> Res<Vec<Value>> { Ok(allowed(c, "lingua")?.into_iter().filter(|x| !words::LANGS.contains(&x.2["codice"].as_str().unwrap_or_default())).map(|x| json!([x.2["codice"], x.2["nome"]])).collect()) }
 /// The sentences of a language added; the ones it lacks are in English.
 pub fn sentences(c: &Connection, l: &str) -> Res<HashMap<String, String>> {
     let mut all = known();

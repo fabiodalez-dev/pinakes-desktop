@@ -421,6 +421,7 @@ fn shown(app: &App, g: &Guest, p: &[&str], v: &str) -> bool {
         // the face of a person is for who manages the library
         ["covers", id] if id.starts_with('p') => g.lends(),
         ["covers", id] if id.starts_with('f') => one("SELECT libro_id FROM foto WHERE file = ? AND prestito_id IS NULL", v).is_some_and(book),
+        ["covers", id] if id.starts_with('m') => one("SELECT id FROM editori WHERE logo = ?", v).is_some(),
         ["covers", id] if id.starts_with('r') => one("SELECT id FROM autori WHERE ritratto = ?", v).is_some(),
         ["covers", id] if id.starts_with('e') => one("SELECT 1 FROM emeroteca_testate WHERE logo = ?1 UNION SELECT 1 FROM emeroteca_fascicoli WHERE copertina = ?1", v).is_some(),
         ["covers", id] | ["books", id, ..] if id.parse::<i64>().is_ok() || p[0] == "covers" => id.parse().is_ok_and(book),
@@ -448,7 +449,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
         (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "program" | "ereaders" | "folders" | "news" | "site" | "update", ..]) => return no(),
         // whom the computer calls, with the keys it was given
-        (_, ["friends" | "jellyfin" | "mastodon", ..]) => return no(),
+        (_, ["librarything" | "friends" | "jellyfin" | "mastodon", ..]) => return no(),
         // what is added to the program, and what it may do
         (_, ["extensions", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
@@ -457,13 +458,17 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         (_, ["digital", id, ..]) if id.starts_with('-') => return no(),
         (_, ["digital", _, "convert" | "editor", ..] | ["books", _, "send", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
-        (_, ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
+        (_, ["books", "missing-media"] | ["books", _, "fill-media"] | ["series", _, "index"] | ["scan", "queue"] | ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
         // so is a tag that keeps something from somebody
         ("DELETE", ["tags", id]) if app.db().query_row("SELECT EXISTS (SELECT 1 FROM main.nascosti_tag WHERE tag_id = CAST(? AS INTEGER))", [id], |r| r.get(0)).unwrap_or(true) => return no(),
         _ => {}
     }
     // from here on the library is as this person sees it
     let _eyes = readers::As::new(g.who());
+    if p.first() == Some(&"browse") {
+        if g.reader.is_none() { return no(); }
+        return app.handle_as(g.who(), r);
+    }
     if g.manages {
         // a file of this computer is chosen only by who sits at it
         if p[0] == "digital" && r.method == "POST" && r.json().is_ok_and(|b| !b["percorso"].is_null()) { return no(); }

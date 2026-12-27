@@ -9,6 +9,7 @@ There is no server, no account and no database to install. The application goes 
 - **Add by code or by title.** Type or scan an ISBN and the public catalogues fill in the rest: the Italian union catalogue (SBN), Open Library, the national libraries of France, Germany and Sweden, then the Library of Congress, K10plus and BIBSYS. Google Books joins them if you enter your own API key, and so does any service of yours that answers in JSON.
 - **A whole shelf from a photograph.** On macOS the titles are read from the spines on this computer, with what the system offers; elsewhere they are typed or pasted. Each line is matched with the catalogues, with how certain the match is, and a book is added only when you confirm it, on the shelf of the photograph.
 - **Records and films too.** Records by barcode, catalogue number or title, with label, format and track list, from MusicBrainz and Deezer, or from Discogs first if you enter a personal token. Films by title, from Wikidata and Wikipedia.
+- **[LibraryThing](docs/LIBRARYTHING.md).** Find other editions and similar titles from an item, or describe a book, film or album in Discover. The personal developer token is optional.
 - **More, with keys of your own.** Films and series from TMDB in your language; the votes of IMDb, Rotten Tomatoes and Metacritic through OMDb; your whole Discogs collection and wantlist, with the prices of each record. All these keys are free for personal use. Every service can be switched off in the settings.
 - **A page to look at each item.** Cover, description, tracks, quotations, photographs, the rest of the series: nothing to fill in, and arrows to turn to the next one. What changes an item is on a page of its own.
 - **An area to browse, an area to manage.** The first is the front page of the library: covers that turn, a large search that takes ISBNs too, filters by author, publisher, genre, series, place, language, decade, reading and rating, and a page for each item with nothing to fill in. The second has the menu and every tool. A switch in the top right corner goes from one to the other.
@@ -46,7 +47,7 @@ There is no server, no account and no database to install. The application goes 
 - **On paper.** A PDF catalogue by author, place or genre, and an inventory with the values for an insurer.
 - **Open formats.** The whole library as [JSON](docs/json.md), there and back; a page to read or print; [Markdown notes](docs/markdown.md) for Obsidian, where what you add stays.
 - **Search** by title, author, keyword, code or shelf, whatever the accents; put words in quotes for an exact match. A slip of the fingers is forgiven: the nearest titles and authors are offered, apart from the results.
-- **In seven languages:** Italian, English, French, German, Spanish, Catalan and Danish. [How to add one](docs/TRANSLATING.md), also from right to left.
+- **Nine interface languages.** Choose Italian, English, French, Spanish, German, Arabic, Simplified Chinese, Catalan or Danish at first launch. Change it in Settings at any time. Browse and search 1,321 Dewey codes offline in all nine languages. Item and periodical pages show the subject in the selected language. [How to add a language](docs/TRANSLATING.md).
 
 ## Moving to Pinakes on the web
 

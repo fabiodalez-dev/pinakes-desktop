@@ -114,3 +114,29 @@ test('a series says what is missing and stands inside another', async ({ app }) 
   await app.open(`/scheda/${a.id}`);
   await expect(app.locator('aside')).toContainText('Tascabili · 2');
 });
+
+test('the reading area finds collections by note, preserves their order and never stacks covers', async ({ app, lib }) => {
+  const x = await lib.api('POST', '/collections', { nome: 'Viaggi', nota: 'Tra città e mare' });
+  await lib.api('POST', '/collections/' + x.id + '/books', { ids: [b.id, a.id] });
+  await app.open('/catalogo/raccolte');
+  await app.locator('main .cerca input').fill('citta');
+  await expect(app.locator('.vetrina b')).toHaveText(['Viaggi']);
+  await app.reload();
+  await expect(app.locator('.vetrina b')).toHaveText(['Viaggi']);
+  for (const width of [1280, 390]) {
+    await app.setViewportSize({ width, height: 820 });
+    const covers = app.locator('.ripiano .cop');
+    await expect(covers).toHaveCount(2);
+    const [left, right] = await covers.evaluateAll(xs => xs.map(x => x.getBoundingClientRect()));
+    expect(left.right).toBeLessThan(right.left);
+    expect(right.right).toBeLessThanOrEqual(width);
+  }
+  await app.locator('.vetrina a').click();
+  await expect(app.locator('main h1')).toHaveText('Viaggi');
+  await expect(app.locator('.volume a')).toHaveCount(2);
+  await app.goBack();
+  await expect(app.locator('main .cerca input')).toHaveValue('citta');
+  await app.open('/catalogo/collane');
+  await expect(app.locator('.collane .vetrina').first()).toBeVisible();
+  await expect(app.locator('.mazzo')).toHaveCount(0);
+});

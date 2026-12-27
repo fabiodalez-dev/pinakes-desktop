@@ -49,3 +49,30 @@ pub fn read(bytes: &[u8], many: bool) -> Res<Vec<String>> {
     found.sort_by_key(|f| f.0);
     Ok(found.into_iter().map(|f| f.1).collect())
 }
+
+/// Pending barcodes stay in the local library, separate from the shared catalogue.
+pub fn pending(c: &rusqlite::Connection, change: Option<&serde_json::Value>) -> Res<serde_json::Value> {
+    use serde_json::json;
+    let key = crate::readers::mine(c, "scansioni")?;
+    let raw = crate::db::setting(c, &key)?;
+    let invalid = || Error::new(422, "Valore non valido.");
+    let mut codes: Vec<String> = serde_json::from_str(raw.as_deref().unwrap_or("[]")).map_err(|_| invalid())?;
+    if let Some(b) = change {
+        let input = b["codes"].as_array().filter(|v| !v.is_empty() && v.len() <= 5000).ok_or_else(invalid)?;
+        let mut seen: HashSet<_> = codes.iter().cloned().collect();
+        for v in input {
+            let code = v.as_str().filter(|s| s.len() <= 80).ok_or_else(invalid)?;
+            let n = isbn::typed(code).and_then(|i| isbn::variants(&i).1).or_else(|| isbn::normalize_ean(code))
+                .ok_or_else(|| Error::new(422, "Formato ISBN non valido."))?;
+            match b["action"].as_str() {
+                Some("add") => { if seen.insert(n.clone()) { codes.push(n); } }
+                Some("remove") => { seen.remove(&n); }
+                _ => return Err(invalid()),
+            }
+        }
+        codes.retain(|n| seen.contains(n));
+        if codes.len() > 5000 { return Err(Error::new(413, "Sono troppi codici insieme: incollane al massimo 5000.")); }
+        crate::db::set_setting(c, &key, &json!(codes).to_string())?;
+    }
+    Ok(json!({ "items": codes }))
+}

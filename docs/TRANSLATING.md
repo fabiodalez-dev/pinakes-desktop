@@ -2,6 +2,10 @@
 
 The program is written in Italian and translated in one file for each language, `ui/i18n/<code>.json`: on the left the Italian sentence, on the right the same sentence in that language. A text editor is enough to translate; Node is needed for the check, and Rust only to see the result in the application.
 
+The first window uses the system language for its instructions when available and waits for an explicit choice. The library stores that choice. Changing the language leaves catalogued information and existing genre names intact. Each built-in language has a Dewey subject table in `core/data/dewey_<language>.json`. Translate the labels and keep the code keys identical across languages, including leading and trailing zeros. Pinakes derives the hierarchy from those codes and uses the nearest available ancestor when a level is missing. The labels describe the selection bundled with Pinakes, not a complete edition of the classification.
+
+For PDFs the bundled DejaVu fonts support Arabic. Chinese characters use a compatible installed font which allows embedding and subsetting. On Linux, install Noto Sans CJK SC if Chinese characters are missing. macOS and Windows normally include suitable fonts.
+
 ## A language that is not there yet
 
 1. `node tools/translations.mjs pt --fill` makes `ui/i18n/pt.json` with every sentence and an empty translation beside it. The code is the one of ISO 639: `pt`, `nl`, `ar`.
@@ -11,7 +15,7 @@ The program is written in Italian and translated in one file for each language, 
 The language then needs its name in these places. `node --test e2e/i18n.test.mjs` fails until they agree:
 
 - `LANGS` in `ui/js/lib.js` and `LANGS` in `core/src/words.rs`, in the same order;
-- `sheet` in `core/src/words.rs`, beside the others;
+- `sheet` in `core/src/words.rs` and `index` in `core/src/dewey.rs`, with the corresponding JSON files;
 - `core/data/genres.json`, the genres a new library starts with, and `core/data/genres_more.json`, the groups that can be added: there the order of the languages is the one of `tongue` in `core/src/catalog.rs`;
 - `app/lang/<code>.strings` and its line in `app/tauri.conf.json`: what macOS asks before the camera and the home network.
 

@@ -29,3 +29,32 @@ test('a pasted list is checked first, then goes to the queue', async ({ app: pag
   await page.getByRole('button', { name: 'Controlla l’elenco' }).click();
   await expect(box).toContainText('Nessun codice trovato in questo testo.');
 });
+
+test('deferred scans last through reload and run only on request', async ({ app: page, lib }) => {
+  const size = (await lib.api('GET', '/books')).total;
+  let lookups = 0;
+  page.on('request', r => { if (r.url().includes('/api/lookup?')) lookups++; });
+  await page.open('/aggiungi/raffica');
+  await page.locator('#rinvia').check();
+  const field = page.locator('#raffica input');
+  for (const code of ['978-88-452-9261-3', '9788845292613', '9780306406157']) {
+    await field.fill(code);
+    await field.press('Enter');
+  }
+  const box = page.locator('#attesa-codici');
+  await expect(box.locator('summary')).toHaveText('Scansioni salvate: 2');
+  await page.reload();
+  await expect(box.locator('summary')).toHaveText('Scansioni salvate: 2');
+  await box.locator('summary').click();
+  await box.locator('[data-code="9780306406157"]').click();
+  await expect(box.locator('summary')).toHaveText('Scansioni salvate: 1');
+  expect(lookups).toBe(0);
+  expect((await lib.api('GET', '/books')).total).toBe(size);
+  await box.locator('[data-resume]').click();
+  await expect(page.locator('#letti .ignoto')).toHaveCount(1);
+  expect((await lib.api('GET', '/scan/queue')).items).toEqual(['9788845292613']);
+  await page.locator('[data-soli]').click();
+  await expect(page.locator('#letti .ok')).toHaveCount(1);
+  await expect(box).toBeHidden();
+  expect((await lib.api('GET', '/scan/queue')).items).toEqual([]);
+});

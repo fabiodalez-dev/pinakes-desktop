@@ -1,4 +1,4 @@
-import { $, $$, api, ask, by, checkbox, chooseFolder, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HALVES, HOUSE, icon, inside, kindName, kindOptions, locale, MAKER, mini, money, names, native, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, shows, starry, stars, state, STATES, statesOf, suggest, sure, t, toast, today, TYPES, upload, values, waitFocus, wireStars } from './lib.js';
+import { $, $$, api, ask, by, checkbox, chooseFolder, count, cover, day, fail, field, genreOptions, genreSearch, get, h, HALVES, HOUSE, icon, inside, kindName, kindOptions, locale, MAKER, money, names, native, openLink, pager, people, place, put, rating, remoteCover, ROLES, save, scanButton, shelf, showError, shown, shows, starry, stars, state, STATES, statesOf, suggest, sure, t, toast, today, TYPES, upload, values, waitFocus, wireStars } from './lib.js';
 import { go, render } from './app.js';
 import { compareDialog, replaceDialog } from './changes.js';
 import { historyDialog, lendDialog, loanTable, wireLoans } from './rest.js';
@@ -15,6 +15,8 @@ import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
 import { classFields, detailFields, detailRows, takeDetails, wireClass } from './classify.js';
 import { diarySections, photoField, sendPhotos, suggestCondition, wireDiary } from './diary.js';
+import { showSpecifics, specificRows, specifics } from './special.js';
+import { afterSave } from './metadata.js';
 import { propose, tell, teller } from './linked.js';
 import { cardDialog, pictureDialog } from './share.js';
 import { whoSees } from './readers.js';
@@ -26,7 +28,7 @@ export const UNDER = () => [['autore', t('Autore'), b => h`<span class="a">${by(
   ['pagine', t('Pagine'), b => b.numero_pagine && h`<span class="a">${t('{n} pagine', { n: count(b.numero_pagine) })}</span>`], ['posizione', t('Posizione'), b => b.posizione && h`<span class="a">${place(b)}</span>`], ['stato', t('Stato'), b => h`${state(b)} `], ['voto', t('Voto'), b => rating(b.rating)]];
 const under = b => UNDER().filter(([k]) => window.aspetto.sotto(k)).map(([, , f]) => f(b) || '');
 export const shelfGrid = (items, pick, to = 'libro') => h`<ul class="scaffale">${items.map(b => h`<li class="volume"><a href="#/${to}/${b.id}">${cover(b)}<b>${b.titolo}</b>${under(b)}</a>${pick ? h`<label class="sel"><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''}><span class="sr">${t('Seleziona')} ${b.titolo}</span></label>` : ''}</li>`)}</ul>`;
-export const table = (items, pick, to = 'libro') => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td>${mini(b)}</td><td><a href="#/${to}/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
+export const table = (items, pick, to = 'libro') => h`<div class="tabw"><table class="tab"><thead><tr>${pick ? h`<th><span class="sr">${t('Seleziona')}</span></th>` : ''}<th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Editore')}</th><th>${t('Anno')}</th><th>${t('Posizione')}</th><th>${t('Stato')}</th><th>${t('Voto')}</th></tr></thead><tbody>${items.map(b => h`<tr>${pick ? h`<td><input type="checkbox" value="${b.id}" ${pick.has(b.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${b.titolo}"></td>` : ''}<td><div class="cop-elenco" aria-hidden="true">${cover(b)}</div></td><td><a href="#/${to}/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${b.editori[0]?.nome}</td><td>${b.anno_pubblicazione}</td><td>${place(b)}</td><td>${state(b)}</td><td>${rating(b.rating)}</td></tr>`)}</tbody></table></div>`;
 
 /** Under what a search found, and apart from it: the titles and the authors written almost so. Only where there is little to see; quotes ask for just that. */
 export async function nearly(box, p, to, list) {
@@ -37,22 +39,28 @@ export async function nearly(box, p, to, list) {
 }
 
 const picked = new Set();
+export const views = (active, manage = false) => h`<div class="viste" role="group" aria-label="${t('Vista del catalogo')}">
+  ${[['scaffale', t('Mostra scaffale')], ['griglia', t('Mostra copertine')], ['schede', t('Mostra schede')], ['lista', t('Mostra elenco')]].filter(([key]) => !manage || key === 'griglia' || key === 'lista').map(([key, label]) => h`<button type="button" class="b ico" data-vista="${key}" aria-label="${label}" title="${label}" aria-pressed="${String(active === key)}">${icon(key === 'scaffale' ? 'libri' : key)}</button>`)}
+</div>`;
+
 export let view = 'griglia';
-export const setView = v => { view = v === 'lista' ? v : 'griglia'; };
-export async function switchView(el, redraw) {
-  const button = $('#vista', el), vista = view === 'lista' ? 'griglia' : 'lista';
-  button.disabled = true;
+export const setView = v => { view = ['lista', 'schede', 'scaffale'].includes(v) ? v : 'griglia'; };
+export async function switchView(el, redraw, vista) {
+  if (vista === view) return;
+  const buttons = $$('[data-vista]', el);
+  buttons.forEach(b => { b.disabled = true; });
   try {
     await api('PUT', '/settings', { vista });
     setView(vista);
     if (el.isConnected) redraw();
-  } catch (e) { button.disabled = false; fail(e); }
+  } catch (e) { buttons.forEach(b => { b.disabled = false; }); fail(e); }
 }
 const FILTERS = ['stato', 'genere', 'media', 'lingua', 'posizione', 'collana', 'raccolta', 'tag', 'autore', 'editore', 'voto', 'anno_da', 'anno_a', 'dewey', 'ore', 'preferiti', 'disponibili', 'prestati', 'senza_copertina', 'senza_posizione', 'da_ricontrollare', 'posto', 'entrati_da', 'entrati_a', ...Object.keys(GAPS), 'con_prezzo'];
 
 export async function list(el, _m, q, wish) {
+  const layout = localStorage.getItem('pinakes-vista-gestione') === 'lista' ? 'lista' : 'griglia';
   const p = Object.fromEntries([...q].filter(([, v]) => v !== ''));
-  const ask_ = { per: view === 'lista' ? 60 : 48, ...p, desiderata: wish ? (p.casa ? 'casa' : 1) : p.desiderata ?? 0 };
+  const ask_ = { per: layout === 'lista' ? 60 : 48, ...p, desiderata: wish ? (p.casa ? 'casa' : 1) : p.desiderata ?? 0 };
   const [r, genres, shelves, opt, { items: tags }, { items: own }] = await Promise.all([get('/books', ask_), get('/genres'), get('/shelves'), get('/options'), get('/tags'), get('/fields')]), mine = ownFilters(own, p);
   const names_ = {};
   await Promise.all([['autore', 'authors'], ['editore', 'publishers'], ['collana', 'series'], ['raccolta', 'collections']].filter(([k]) => p[k]).map(async ([k, e]) => { names_[k] = (await get(`/${e}/${p[k]}`).catch(() => ({}))).nome; }));
@@ -68,7 +76,7 @@ export async function list(el, _m, q, wish) {
       <button type="button" class="b" id="filt" aria-expanded="false" aria-controls="filtri">${icon('filtro')}${t('Filtri')}${active.length ? h` (${active.length})` : ''}</button>
       <label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : []), ...own.map(x => ['campo_' + x.id, x.nome])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       ${p.sort ? h`<button type="button" class="b ico" id="dir" aria-label="${p.dir === 'desc' ? t('Ordine decrescente') : t('Ordine crescente')}">${p.dir === 'desc' ? '↓' : '↑'}</button>` : ''}
-      <button type="button" class="b ico" id="vista" aria-label="${view === 'lista' ? t('Mostra copertine') : t('Mostra elenco')}">${icon(view === 'lista' ? 'griglia' : 'lista')}</button></form>
+      ${views(layout, true)}</form>
     <div class="tendine" role="group" aria-label="${t('Autore, editore e genere')}">${pickBox('autore', t(MAKER[p.media] ?? 'Autore'), p.autore)}${pickBox('editore', t(HOUSE[p.media] ?? 'Editore'), p.editore)}${pickBox('genere', t('Genere'), p.genere)}</div>
     <p class="nota" id="virg">${t('Tra virgolette cerchi le parole esatte, accenti compresi.')}</p>
     <form class="filtri" id="filtri" hidden><div class="griglia">
@@ -82,11 +90,11 @@ export async function list(el, _m, q, wish) {
       ${field('anno_da', t('Anno, dal'), p.anno_da, { type: 'number' })}${field('anno_a', t('Anno, al'), p.anno_a, { type: 'number' })}${field('ore', t('Si finisce in, ore'), p.ore, { type: 'number', attrs: 'min="0.5" step="0.5"', help: t('Al tuo passo, da dove sei arrivato.') })}${mine.inputs}</div>
       <div class="azioni">${checkbox('preferiti', t('Preferiti'), p.preferiti)}${wish ? '' : checkbox('disponibili', t('Disponibili in casa'), p.disponibili)}${checkbox('prestati', t('In prestito'), p.prestati)}${checkbox('senza_copertina', t('Senza copertina'), p.senza_copertina)}${checkbox('senza_posizione', t('Senza posizione'), p.senza_posizione)}${checkbox('da_ricontrollare', t('Da ricontrollare'), p.da_ricontrollare)}<button class="b p">${t('Applica')}</button></div></form>
     ${active.length ? h`<div class="chips">${active.map(k => h`<button class="chip" data-off="${k}">${names_[k] ?? label[k]?.(p[k]) ?? p[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}<button class="link" id="azzera">${t('Rimuovi tutti i filtri')}</button></div>` : ''}
-    ${press}<div id="esito">${r.items.length ? view === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
+    ${press}<div id="esito">${r.items.length ? layout === 'lista' ? table(r.items, picked) : shelfGrid(r.items, picked) : h`<div class="vuoto"><h2>${active.length || p.q ? t('Nessun libro corrisponde') : wish ? t('Nessun desiderio in lista') : t('Lo scaffale è ancora vuoto')}</h2><p>${active.length || p.q ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${active.length || p.q ? h`<a class="b" href="#${base}">${t('Mostra tutto')}</a>` : h`<a class="b p" href="#/aggiungi${wish ? '?desiderio=1' : ''}">${wish ? t('Aggiungi un desiderio') : t('Aggiungi un libro')}</a>`}</div></div>`}</div>
     ${pager(r)}<div class="quasi"></div>
     <button class="b ico cima" hidden aria-label="${t('Torna in cima')}">${icon('sopra')}</button>
     <div class="scelti" hidden></div>`);
-  nearly($('.quasi', el), ask_, o => base + '?' + new URLSearchParams(Object.entries({ ...p, page: '', ...o }).filter(([, v]) => v !== '')), l => view === 'lista' ? table(l) : shelfGrid(l));
+  nearly($('.quasi', el), ask_, o => base + '?' + new URLSearchParams(Object.entries({ ...p, page: '', ...o }).filter(([, v]) => v !== '')), l => layout === 'lista' ? table(l) : shelfGrid(l));
   who?.wire(el);
   const bar = $('.barra', el), top = $('.cima', el), main = $('#main');
   top.onclick = () => { main.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); bar.q.focus({ preventScroll: true }); };
@@ -96,7 +104,13 @@ export async function list(el, _m, q, wish) {
   bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { if (!bar.isConnected) return; set({ q: bar.q.value.trim() }); waitFocus('.cerca input'); }, 350); };
   bar.sort.onchange = () => set({ sort: bar.sort.value, dir: ['voto', 'letto', 'anno', 'imdb'].includes(bar.sort.value) ? 'desc' : '' });
   $('#dir', el)?.addEventListener('click', () => set({ dir: p.dir === 'desc' ? '' : 'desc' }));
-  $('#vista', el).onclick = () => switchView(el, render);
+  for (const button of $$('[data-vista]', bar)) button.onclick = () => {
+    const mode = button.dataset.vista;
+    if (mode === layout) return;
+    localStorage.setItem('pinakes-vista-gestione', mode);
+    render();
+    waitFocus(`[data-vista="${mode}"]`);
+  };
   $('#filt', el).onclick = e => { const f = $('#filtri', el); f.hidden = !f.hidden; e.currentTarget.setAttribute('aria-expanded', String(!f.hidden)); };
   const now = () => Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] ?? ''));
   wirePicks(el, { asked: { ...p, desiderata: ask_.desiderata }, now, choose: (k, v) => { set({ [k]: v }); waitFocus(`[data-f=${k}] summary`); } });
@@ -230,7 +244,7 @@ export async function labelDialog({ ids = [], scaffali = false, tessere = false,
   const [shapes, s] = await Promise.all([get('/labels/shapes'), get('/settings')]);
   const mm = n => new Intl.NumberFormat(locale).format(n);
   const items = !scaffali && !tessere, KEEP = 'pinakes-etichette', old = JSON.parse(localStorage.getItem(KEEP) || '{}'), on = k => !old.mostra || old.mostra.includes(k);
-  const SHOW = [['nome', t('Nome della biblioteca')], ['titolo', t('Titolo')], ['sottotitolo', t('Sottotitolo')], ['autore', t('Autore ed editore')], ['codice', t('Codice a barre')], ['dewey', 'Dewey'], ['posizione', t('Posizione')]];
+  const SHOW = [['nome', t('Nome della biblioteca')], ['titolo', t('Titolo')], ['sottotitolo', t('Sottotitolo')], ['autore', t('Autore ed editore')], ['codice', t('Codice a barre')], ['dewey', t('Dewey')], ['posizione', t('Posizione')]];
   const sheets = new Set(shapes.items.filter(x => x.foglio).map(x => x.misura));
   await ask({
     title: tessere ? t('Stampa le tessere') : scaffali ? t('Etichette per gli scaffali') : t('Stampa etichette'), ok: t('Crea il PDF'),
@@ -264,13 +278,13 @@ export async function show(el, m) {
     [t(HOUSE[kind] || 'Editore'), b.editori.length ? join(b.editori.map(e => link('editore', e))) : null], [t('Numero di catalogo'), b.numero_catalogo], [t('Paese'), b.paese], [t('Anno'), b.anno_pubblicazione], [t('Luogo di pubblicazione'), b.luogo_pubblicazione], [t('Edizione'), b.edizione],
     [t('Collana'), b.collana ? h`<a class="link" href="#/serie/${b.collana_id}">${b.collana}</a>${b.numero_serie ? ` · ${b.numero_serie}` : ''}` : null],
     [t('Genere'), b.genere_percorso.length ? b.genere_percorso.map((g, i) => h`${i ? ' › ' : ''}<a class="link" href="#/genere/${g.id}">${g.nome}</a>`) : null, b.genere_percorso.length ? h`<button class="b ico" id="gen" aria-label="${t('Cambia genere')}" title="${t('Cambia genere')}">${icon('matita')}</button>` : h`<button class="link" id="gen">${t('Scegli un genere')}</button>`], [t('Lingua'), b.lingua], [t('Lingua originale'), b.original_languages], [t('Pagine'), b.numero_pagine], [t('Formato'), b.formato], [t('Tipo'), b.tipo_media === 'libro' ? null : kindName(b.tipo_media)], ...special(b),
-    ['ISBN-13', b.isbn13], ['ISBN-10', b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['ISSN', b.issn], ['Dewey', b.classificazione_dewey], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [kind === 'disco' ? t('Musicisti e crediti') : t('Interpreti'), b.interpreti], [t('Età consigliata'), b.classificazione_eta], [t('Codice regione'), b.codice_regione], [t('Sottotitoli'), b.sottotitoli], [t('Dimensioni'), b.dimensioni], [t('Peso (kg)'), b.peso], ...detailRows(b),
+    ['ISBN-13', b.isbn13], ['ISBN-10', b.isbn10], ['EAN', b.ean === b.isbn13 ? null : b.ean], ['ISSN', b.issn], [t('Dewey'), [b.classificazione_dewey, b.dewey_nome].filter(Boolean).join(' · ')], [t('Durata'), b.durata_minuti ? length(b.durata_minuti) : null], [kind === 'disco' ? t('Musicisti e crediti') : kind === 'audiolibro' ? t('Voce narrante') : t('Interpreti'), b.interpreti], [t('Età consigliata'), b.classificazione_eta], [t('Codice regione'), b.codice_regione], [t('Sottotitoli'), b.sottotitoli], [t('Dimensioni'), b.dimensioni], [t('Peso (kg)'), b.peso], ...specificRows(b), ...detailRows(b),
   ].filter(r => r[1] || r[2]);
   const mine = [[t('Copie'), b.is_desiderata ? null : b.copie_totali], [t('Prezzo'), money(b.prezzo)], [t('Valore'), money(b.value)], [t('Acquistato il'), day(b.data_acquisizione)], [t('Provenienza'), b.from_where], [t('Come è arrivato'), b.tipo_acquisizione], [t('Condizioni'), b.condition_lt], [t('Di chi è'), b.proprietario], [t('Copia firmata'), b.firmata ? t('Sì') : null], [t('Dedica'), b.dedica], [t('Prestito'), b.non_prestare ? t('Da non prestare') : null], [t('Pagina pubblica'), b.non_pubblicare ? t('Esclusa') : null], ...own].filter(r => r[1]);
   put(el, h`<div class="scheda"><div>${cover(b, true)}<div class="azioni" style="margin-top:18px"><button class="b" id="cop">${icon('foto')}${b.copertina ? t('Cambia copertina') : t('Aggiungi copertina')}</button></div></div>
     <div><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
       <p class="firme">${kind === 'dvd' && people(b, 'principale').length ? t('Regia') + ': ' : ''}${join(people(b, 'principale').map(a => link('autore', a)))}</p>
-      ${tagLine(b)}${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Più edizioni hanno lo stesso titolo e manca un codice: controlla che quella trovata sia la tua.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
+      ${tagLine(b)}${b.da_ricontrollare ? h`<p class="avviso" id="dubbio">${t('Controlla i dati di questa edizione.')} <button type="button" class="link">${t('È la mia edizione')}</button></p>` : ''}
       <div class="azioni" style="margin-top:22px">${b.is_desiderata ? h`<button class="b p" id="preso">${t('L’ho comprato')}</button>${inside.house.length ? h`<button class="b" id="voglio">${b.desidera ? t('Togli dai miei desideri') : t('Aggiungi ai miei desideri')}</button>` : ''}` : h`<button class="b p" id="presta" ${b.prestate >= b.copie_presenti || b.non_prestare ? h`disabled` : ''} ${b.non_prestare ? h`title="${t('Da non prestare')}"` : ''}>${icon('mano')}${t('Presta')}</button>`}<a class="b" href="#/libro/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button class="b" id="pref" aria-pressed="${String(!!b.preferito)}">${icon('cuore')}${b.preferito ? t('Nei preferiti') : t('Preferito')}</button><button class="b" id="compl">${icon('rete')}${t('Completa i dati')}</button><button class="b" id="confr">${icon('spunta')}${t('Confronta')}</button>${b.is_desiderata ? '' : h`<button class="b" id="etic">${icon('tag')}${t('Etichetta')}</button>`}${inside.house.length ? h`<button class="b" id="vede">${icon('gente')}${t('Chi lo vede')}</button>` : ''}<button class="b d" id="canc">${icon('cestino')}${t('Elimina')}</button></div>
       ${b.is_desiderata ? '' : h`<section class="blocco"><h2>${kind === 'disco' ? t('Il mio ascolto') : kind === 'dvd' ? t('La mia visione') : kind === 'videogioco' || kind === 'gioco' ? t('Le mie partite') : t('La mia lettura')}</h2><div class="griglia">${field('stato_lettura', kind === 'libro' ? t('Lettura') : t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(kind)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${b.stato_lettura === 'in_lettura' && (shows(kind, 'numero_pagine') || kind === 'audiolibro' || b.pagina_corrente) ? h`${field('pagina_corrente', point(b)[0], b.pagina_corrente, { type: 'number', attrs: 'min="0"' })}${unitField(b)}` : ''}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>${howLong(b, diary)}${b.stato_lettura === 'letto' || conto ? h`<div class="azioni" style="margin-top:14px">${b.stato_lettura === 'letto' ? h`<button type="button" class="b" id="immagine">${icon('foto')}${t('Fanne un’immagine')}</button>` : ''}${conto ? h`<button type="button" class="b" id="masto">${icon('rete')}${t('Pubblica su Mastodon')}</button>` : ''}</div>` : ''}
         ${b.review ? h`<br><h3>${t('Recensione')}</h3><p class="testo">${b.review}</p>` : ''}${b.private_comment ? h`<br><h3>${t('Note')}</h3><p class="testo">${b.private_comment}</p>` : ''}</section>`}
@@ -279,14 +293,32 @@ export async function show(el, m) {
       ${copySection(b)}${groupSection(b)}${digitalSection(b)}${attachSection(b)}
       ${sittings(b, diary)}${diarySections(b, diary)}
       ${tracks.length ? h`<section class="blocco"><h2>${t('Tracce')}</h2><ol class="tracce">${tracks.map(track)}</ol></section>` : ''}
-      ${b.descrizione ? h`<section class="blocco"><h2>${t('Descrizione')}</h2><p class="testo">${b.descrizione}</p></section>` : ''}
+      ${b.descrizione || !inside.is ? h`<section class="blocco"><div class="testa"><h2>${t('Descrizione')}</h2>${inside.is ? '' : h`<button type="button" class="b" id="cerca-descrizione">${icon('rete')}${t('Cerca descrizione')}</button>`}</div>${b.descrizione ? h`<p class="testo">${b.descrizione}</p>` : ''}</section>` : ''}
       <section class="blocco"><div class="testa"><h2>${t('Edizione')}</h2><button type="button" class="b" id="copiala">${icon('foglio')}${t('Copia la scheda')}</button></div>${rows.length ? h`<dl>${rows.map(([k, v, more]) => h`<dt>${k}</dt><dd>${v}${more || ''}</dd>`)}</dl>${rows.length === 1 && !rows[0][1] ? h`<p>${t('Nessun dato: aprilo in modifica o completalo dai cataloghi.')}</p>` : ''}` : ''}
         ${b.parole_chiave ? h`<br><div class="chips">${b.parole_chiave.split(',').map(k => k.trim()).filter(Boolean).map(k => h`<a class="chip" href="#/libri?q=${encodeURIComponent(`"${k}"`)}">${k}</a>`)}</div>` : ''}</section>
       ${elsewhere(b, set)}
       ${mine.length ? h`<section class="blocco"><h2>${t('La mia copia')}</h2><dl>${mine.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl></section>` : ''}
       ${loans.length ? h`<section class="blocco"><div class="testa"><h2>${t('Prestiti')}</h2>${inside.is ? '' : h`<button type="button" class="b" id="storico">${icon('file')}${t('Esporta')}</button>`}</div>${loanTable(loans)}</section>` : ''}${b.is_desiderata || b.non_prestare ? '' : h`<section class="blocco" id="attese">${await queue(b)}</section>`}</div></div>`);
   const patch = async (x, msg) => { try { await api('PUT', `/books/${id}`, x); if (msg) toast(msg); render(); if (x.stato_lettura || x.date_read || x.date_started) propose(id, b.stato_lettura); } catch (e) { fail(e); render(); } };
-  $$('[name=stato_lettura],[name=date_started],[name=date_read],[name=pagina_corrente],[name=avanzamento_in]', el).forEach(i => i.onchange = () => { if (i.type === 'date' && !i.validity.valid) return; patch({ [i.name]: i.value }, t('Salvato.')); });
+  $$('[name=stato_lettura],[name=date_started],[name=date_read],[name=pagina_corrente],[name=avanzamento_in]', el).forEach(i => i.onchange = async () => {
+    if (i.type === 'date' && !i.validity.valid) return;
+    if (i.name === 'avanzamento_in' && b.pagina_corrente > 0) {
+      const [unit, total] = point({ ...b, avanzamento_in: i.value });
+      if (!point(b)[1] || !total) {
+        const saved = await ask({
+          title: t('Unità di avanzamento'),
+          body: h`<p>${point(b)[0]} ${count(b.pagina_corrente)}</p><p>${t('Manca il totale per convertire il segnalibro. Inserisci il valore nella nuova unità.')}</p>
+            ${field('pagina_corrente', unit, '', { type: 'number', attrs: `required min="0"${total ? ` max="${+total}"` : ''}` })}`,
+          ready: d => { $('form', d).noValidate = false; },
+          submit: v => api('PUT', `/books/${id}`, { avanzamento_in: i.value, pagina_corrente: v.pagina_corrente }),
+        });
+        if (saved) { toast(t('Segnalibro salvato.')); render(); }
+        else i.value = b.avanzamento_in || 'pagine';
+        return;
+      }
+    }
+    patch({ [i.name]: i.value }, t('Salvato.'));
+  });
   $('#masto', el)?.addEventListener('click', () => tell(b, conto));
   wireStars(el, b.rating, n => patch({ rating: n }));
   $('#posto select', el)?.addEventListener('change', e => { patch({ posizione_id: e.target.value ? +e.target.value : null }, t('Salvato.')); waitFocus('#posto select'); });
@@ -306,6 +338,37 @@ export async function show(el, m) {
   $('#presta', el)?.addEventListener('click', async () => { if (await lendDialog(b)) render(); });
   $('#storico', el)?.addEventListener('click', () => historyDialog({ libro: id }));
   $('#etic', el)?.addEventListener('click', () => labelDialog({ ids: [id] }));
+  $('#cerca-descrizione', el)?.addEventListener('click', async e => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    button.textContent = t('Ricerca in corso…');
+    try {
+      const result = await get(`/books/${id}/description`);
+      if (!el.current()) return;
+      if (!result.descrizione) return toast(t('Nessuna descrizione trovata.'));
+      if (result.alternative.length < 2 && result.descrizione === result.precedente) return toast(t('La descrizione è già aggiornata.'));
+      const changed = await ask({
+        title: t('Descrizione'), ok: t('Salva'),
+        body: h`${field('scelta', t('Fonte'), '0', { options: result.alternative.map((a, i) => [String(i), [a.fonte, a.titolo].filter(Boolean).join(' · ')]) })}
+          <p data-verifica>${t('Verifica che il libro sia quello giusto.')}</p>
+          ${result.precedente ? h`<details><summary>${t('Descrizione attuale')}</summary><p class="testo">${result.precedente}</p></details>` : ''}
+          ${field('descrizione', t('Descrizione'), result.descrizione, { area: 1, attrs: 'rows="10" required' })}`,
+        ready: d => {
+          const select = $('[name=scelta]', d), box = $('textarea', d);
+          let last = 0;
+          $('[data-verifica]', d).hidden = result.sicuro;
+          select.onchange = () => {
+            result.alternative[last].descrizione = box.value;
+            last = +select.value;
+            box.value = result.alternative[last].descrizione;
+            $('[data-verifica]', d).hidden = result.alternative[last].sicuro;
+          };
+        },
+        submit: v => api('PUT', `/books/${id}/description`, { descrizione: v.descrizione, precedente: result.precedente }),
+      });
+      if (changed) { toast(t('Salvato.')); render(); }
+    } catch (x) { toast(x.message, true); } finally { button.disabled = false; put(button, h`${icon('rete')}${t('Cerca descrizione')}`); }
+  });
   $('#compl', el)?.addEventListener('click', async e => {
     const btn = e.currentTarget; btn.disabled = true;
     try { const r = await api('POST', `/books/${id}/enrich?titolo=1`); toast(r.completati.length ? t('Campi completati: {n}', { n: r.completati.length }) + (r.sicuro ? '' : '. ' + t('Controlla che sia la tua edizione.')) : t('I cataloghi non aggiungono nulla di nuovo.')); if (r.avviso) toast(t(r.avviso), true); render(); } catch (x) { fail(x); btn.disabled = false; }
@@ -330,13 +393,25 @@ export async function show(el, m) {
   wireCopies(el, b); wireGroups(el, b); wireLoans(el); wireQueue(el, b); wireDiary(el, b, diary); wireSittings(el, b, diary); wireElsewhere(el, b, render); wireDigital(el, b, render); wireAttachments(el, b, render);
   $('#tag button', el).onclick = async () => { try { if (await tagDialog([id], b.tag)) { toast(t('Salvato.')); render(); } } catch (e) { fail(e); } };
 }
+const coverInputs = () => h`${field('file', t('Immagine dal computer'), '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif"' })}<img class="prova" hidden alt="${t('Anteprima')}">${field('url', t('Oppure indirizzo di un’immagine'), '', { ph: 'https://' })}`;
+function wireCover(el) {
+  const img = $('.prova', el), url = $('[name=url]', el);
+  $('[name=file]', el).addEventListener('change', e => {
+    const file = e.target.files[0];
+    img.hidden = !file;
+    url.disabled = !!file;
+    if (!file) return;
+    const src = URL.createObjectURL(file);
+    img.onload = img.onerror = () => URL.revokeObjectURL(src);
+    img.src = src;
+  });
+}
 function coverDialog(b) {
   return ask({
     title: t('Copertina'), ok: t('Usa questa'),
-    body: h`${field('file', t('Immagine dal computer'), '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif"' })}<img class="prova" hidden alt="${t('Anteprima')}">${field('url', t('Oppure indirizzo di un’immagine'), '', { ph: 'https://' })}${b.copertina ? h`<button type="button" class="link" id="via">${t('Togli la copertina')}</button>` : ''}`,
+    body: h`${coverInputs()}${b.copertina ? h`<button type="button" class="link" id="via">${t('Togli la copertina')}</button>` : ''}`,
     ready: d => {
-      const img = $('.prova', d);
-      $('[name=file]', d).addEventListener('change', e => { URL.revokeObjectURL(img.src); const f = e.target.files[0]; img.hidden = !f; if (f) img.src = URL.createObjectURL(f); });
+      wireCover(d);
       $('#via', d)?.addEventListener('click', async () => { try { await api('DELETE', `/books/${b.id}/cover`); d.close(); render(); } catch (e) { fail(e); } });
     },
     submit: async (v, f) => {
@@ -367,7 +442,7 @@ export async function add(el, _m, q) {
     gioco: [t('Aggiungi un gioco da tavolo'), t('La ricerca per titolo restituisce ideatore, numero di giocatori, durata ed età consigliata.'), t('Titolo del gioco')],
   }[kind];
   put(el, h`<div class="testa"><div><h1>${wish ? t('Aggiungi un desiderio') : X[0]}</h1><p>${X[1]}</p></div><a class="b" href="#/nuovo?${new URLSearchParams({ ...(kind === 'libro' ? {} : { tipo: kind }), ...(wish ? { desiderio: 1 } : {}) })}">${t('Inserisci a mano')}</a></div>
-    ${kind === 'libro' && !wish ? h`<p class="raffica-qui"><a class="link" href="#/aggiungi/raffica">${t('Aggiungi molti libri di seguito')}</a> · <a class="link" href="#/aggiungi/scaffale">${t('Da una foto dello scaffale')}</a> · <a class="link" href="#/aggiungi/file">${t('Aggiungi da file digitali')}</a></p>` : ''}<div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')], ['fumetto', 'fumetto', t('Fumetto')], ['videogioco', 'pad', t('Videogioco')], ['gioco', 'dado', t('Gioco da tavolo')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}${Object.values(TYPES).filter(x => !x.di_serie).map(x => h`<a class="b" href="#/nuovo?${new URLSearchParams({ tipo: x.codice, ...(wish ? { desiderio: 1 } : {}) })}">${icon(x.icona)}${x.nome}</a>`)}</div>
+    ${kind === 'libro' && !wish ? h`<p class="raffica-qui"><a class="link" href="#/aggiungi/raffica">${t('Aggiungi molti libri di seguito')}</a> · <a class="link" href="#/aggiungi/scaffale">${t('Da una foto dello scaffale')}</a> · <a class="link" href="#/aggiungi/file">${t('Aggiungi da file digitali')}</a></p>` : ''}<div class="chips">${[['libro', 'libri', t('Libro')], ['disco', 'disco', t('Disco')], ['dvd', 'film', t('Film')], ['fumetto', 'fumetto', t('Fumetto')], ['videogioco', 'pad', t('Videogioco')], ['gioco', 'dado', t('Gioco da tavolo')]].map(([k, i, l]) => h`<a class="b ${k === kind ? 'p' : ''}" href="${to(k)}" ${k === kind ? h`aria-current="true"` : ''}>${icon(i)}${l}</a>`)}${Object.values(TYPES).filter(x => !x.di_serie || ['audiolibro', 'altro'].includes(x.codice)).map(x => h`<a class="b" href="#/nuovo?${new URLSearchParams({ tipo: x.codice, ...(wish ? { desiderio: 1 } : {}) })}">${icon(x.icona)}${kindName(x.codice)}</a>`)}</div>
     <form class="barra"><label class="cerca">${icon('cerca')}<span class="sr">${X[2]}</span><input name="q" data-primo autocomplete="off" placeholder="${X[2]}"></label>${coded ? scanButton('cerca') : ''}<button class="b p">${t('Cerca')}</button></form>${hint ? h`<p>${t('Con un token gratuito, i dischi si cercano prima su Discogs.')} <a href="#/impostazioni">${t('Aggiungi il token')}</a></p>` : film ? h`<p>${t('Con una chiave gratuita di TMDB la ricerca trova più film e serie, con trama e locandina.')} <a href="#/impostazioni">${t('Aggiungi la chiave')}</a></p>` : noVine ? h`<p>${t('Con una chiave gratuita di Comic Vine la ricerca include i singoli albi, con autori e personaggi.')} <a href="#/impostazioni">${t('Aggiungi la chiave')}</a></p>` : ''}<div id="ris" aria-live="polite"></div>`);
   const f = $('form', el), box = $('#ris', el);
   let run = 0, asking = null;
@@ -397,7 +472,7 @@ export async function add(el, _m, q) {
       $('#ok', box)?.addEventListener('click', async e => {
         if (early(e)) return;
         e.currentTarget.disabled = true;
-        const box_ = $('#subito', box), more = box_ ? Object.fromEntries($$('[name]:not([type=file])', box_).filter(i => i.value).map(i => [i.name, i.value])) : {}, pics = box_ ? [...$('[name=foto]', box_).files] : [];
+        const box_ = $('#subito', box), more = box_ ? Object.fromEntries($$('[name]:not([type=file])', box_).filter(i => i.value).map(i => [i.name, i.value])) : {}, pics = box_ ? [...$('[name=foto]', box_)?.files ?? []] : [];
         last.posizione_id = more.posizione_id || '';
         try { const s = await api('POST', '/books', { ...book, ...more }); await sendPhotos(s.id, pics); toast(t('Aggiunto: {t}', { t: s.titolo }) + (s.avviso ? '. ' + t(s.avviso) : ''), false, [t('Apri'), () => go(`/libro/${s.id}`)]); put(box, ''); f.q.value = ''; f.q.focus(); } catch (x) { fail(x); }
       });
@@ -427,6 +502,8 @@ export async function add(el, _m, q) {
       $$('[data-i]', box).forEach(b => b.onclick = () => { const x = r.items[b.dataset.i]; if (x.rif) return lookup('', x.rif); f.q.value = x.isbn; lookup(x.isbn); });
     } catch (x) { if (me === run) put(box, h`<p class="avviso male">${x.message}</p>`); }
   };
+  const code = q.get('codice');
+  if (code && /^(?:\d{9}[\dX]|\d{12,13})$/.test(code)) f.q.value = code;
 }
 
 // ---- form ------------------------------------------------------------------
@@ -443,25 +520,36 @@ async function editor(el, b) {
   const isNew = !b.id;
   const [genres, shelves, opt, { items: own }] = await Promise.all([get('/genres'), get('/shelves'), get('/options'), get('/fields')]), genre = genreSearch(genres.items);
   const pers = a => h`<div class="persona"><span class="sugg"><input data-nome value="${a.nome}" data-id="${a.id}" data-old="${a.nome}" aria-label="${t('Nome')}" placeholder="${t('Nome e cognome')}"></span><select data-ruolo aria-label="${t('Ruolo')}">${Object.entries(ROLES).map(([k, l]) => h`<option value="${k}" ${k === a.ruolo ? h`selected` : ''}>${t(l)}</option>`)}</select><button type="button" class="b ico" data-via aria-label="${t('Rimuovi')}">${icon('x')}</button></div>`;
-  put(el, h`<div class="testa"><h1>${isNew ? { disco: t('Nuovo disco'), dvd: t('Nuovo film'), fumetto: t('Nuovo fumetto'), videogioco: t('Nuovo videogioco'), gioco: t('Nuovo gioco da tavolo') }[b.tipo_media] || (TYPES[b.tipo_media].di_serie ? '' : t('Nuovo: {t}', { t: kindName(b.tipo_media) })) || t('Nuovo libro') : t('Modifica')}</h1></div><form novalidate>
-    ${b.copertina_url ? h`<fieldset><legend>${t('Copertina')}</legend><div style="width:130px">${cover(b)}</div>${checkbox('usa_cop', t('Salva questa copertina'), true)}</fieldset>` : ''}
+  put(el, h`<div class="testa"><h1>${t('Modifica')}</h1></div><form novalidate>
     <fieldset><legend>${t('Titolo e autori')}</legend><div class="griglia">${field('titolo', t('Titolo'), b.titolo, { cls: 'due', attrs: 'required' + (isNew ? ' data-primo' : '') })}${field('sottotitolo', t('Sottotitolo'), b.sottotitolo, { cls: 'due' })}
       <div class="f due" id="persone"><span>${t('Autori e collaboratori')}</span>${(b.autori?.length ? b.autori : [{ nome: '', ruolo: 'principale' }]).map(pers)}<button type="button" class="b q" id="altra">${icon('piu')}${t('Aggiungi una persona')}</button></div>
-      ${field('tipo_media', t('Tipo'), b.tipo_media, { options: kindOptions() })}${field('ean', t('Codice a barre (EAN)'), b.ean, { scan: 1 })}${field('isbn13', 'ISBN-13', b.isbn13, { cls: 'carta' })}${field('isbn10', 'ISBN-10', b.isbn10, { cls: 'carta' })}</div></fieldset>
+      ${field('tipo_media', t('Tipo'), b.tipo_media, { options: kindOptions() })}${field('ean', t('Codice a barre (EAN)'), b.ean, { scan: 1 })}${field('isbn13', 'ISBN-13', b.isbn13, { cls: 'carta' })}${field('isbn10', 'ISBN-10', b.isbn10, { cls: 'carta' })}</div>
+      <label class="check"><input type="checkbox" id="tutti-campi"> ${t('Mostra anche i campi degli altri tipi')}</label></fieldset>
+    <fieldset><details id="immagine-copertina" ${b.copertina_url ? h`open` : ''}><summary>${t('Copertina')}</summary>
+      ${b.copertina_url || b.copertina ? h`<div style="width:130px">${cover(b)}</div>` : ''}
+      ${b.copertina_url ? checkbox('usa_cop', t('Salva questa copertina'), true) : ''}
+      <div class="griglia">${coverInputs()}</div>
+    </details></fieldset>
     ${classFields(b, genre)}
     <fieldset><legend>${t('Edizione')}</legend><div class="griglia">${field('editore', t('Editore'), (b.editori || []).map(e => e.nome ?? e).join('; '), { sugg: 1, help: t('Più editori: separali con un punto e virgola') })}${field('anno_pubblicazione', t('Anno'), b.anno_pubblicazione, { type: 'number' })}${field('luogo_pubblicazione', t('Luogo di pubblicazione'), b.luogo_pubblicazione, { attrs: 'maxlength="255"' })}${field('edizione', t('Edizione'), b.edizione)}${field('lingua', t('Lingua'), b.lingua, { sugg: 1 })}${field('original_languages', t('Lingua originale'), b.original_languages, { sugg: 1 })}${field('numero_pagine', t('Pagine'), b.numero_pagine, { type: 'number', attrs: 'min="0"', cls: 'carta' })}${field('formato', t('Formato'), b.formato, { sugg: 1 })}${field('issn', 'ISSN', b.issn, { cls: 'carta' })}${field('dimensioni', t('Dimensioni'), b.dimensioni)}</div></fieldset>
-    <fieldset id="film"><legend>${t('Film e audio')}</legend><div class="griglia">${field('numero_catalogo', t('Numero di catalogo'), b.numero_catalogo, { ph: 'SHVL 804' })}${field('paese', t('Paese'), b.paese)}${field('durata_minuti', t('Durata (minuti)'), b.durata_minuti, { type: 'number', attrs: 'min="0"' })}${field('interpreti', t('Interpreti'), b.interpreti)}${field('piattaforma', t('Piattaforma'), b.piattaforma, { ph: 'Nintendo Switch' })}${field('giocatori', t('Giocatori'), b.giocatori, { ph: '2-4' })}${field('arco', t('Arco narrativo'), b.arco)}${field('personaggi', t('Personaggi'), b.personaggi, { cls: 'due', help: t('Separati da virgole') })}${field('sottotitoli', t('Sottotitoli'), b.sottotitoli)}${field('classificazione_eta', t('Età consigliata'), b.classificazione_eta)}${field('codice_regione', t('Codice regione'), b.codice_regione)}${field('tracce', t('Tracce'), b.tracce, { cls: 'due', area: 1, help: t('Una per riga, per esempio: A1. So What (9:25)') })}</div></fieldset>
+    <fieldset id="film"><legend>${t('Film e audio')}</legend><div class="griglia">${field('numero_catalogo', t('Numero di catalogo'), b.numero_catalogo, { ph: 'SHVL 804' })}${field('paese', t('Paese'), b.paese)}${field('durata_minuti', t('Durata (minuti)'), b.durata_minuti, { type: 'number', attrs: 'min="1" max="65535"' })}${field('interpreti', t('Interpreti'), b.interpreti)}${field('piattaforma', t('Piattaforma'), b.piattaforma, { ph: 'Nintendo Switch' })}${field('giocatori', t('Giocatori'), b.giocatori, { ph: '2-4' })}${field('arco', t('Arco narrativo'), b.arco)}${field('personaggi', t('Personaggi'), b.personaggi, { cls: 'due', help: t('Separati da virgole') })}${field('sottotitoli', t('Sottotitoli'), b.sottotitoli)}${field('classificazione_eta', t('Età consigliata'), b.classificazione_eta)}${field('codice_regione', t('Codice regione'), b.codice_regione)}${field('tracce', t('Tracce'), b.tracce, { cls: 'due', area: 1, help: t('Una per riga, per esempio: A1. So What (9:25)') })}</div></fieldset>
+    ${specifics(b)}
     ${numberFields(b)}
     <fieldset><legend>${t('Contenuto')}</legend><div class="griglia">${field('tag', t('I miei tag'), (b.tag || []).map(x => x.nome).join('; '), { sugg: 1, cls: 'due', help: t('Separati da un punto e virgola') })}${field('descrizione', t('Descrizione'), b.descrizione, { cls: 'due', area: 1 })}</div></fieldset>
     ${ownInputs(own, b)}
-    <fieldset><legend>${t('La mia copia')}</legend>${checkbox('is_desiderata', t('Non ce l’ho ancora: è un desiderio'), b.is_desiderata)}<div class="griglia"><div>${field('posizione_id', t('Posizione'), b.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}<button type="button" class="b q" id="npos">${icon('piu')}${t('Nuova posizione')}</button><button type="button" class="b q" id="cons" hidden></button></div>${field('copie_totali', t('Copie'), b.is_desiderata ? 1 : b.copie_totali, { type: 'number', attrs: 'min="1" max="2000"' })}${field('prezzo', t('Prezzo'), b.prezzo, { attrs: 'inputmode="decimal"' })}${field('value', t('Valore'), b.value, { attrs: 'inputmode="decimal"' })}${field('data_acquisizione', t('Acquistato il'), b.data_acquisizione, { type: 'date' })}${field('from_where', t('Provenienza'), b.from_where, { ph: t('Libreria, regalo, mercatino') })}${field('tipo_acquisizione', t('Come è arrivato'), b.tipo_acquisizione, { sugg: 1 })}${isNew ? '' : field('posizione_progressiva', t('Posto sulla mensola'), b.posizione_progressiva, { type: 'number', attrs: 'min="1"' })}${field('condition_lt', t('Condizioni'), b.condition_lt, { sugg: 1 })}${field('proprietario', t('Di chi è'), b.proprietario, { ph: t('Se in casa siete in più') })}${field('dedica', t('Dedica'), b.dedica, { ph: t('Che cosa c’è scritto, e di chi') })}</div>${checkbox('firmata', t('Copia firmata'), b.firmata)}${checkbox('non_prestare', t('Da non prestare'), b.non_prestare)}${checkbox('non_pubblicare', t('Fuori dalla pagina pubblica'), b.non_pubblicare)}${photoField(t('Foto di questa copia'))}</fieldset>
-    <fieldset><legend>${t('Per me')}</legend><div class="griglia">${field('stato_lettura', t('Stato'), b.stato_lettura || 'da_leggere', { options: Object.entries(statesOf(b.tipo_media)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${field('pagina_corrente', t('Dove sono arrivato'), b.pagina_corrente, { type: 'number', attrs: 'min="0"' })}${unitField(b)}${field('rating', t('Voto'), b.rating, { options: [['', t('Nessuno')], ...[...HALVES].reverse().map(n => [n, starry(n)])] })}${field('review', t('Recensione'), b.review, { cls: 'due', area: 1 })}${field('private_comment', t('Note'), b.private_comment, { cls: 'due', area: 1 })}${isNew ? h`${field('appunto', t('Prima nota o citazione'), '', { cls: 'due', area: 1, help: t('Con la data di oggi. Le altre le aggiungi dalla scheda.') })}` : ''}</div></fieldset>
+    <fieldset><legend>${t('La mia copia')}</legend>${checkbox('is_desiderata', t('Non ce l’ho ancora: è un desiderio'), b.is_desiderata)}<div class="griglia"><div>${field('posizione_id', t('Posizione'), b.posizione_id, { options: [['', t('Nessuna')], ...shelves.items.map(s => [s.id, shelf(s)])] })}<button type="button" class="b q" id="npos">${icon('piu')}${t('Nuova posizione')}</button><button type="button" class="b q" id="cons" hidden></button></div>${field('copie_totali', t('Copie'), b.is_desiderata ? 1 : b.copie_totali, { type: 'number', attrs: 'min="1" max="2000"' })}${field('prezzo', t('Prezzo'), b.prezzo, { attrs: 'inputmode="decimal"' })}${field('value', t('Valore'), b.value, { attrs: 'inputmode="decimal"' })}${field('data_acquisizione', t('Acquistato il'), b.data_acquisizione, { type: 'date' })}${field('from_where', t('Provenienza'), b.from_where, { ph: t('Libreria, regalo, mercatino') })}${field('tipo_acquisizione', t('Come è arrivato'), b.tipo_acquisizione, { sugg: 1 })}${field('posizione_progressiva', t('Posto sulla mensola'), b.posizione_progressiva, { type: 'number', attrs: 'min="1"' })}${field('condition_lt', t('Condizioni'), b.condition_lt, { sugg: 1 })}${field('proprietario', t('Di chi è'), b.proprietario, { ph: t('Se in casa siete in più') })}${field('dedica', t('Dedica'), b.dedica, { ph: t('Che cosa c’è scritto, e di chi') })}</div>${checkbox('da_ricontrollare', t('Da ricontrollare'), b.da_ricontrollare)}${checkbox('firmata', t('Copia firmata'), b.firmata)}${checkbox('non_prestare', t('Da non prestare'), b.non_prestare)}${checkbox('non_pubblicare', t('Fuori dalla pagina pubblica'), b.non_pubblicare)}${photoField(t('Foto di questa copia'))}</fieldset>
+    <fieldset><legend>${t('Per me')}</legend>
+      ${checkbox('preferito', t('Preferito'), b.preferito)}
+      ${inside.house.length ? checkbox('desidera', t('Aggiungi ai miei desideri'), !b.is_desiderata || isNew || b.desidera) : ''}
+      <div class="griglia">${field('stato_lettura', t('Stato'), b.stato_lettura || 'da_leggere', { options: Object.entries(statesOf(b.tipo_media)).map(([k, l]) => [k, t(l)]) })}${field('date_started', t('Iniziato il'), b.date_started, { type: 'date' })}${field('date_read', t('Finito il'), b.date_read, { type: 'date' })}${field('pagina_corrente', t('Dove sono arrivato'), b.pagina_corrente, { type: 'number', attrs: 'min="0"' })}${unitField(b)}${field('rating', t('Voto'), b.rating, { options: [['', t('Nessuno')], ...[...HALVES].reverse().map(n => [n, starry(n)])] })}${field('review', t('Recensione'), b.review, { cls: 'due', area: 1 })}${field('private_comment', t('Note'), b.private_comment, { cls: 'due', area: 1 })}${isNew ? h`${field('appunto', t('Prima nota o citazione'), '', { cls: 'due', area: 1, help: t('Con la data di oggi. Le altre le aggiungi dalla scheda.') })}` : ''}</div></fieldset>
     ${detailFields(b)}
     <div class="azioni"><button class="b p">${isNew ? t('Aggiungi alla biblioteca') : t('Salva')}</button><a class="b" href="${isNew ? '#/aggiungi' : `#/libro/${b.id}`}">${t('Annulla')}</a></div></form>`);
   form = $('form', el); changed = false;
+  wireCover(form);
   const F = form.elements;
-  form.addEventListener('input', () => { changed = true; });
-  form.addEventListener('change', () => { changed = true; });
+  const markChanged = e => { if (e.target.id !== 'tutti-campi') changed = true; };
+  form.addEventListener('input', markChanged);
+  form.addEventListener('change', markChanged);
   const wire = r => { const i = $('[data-nome]', r); suggest(i, names('authors'), x => { i.dataset.id = x.id; i.dataset.old = i.value; }); $('[data-via]', r).onclick = () => { r.remove(); changed = true; }; };
   $$('.persona', form).forEach(wire);
   $('#altra', form).onclick = e => { const r = put(document.createElement('div'), pers({ nome: '', ruolo: 'principale' })).firstElementChild; e.currentTarget.before(r); wire(r); film(); $('input', r).focus(); };
@@ -474,17 +562,21 @@ async function editor(el, b) {
   wireClass(form, genres.items, genre);
   const film = () => {
     const k = F.tipo_media.value, name = (n, l) => { $('label', F[n].closest('.f')).textContent = l; };
-    // a field that has something in it is never hidden
-    $$('.carta', form).forEach(x => { x.hidden = !shows(k, $('input', x).name.startsWith('isbn') ? 'isbn' : 'numero_pagine') && !$('input', x).value; });
-    const only = $$('#film .f', form);
-    only.forEach(x => { const i = $('[name]', x); x.hidden = !shows(k, i.name) && !i.value; });
-    // what a film had stays with it when it becomes a book, but a book has no such card
-    $('#film', form).hidden = !only.some(x => shows(k, $('[name]', x).name));
+    if (isNew) $('h1', el).textContent = { libro: t('Nuovo libro'), disco: t('Nuovo disco'), dvd: t('Nuovo film'), fumetto: t('Nuovo fumetto'), videogioco: t('Nuovo videogioco'), gioco: t('Nuovo gioco da tavolo') }[k] || t('Nuovo: {t}', { t: kindName(k) });
+    // Keep imported data and values typed before a change of kind editable.
+    const all = $('#tutti-campi', form).checked;
+    $$('.carta, #film .f', form).forEach(x => {
+      const i = $('[name]', x), key = i.name.startsWith('isbn') ? 'isbn' : i.name;
+      const visible = key === 'issn' ? shows(k, 'isbn') || shows(k, 'numero_pagine') : shows(k, key);
+      x.hidden = !all && !visible && !i.value;
+    });
+    $('#film', form).hidden = !$('#film .f:not([hidden])', form);
     $('#film legend', form).textContent = ['dvd', 'disco', 'audiolibro'].includes(k) ? t('Film e audio') : t('Dettagli');
     ownBox(form, own, k);
     Object.entries(statesOf(k)).forEach(([v, l]) => { $(`option[value=${v}]`, F.stato_lettura).textContent = t(l); });
-    showNumbers(form, k);
-    name('editore', t(HOUSE[k] || 'Editore')); name('interpreti', k === 'disco' ? t('Musicisti e crediti') : t('Interpreti'));
+    showSpecifics(form, k, all);
+    showNumbers(form, k, all);
+    name('editore', t(HOUSE[k] || 'Editore')); name('interpreti', k === 'disco' ? t('Musicisti e crediti') : k === 'audiolibro' ? t('Voce narrante') : t('Interpreti'));
     $$('[data-ruolo] option[value=principale]', form).forEach(o => { o.textContent = t(MAKER[k] ?? 'Autore'); });
   };
   // the shelf set aside for this genre, or where the others like it are
@@ -498,8 +590,12 @@ async function editor(el, b) {
     b.onclick = () => { F.posizione_id.value = s.id; b.hidden = true; changed = true; };
   };
   genre.wire(F.genere); F.genere.addEventListener('change', advise); F.posizione_id.addEventListener('change', advise); advise();
+  $('#tutti-campi', form).addEventListener('change', film);
   F.tipo_media.addEventListener('change', film); film(); suggestCondition(F.condition_lt);
-  const wish = () => { F.copie_totali.disabled = F.is_desiderata.checked; };
+  const wish = () => {
+    F.copie_totali.disabled = F.is_desiderata.checked;
+    if (F.desidera) F.desidera.closest('label').hidden = !F.is_desiderata.checked;
+  };
   F.is_desiderata.addEventListener('change', wish); wish();
   $('#npos', form).onclick = async () => { const s = await shelfDialog(); if (s) { F.posizione_id.append(new Option(shelf(s), s.id, true, true)); changed = true; } };
   // Enter after a name or a publisher ends the name, not the book
@@ -507,24 +603,38 @@ async function editor(el, b) {
   form.onsubmit = async e => {
     e.preventDefault();
     const v = values(form), btn = $('button.p', form);
-    const pics = [...F.foto.files], first = (v.appunto || '').trim();
-    v.identificatori = takeNumbers(v, b); v.extra = takeDetails(v);
+    const pics = [...F.foto?.files ?? []], first = (v.appunto || '').trim();
+    if (!v.is_desiderata) delete v.desidera;
+    // The API derives the matching ISBN. Don't submit the old edition's other code.
+    if (b.isbn13 && b.isbn10 && v.isbn13 && v.isbn10) {
+      if (v.isbn13 !== b.isbn13 && v.isbn10 === b.isbn10) delete v.isbn10;
+      else if (v.isbn10 !== b.isbn10 && v.isbn13 === b.isbn13) delete v.isbn13;
+    }
+    v.identificatori = takeNumbers(v, b); v.extra = takeDetails(v, b);
     v.campi = ownValues(v, own); v.tag = v.tag.split(';').map(s => s.trim()).filter(Boolean);
     // another shelf gives its own place, unless one was written here too
     if (v.posizione_id !== String(b.posizione_id ?? '') && v.posizione_progressiva === String(b.posizione_progressiva ?? '')) delete v.posizione_progressiva;
     delete v.editore; delete v.usa_cop; delete v.foto; delete v.appunto;
     v.autori = $$('.persona', form).map(r => { const i = $('[data-nome]', r), ruolo = $('[data-ruolo]', r).value; return i.dataset.id && i.value === i.dataset.old ? { id: +i.dataset.id, ruolo } : { nome: i.value, ruolo }; }).filter(a => a.id || a.nome.trim());
     v.editori = F.editore.value.split(';').map(s => s.trim()).filter(Boolean);
-    if (b.copertina_url && F.usa_cop.checked) v.copertina_url = b.copertina_url;
+    const image = F.file.files[0], url = F.url.value.trim() || (F.usa_cop?.checked && b.copertina_url);
+    delete v.file; delete v.url;
+    if (!image && url) v.copertina_url = url;
     btn.disabled = true;
     try {
       v.genere_id = genre.id(v.genere); delete v.genere;
       const s = await api(isNew ? 'POST' : 'PUT', isNew ? '/books' : `/books/${b.id}`, v);
       changed = false; toast(s.avviso ? t(s.avviso) : t('Salvato.'));
       // the item is safe: what comes after is said, never asked for again
+      if (image) await upload(`/books/${s.id}/cover`, image).catch(fail);
       if (first) await api('POST', `/books/${s.id}/notes`, { testo: first }).catch(fail);
       await sendPhotos(s.id, pics);
-      go(`/libro/${s.id}`);
+      const path = `/libro/${s.id}`;
+      go(path);
+      // A slow catalogue must never keep a saved form open or redirect a reader.
+      afterSave(s.id).then(filled => {
+        if (filled && location.hash === '#' + path && !$('dialog[open]')) return render();
+      }).catch(fail);
       propose(s.id, isNew ? 'da_leggere' : b.stato_lettura);
     } catch (x) {
       btn.disabled = false; showError(form, x);

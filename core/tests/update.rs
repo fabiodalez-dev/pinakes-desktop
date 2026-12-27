@@ -226,7 +226,7 @@ fn a_library_of_0_4_0_has_the_kinds_and_the_roles_of_today() {
 }
 #[test]
 fn a_backup_of_every_version_is_restored() {
-    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db", "library-0.4.1.db"].iter().enumerate() {
+    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db", "library-0.4.1.db", "library-0.5.0.db", "library-schema-8.db"].iter().enumerate() {
         let f = fixtures().join(old);
         let v: i64 = Connection::open_with_flags(&f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, n as i64 + 1, "one library for each version of the file");
@@ -237,7 +237,7 @@ fn a_backup_of_every_version_is_restored() {
         let (s, x) = l.send("/api/restore", &z.finish().unwrap().into_inner());
         assert_eq!(s, 200, "{old}: {x}");
         assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")), "{old}");
-        if n == 5 { assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
+        if n == 7 { assert_eq!(l.get("/api/series/1")["indice_volumi"], "2 Secondo"); assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
     }
 }
 
@@ -248,7 +248,9 @@ fn a_library_of_0_4_1_keeps_how_to_reach_its_publishers() {
     let (was, is) = (all(&f), all(&l.1.join("biblioteca.db")));
     assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")));
     assert!(was["editori"].iter().any(|e| e["indirizzo"].contains("Biancamano")));
-    assert_eq!(was["editori"], is["editori"]);
+    let mut expected = was["editori"].clone();
+    for row in &mut expected { row.insert("logo".into(), "Null".into()); }
+    assert_eq!(expected, is["editori"]);
     // an author of before says nothing of where the text comes from, and has no portrait
     assert!(is["autori"].iter().all(|a| ["wikidata", "biografia_fonte", "ritratto"].iter().all(|k| a[*k] == "Null")));
     // the places and the people are made into what they are today from here too

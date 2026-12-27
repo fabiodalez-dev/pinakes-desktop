@@ -58,7 +58,21 @@ fn all(at: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 fn bring(l: &Lib, at: &Path, with: &str) -> Value {
     let s = l.post("/api/import/calibre/look", json!({ "cartella": at }));
     let cols: Vec<Value> = s["colonne"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
-    l.post("/api/import/calibre", json!({ "cartella": at, "arrivo": s["arrivo"], "file": with, "colonne": cols }))
+    // Follow the same cursor as the importer, even on a slow disk.
+    let mut total = json!({ "da": 0, "errori": [] });
+    loop {
+        let page = l.post("/api/import/calibre", json!({ "cartella": at, "arrivo": s["arrivo"], "file": with, "colonne": cols, "da": total["da"] }));
+        for key in ["nuovi", "completati", "uguali", "file"] {
+            total[key] = json!(total[key].as_u64().unwrap_or(0) + page[key].as_u64().unwrap());
+        }
+        total["errori"].as_array_mut().unwrap().extend_from_slice(page["errori"].as_array().unwrap());
+        if page["finito"] == true {
+            total["finito"] = page["finito"].clone();
+            return total;
+        }
+        assert!(page["da"].as_i64().unwrap() > total["da"].as_i64().unwrap(), "{page}");
+        total["da"] = page["da"].clone();
+    }
 }
 fn called(l: &Lib, title: &str) -> Value { let v = l.get("/api/books?per=100"); let i = v["items"].as_array().unwrap().iter().find(|b| b["titolo"] == title).unwrap()["id"].clone(); l.get(&format!("/api/books/{i}")) }
 

@@ -278,7 +278,7 @@ fn a_path_from_another_library_waits_for_who_sits_here() {
 
 /// Where the central directory of a small archive says that `name` begins, and how long it says it is.
 fn entry(z: &[u8], name: &str) -> (usize, usize) {
-    let at = (0..z.len()).filter(|i| z[*i..].starts_with(b"PK\x01\x02") && z[*i + 46..].starts_with(name.as_bytes())).next_back().unwrap();
+    let at = (0..z.len()).rfind(|i| z[*i..].starts_with(b"PK\x01\x02") && z[*i + 46..].starts_with(name.as_bytes())).unwrap();
     (at + 42, at + 20)
 }
 #[test]

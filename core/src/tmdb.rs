@@ -20,7 +20,7 @@ fn ask(web: &dyn Fetch, path: &str, key: &str) -> Result<Option<Value>, String> 
 }
 /// Language and country of the answers, from the language of the interface.
 fn tongue(l: &str) -> (&'static str, &'static str) {
-    match l { "en" => ("en-US", "US"), "fr" => ("fr-FR", "FR"), "de" => ("de-DE", "DE"), "da" => ("da-DK", "DK"), "es" => ("es-ES", "ES"), "ca" => ("ca-ES", "ES"), _ => ("it-IT", "IT") }
+    match l { "en" => ("en-US", "US"), "fr" => ("fr-FR", "FR"), "de" => ("de-DE", "DE"), "da" => ("da-DK", "DK"), "es" => ("es-ES", "ES"), "ca" => ("ca-ES", "ES"), "ar" => ("ar-SA", "SA"), "zh" => ("zh-CN", "CN"), _ => ("it-IT", "IT") }
 }
 
 pub fn state(web: &dyn Fetch, key: &str) -> &'static str {
@@ -55,6 +55,7 @@ pub fn one(web: &dyn Fetch, which: &str, l: &str, key: &str) -> Result<Option<Bo
     let mut b = Book::new();
     put(&mut b, "titolo", s(if film { &d["title"] } else { &d["name"] }));
     if !b.contains_key("titolo") { return Ok(None); }
+    crate::metadata::tmdb(&mut b,&d,film);
     for n in makers(&d) { person(&mut b, &n, "principale"); }
     put(&mut b, "interpreti", list(&d["credits"]["cast"]).map(|p| s(&p["name"])).filter(|n| !n.is_empty()).take(12).collect::<Vec<_>>().join(", "));
     let house = list(&d["networks"]).chain(list(&d["production_companies"])).map(|c| s(&c["name"])).find(|n| !n.is_empty());

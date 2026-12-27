@@ -1,11 +1,13 @@
 // Changes one looks at before they are made: what the catalogues say of an item, and a text put in place of another.
 import { $, $$, api, ask, checkbox, count, coverUrl, field, get, h, locale, MEDIA, put, remoteCover, ROLES, t } from './lib.js';
+import { detailNames } from './classify.js';
+import { names } from './special.js';
 import { siteName } from './services.js';
 
-const label = k => ({
+const label = k => k.startsWith('extra.') ? ({ ...detailNames(), ...names() })[k.slice(6)] || k.slice(6) : ({
   titolo: t('Titolo'), sottotitolo: t('Sottotitolo'), autori: t('Autori'), editori: t('Editore'), anno_pubblicazione: t('Anno'), collana: t('Collana'), numero_serie: t('Numero nella collana'), edizione: t('Edizione'),
   luogo_pubblicazione: t('Luogo di pubblicazione'), lingua: t('Lingua'), original_languages: t('Lingua originale'), numero_pagine: t('Pagine'), formato: t('Formato'), tipo_media: t('Tipo'), durata_minuti: t('Durata'), numero_catalogo: t('Numero di catalogo'),
-  paese: t('Paese'), isbn13: 'ISBN-13', isbn10: 'ISBN-10', ean: 'EAN', classificazione_dewey: 'Dewey', classificazione_eta: t('Età consigliata'), prezzo: t('Prezzo'), parole_chiave: t('Parole chiave'), interpreti: t('Interpreti'), tracce: t('Tracce'),
+  paese: t('Paese'), isbn13: 'ISBN-13', isbn10: 'ISBN-10', ean: 'EAN', classificazione_dewey: t('Dewey'), classificazione_eta: t('Età consigliata'), prezzo: t('Prezzo'), parole_chiave: t('Parole chiave'), interpreti: t('Interpreti'), tracce: t('Tracce'),
   descrizione: t('Descrizione'), identificatori: t('Su altri siti'), copertina_url: t('Copertina'), sottotitoli: t('Sottotitoli'), dimensioni: t('Dimensioni'), from_where: t('Provenienza'), condition_lt: t('Condizioni'), proprietario: t('Di chi è'),
   biografia: t('Biografia'), data_nascita: t('Nascita'), data_morte: t('Morte'), nazionalita: t('Nazionalità'), sito_web: t('Sito web'), ritratto_url: t('Ritratto'), dedica: t('Dedica'), review: t('Recensione'), private_comment: t('Note'),
   personaggi: t('Personaggi'), arco: t('Arco narrativo'), piattaforma: t('Piattaforma'), giocatori: t('Giocatori'),
@@ -37,9 +39,17 @@ export async function compareDialog(b) {
   const r = await get(`/books/${b.id}/compare`);
   if (!r.campi.length) return false;
   return pickFields({
-    title: t('Confronta con i cataloghi'), there: t('Nei cataloghi'), campi: r.campi, now: k => k === 'copertina_url' ? coverUrl(b) : null,
+    title: t('Confronta con i cataloghi'), there: t('Nei cataloghi'),
+    campi: r.campi.flatMap(c => c.campo === 'extra' ? Object.entries(c.trovato).map(([k, v]) => ({ campo: 'extra.' + k, ora: c.ora[k], trovato: v })) : [c]), now: k => k === 'copertina_url' ? coverUrl(b) : null,
     intro: h`<p>${t('Fonti')}: ${r.fonti.map(f => f === 'Fonte personale' ? t('Fonte personale') : f).join(', ')}. ${r.sicuro ? '' : t('Controlla che sia la tua edizione.')}</p>`,
-    submit: async set => ({ ...await api('PUT', `/books/${b.id}`, set), presi: Object.keys(set).length }),
+    submit: async set => {
+      const presi = Object.keys(set).length;
+      for (const k of Object.keys(set).filter(k => k.startsWith('extra.'))) {
+        (set.extra ??= {})[k.slice(6)] = set[k];
+        delete set[k];
+      }
+      return { ...await api('PUT', `/books/${b.id}`, set), presi };
+    },
   });
 }
 

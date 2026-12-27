@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "用于扫描图书条形码。图像仅在本机处理，不会保存。";
+"NSLocalNetworkUsageDescription" = "启用后，可在家中的手机和平板电脑上浏览你的藏书。";

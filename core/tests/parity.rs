@@ -366,3 +366,43 @@ fn a_copy_at_home_is_ready_for_who_asks() {
     l.post("/api/loans", json!({ "libro_id": b, "persona_id": v["persona_id"] }));
     assert_eq!(len(&l.get("/api/bookings")["items"]), 0);
 }
+
+#[test]
+fn the_reference_index_can_identify_gaps_without_claiming_an_unknown_total() {
+    let l = lib();
+    volume(&l, "Indice", "1", json!({}));
+    volume(&l, "Indice", "3", json!({}));
+    let path = format!("/api/series/{}", series(&l, "Indice"));
+    let inside = format!("{path}/inside");
+    let estimated = l.get(&inside);
+    assert_eq!(estimated["mancano"], json!([2]));
+    assert_eq!(estimated["stima"], true);
+    assert!(estimated["numeri"].is_null());
+    let index = "1 Alba\n2 La notte\n3 Giorno\n-4\n5 Sera";
+    l.put(&path, json!({ "indice_volumi": index, "volumi": 5 }));
+    assert_eq!(l.no("PUT", &path, json!({ "indice_volumi": "2 primo\n2 secondo" })).0, 422);
+    assert_eq!(l.no("PUT", &path, json!({ "volumi": 4 })).0, 422);
+    let known = l.get(&inside);
+    assert_eq!(known["numeri"], 4);
+    assert_eq!(known["stima"], false);
+    assert_eq!(known["mancano"], json!([2,5]));
+    assert_eq!(known["titoli_mancanti"]["2"], "La notte");
+    let wishes = l.post(&format!("{path}/wishes"), json!({ "numeri": [2,2,4,5] }));
+    assert_eq!(len(&wishes["ids"]), 2);
+    assert_eq!(l.get(&format!("/api/books/{}", wishes["ids"][0]))["titolo"], "La notte");
+    assert_eq!(l.get(&inside)["desiderati"], json!([2,5]));
+}
+
+#[test]
+fn a_decimal_number_is_a_special_and_large_gaps_are_not_lost() {
+    let l = lib();
+    volume(&l, "Voci", "2.5", json!({}));
+    volume(&l, "Voci", "3–4", json!({}));
+    let path = format!("/api/series/{}", series(&l, "Voci"));
+    l.put(&path, json!({ "volumi": 250, "indice_volumi": "-1\n250 Fine" }));
+    let v = l.get(&format!("{path}/inside"));
+    assert_eq!(v["mancano"][0], 2);
+    assert_eq!(v["presenti"], 2);
+    assert_eq!(v["mancano"].as_array().unwrap().last().unwrap(), 250);
+    assert_eq!(v["titoli_mancanti"]["250"], "Fine");
+}

@@ -222,6 +222,8 @@ fn what_stays_on_this_computer_does_not_pass_to_another_person_with_the_same_num
     gives(&l, carla, "carla");
     let dir = l.1.clone();
     l.0.db().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    // Rescue runs at startup, before SQLite opens the library. Windows locks open files.
+    *l.0.db() = rusqlite::Connection::open_in_memory().unwrap();
     pinakes_core::copies::rescue(&dir).unwrap();
     let c = pinakes_core::db::open(&dir.join("biblioteca.db")).unwrap();
     assert_eq!(c.query_row("SELECT nome FROM lettori", [], |r| r.get::<_, String>(0)).unwrap(), "Ada");
@@ -243,4 +245,75 @@ fn what_was_kept_by_number_goes_to_its_person() {
     drop(c);
     l.del(&format!("/api/readers/{ada}"));
     assert_eq!(l.0.db().query_row("SELECT count(*) FROM impostazioni WHERE instr(chiave, '@') > 0", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn the_queue_the_quotes_and_the_saved_searches_belong_to_one_reader() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Mare" }));
+    let b = l.book(json!({ "titolo": "Montagna" }));
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    l.post(&format!("/api/books/{a}/notes"), json!({ "testo": "All’alba", "citazione": 1 }));
+    l.post(&format!("/api/books/{b}/notes"), json!({ "testo": "Diario privato" }));
+    l.put("/api/browse", json!({ "action": "save", "name": "Casa", "query": "q=mare" }));
+    for id in [a, b, b] { l.put("/api/browse", json!({ "action": "add", "id": id })); }
+    let mine = l.put("/api/browse", json!({ "action": "up", "id": b }));
+    assert_eq!(mine["queue"].as_array().unwrap().len(), 2);
+    assert_eq!(mine["queue"][0]["id"], b);
+    assert_eq!(l.get("/api/browse/quotes")["items"].as_array().unwrap().len(), 1);
+    sits(&l, Some(anna));
+    for field in ["queue", "views"] { assert_eq!(l.get("/api/browse")[field], json!([])); }
+    assert_eq!(l.get("/api/browse/quotes")["items"], json!([]));
+    l.put("/api/browse", json!({ "action": "add", "id": b }));
+    l.put(&format!("/api/books/{b}"), json!({ "stato_lettura": "in_lettura" }));
+    assert_eq!(l.get("/api/browse")["queue"], json!([]));
+    sits(&l, None);
+    assert_eq!(l.get("/api/browse")["queue"], mine["queue"]);
+    assert_eq!(l.get("/api/browse/quotes?q=alba")["items"][0]["libro_id"], a);
+    assert_eq!(l.put("/api/browse", json!({ "action": "forget", "name": "Casa" }))["views"], json!([]));
+}
+
+#[test]
+fn pending_scans_are_local_deduplicated_and_per_reader() {
+    let l = lib();
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    let path = "/api/scan/queue";
+    let saved = l.put(path, json!({ "action": "add", "codes": ["0-306-40615-2", "9780306406157", "9788807900389"] }));
+    assert_eq!(saved["items"], json!(["9780306406157", "9788807900389"]));
+    sits(&l, Some(anna));
+    assert_eq!(l.get(path)["items"], json!([]));
+    sits(&l, None);
+    assert_eq!(l.get(path), saved);
+    assert_eq!(l.put(path, json!({ "action": "remove", "codes": ["0306406152"] }))["items"], json!(["9788807900389"]));
+    assert_eq!(l.get("/api/books")["total"], 0);
+}
+
+#[test]
+fn discovery_and_pauses_follow_the_reader_and_the_current_reading() {
+    let l = lib();
+    let anna = person(&l, json!({ "nome": "Anna" }));
+    l.book(json!({ "titolo": "Un altro" }));
+    l.book(json!({ "titolo": "Prima", "collana": "Una storia", "numero_serie": "1", "stato_lettura": "letto" }));
+    let b = l.book(json!({ "titolo": "Dopo", "collana": "Una storia", "numero_serie": "2" }));
+    let route = "/api/browse/discover";
+    let action = |name| l.put("/api/browse", json!({ "action": name, "id": b }));
+    assert_eq!(l.get(route)["items"][0]["id"], b);
+    action("hide");
+    assert_eq!(l.get(route)["hidden"][0]["id"], b);
+    sits(&l, Some(anna));
+    assert_eq!(l.get(route)["hidden"], json!([]));
+    sits(&l, None);
+    action("show");
+    action("add");
+    let path = format!("/api/books/{b}");
+    l.put(&path, json!({ "stato_lettura": "in_lettura", "pagina_corrente": 19 }));
+    assert_eq!(action("pause")["paused"][0]["id"], b);
+    assert_eq!(action("resume")["paused"], json!([]));
+    assert_eq!(l.get(&path)["pagina_corrente"], 19);
+    action("pause");
+    l.put(&path, json!({ "stato_lettura": "letto" }));
+    l.put(&path, json!({ "stato_lettura": "in_lettura" }));
+    assert_eq!(l.get("/api/browse")["paused"], json!([]));
+    l.put(&path, json!({ "stato_lettura": "da_leggere" }));
+    assert_eq!(l.get("/api/browse")["queue"], json!([]));
 }

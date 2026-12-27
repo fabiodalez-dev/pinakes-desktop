@@ -1,20 +1,69 @@
 // Collections made by hand and series: to look at in the one area, to put in order in the other.
-import { $, $$, api, ask, by, checkbox, count, cover, fail, field, get, h, icon, mini, names, put, rating, state, suggest, sure, t, toast, values } from './lib.js';
+import { $, $$, api, ask, by, checkbox, count, cover, fail, field, get, h, icon, locale, mini, names, put, rating, state, suggest, sure, t, toast, values } from './lib.js';
 import { go, render } from './app.js';
+import { batchButton, onlineInfo, wireBatch, wireIndex } from './series-index.js';
 import { arrows, sortable } from './rest.js';
 
 export const SERIES = { collana: 'Collana', serie: 'Serie', universo: 'Universo', ciclo: 'Ciclo', stagione: 'Stagione', spin_off: 'Spin-off', arco: 'Arco narrativo', opera: 'Opera in più volumi', altro: 'Altro' };
 const front = () => location.hash.startsWith('#/catalogo/'), at = () => front() ? '#/catalogo' : '#';
 /** Up to four covers, one behind the other: the face of a group. */
 const faces = l => h`<span class="mazzo" aria-hidden="true">${l.length ? l.map(b => cover({ ...b, autori: [] })) : h`<i></i>`}</span>`;
-const card = (x, to, more) => h`<li class="gruppo"><a href="${to}">${faces(x.facce)}<b>${x.nome}</b><span>${more}</span></a></li>`;
+// Only the management area uses the overlapping stack. In the catalogue every cover is whole.
+const display = x => h`<span class="ripiano tinta${x.id % 5}" aria-hidden="true">
+  ${x.facce?.length ? x.facce.map(b => cover(b)) : icon('libri')}
+</span>`;
+const card = (x, to, more) => front() ? h`<li class="gruppo vetrina"><a href="${to}">
+  ${display(x)}<span class="dati-gruppo"><b>${x.nome}</b><span>${more}</span>${x.nota ? h`<span class="nota-gruppo">${x.nota}</span>` : ''}</span>${icon('giu')}
+</a></li>` : h`<li class="gruppo"><a href="${to}">${faces(x.facce)}<b>${x.nome}</b><span>${more}</span></a></li>`;
 const inside = x => [x.tipo && x.tipo !== 'collana' ? t(SERIES[x.tipo]) : '', x.libri === 1 ? t('1 elemento') : t('{n} elementi', { n: count(x.libri) })].filter(Boolean).join(', ');
 
-export async function groups(el) {
-  const [{ items }, { items: series }] = await Promise.all([get('/collections'), get('/series/tree')]), look = front();
-  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Raccolte')}</h1><p>${t('Elenchi personali, nell’ordine scelto, e collane con il loro contenuto.')}</p></div>${look ? '' : h`<div class="azioni">${items.length > 1 ? h`<button type="button" class="b" id="riordina">${t('Riordina')}</button>` : ''}<button type="button" class="b p" id="n">${icon('piu')}${t('Nuova raccolta')}</button></div>`}</div>
+const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Keep the filters in the address, so Back restores the list without a request per keystroke.
+function localFilters(bar, draw) {
+  const update = () => {
+    const params = Object.fromEntries(Object.entries(values(bar)).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+    const query = new URLSearchParams(params).toString();
+    history.replaceState(history.state, '', location.hash.split('?')[0] + (query ? '?' + query : ''));
+    draw();
+  };
+  bar.oninput = update;
+  bar.onsubmit = e => e.preventDefault();
+  draw();
+}
+
+async function collections(el, q) {
+  const { items } = await get('/collections');
+  put(el, h`<div class="corpo indice-consulta raccolte">
+    <div class="testa"><div><h1>${t('Raccolte')}</h1><p role="status"></p></div></div>
+    <form class="barra" role="search" aria-label="${t('Raccolte')}">
+      <label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${q.get('q')}" placeholder="${t('Nome o nota della raccolta')}"></label>
+      <label><span class="sr">${t('Ordina per')}</span><select name="sort">
+        <option value="">${t('Ordine della raccolta')}</option>
+        <option value="nome">${t('Nome')}</option><option value="libri">${t('Più presenti')}</option>
+      </select></label>
+    </form>
+    <div id="esito"></div>
+    <a class="altre-serie" href="#/catalogo/collane">${t('Collane e serie')} ${icon('giu')}</a>
+  </div>`);
+  const bar = $('.barra', el);
+  if (['libri', 'nome'].includes(q.get('sort'))) bar.sort.value = q.get('sort');
+  localFilters(bar, () => {
+    const term = plain(bar.q.value.trim());
+    const list = items.filter(x => plain([x.nome, x.nota].join(' ')).includes(term));
+    if (bar.sort.value === 'nome') list.sort((a, b) => a.nome.localeCompare(b.nome, locale));
+    if (bar.sort.value === 'libri') list.sort((a, b) => b.libri - a.libri);
+    $('[role=status]', el).textContent = t('Risultati: {n}', { n: count(list.length) });
+    put($('#esito', el), list.length ? h`<ul class="gruppi">${list.map(x => card(x, `#/catalogo/raccolta/${x.id}`, inside(x)))}</ul>`
+      : h`<div class="vuoto"><h2>${items.length ? t('Nessun risultato') : t('Nessuna raccolta')}</h2></div>`);
+  });
+}
+
+export async function groups(el, _m, q) {
+  if (front()) return collections(el, q);
+  const [{ items }, { items: series }] = await Promise.all([get('/collections'), get('/series/tree')]);
+  put(el, h`<div><div class="testa"><div><h1>${t('Raccolte')}</h1><p>${t('Elenchi personali, nell’ordine scelto, e collane con il loro contenuto.')}</p></div><div class="azioni">${items.length > 1 ? h`<button type="button" class="b" id="riordina">${t('Riordina')}</button>` : ''}<button type="button" class="b p" id="n">${icon('piu')}${t('Nuova raccolta')}</button></div></div>
     ${items.length ? h`<ul class="gruppi">${items.map(x => card(x, `${at()}/raccolta/${x.id}`, inside(x)))}</ul>` : h`<div class="vuoto"><h2>${t('Nessuna raccolta')}</h2><p>${t('Raggruppa titoli a scelta: libri per l’estate, film da rivedere, regali ricevuti.')}</p></div>`}
-    <section class="sez"><div class="testa"><h2>${t('Collane e serie')}</h2>${look ? '' : h`<button type="button" class="b" id="ns">${icon('piu')}${t('Nuova collana')}</button>`}</div>
+    <section class="sez"><div class="testa"><h2>${t('Collane e serie')}</h2><button type="button" class="b" id="ns">${icon('piu')}${t('Nuova collana')}</button></div>
     ${series.length ? h`<ul class="gruppi">${series.map(x => card(x, `${at()}/serie/${x.id}`, inside(x)))}</ul>` : h`<p>${t('Nessuna collana. Una collana si crea anche indicandola nella scheda di un libro.')}</p>`}</section></div>`);
   $('#n', el)?.addEventListener('click', async () => { const r = await groupDialog(); if (r) go(`/raccolta/${r.id}`); });
   $('#ns', el)?.addEventListener('click', async () => { const r = await seriesDialog(); if (r) go(`/serie/${r.id}`); });
@@ -22,23 +71,24 @@ export async function groups(el) {
 }
 /** How much of a series is at home and how much of it is read: the numbers it has, when they are known, or else its items. */
 const meter = (max, n, words) => max ? h`<span class="misura"><progress max="${max}" value="${n}" aria-hidden="true"></progress><small>${words}</small></span>` : '';
-const progress = x => h`${x.numeri ? meter(x.numeri, x.presenti, t('{n} su {m} in casa', { n: count(x.presenti), m: count(x.numeri) })) : ''}${meter(x.in_casa, x.finiti, t('{n} su {m} finiti', { n: count(x.finiti), m: count(x.in_casa) }))}`;
+const progress = x => h`${x.stima_fino_a ? h`<small>${t('{n} su {m} in casa', { n: count(x.numeri_stimati - x.mancano_n), m: count(x.numeri_stimati) })} · ${t('Stima')}</small>` : ''}${x.numeri ? meter(x.numeri, x.presenti, t('{n} su {m} in casa', { n: count(x.presenti), m: count(x.numeri) })) : ''}${meter(x.in_casa, x.finiti, t('{n} su {m} finiti', { n: count(x.finiti), m: count(x.in_casa) }))}`;
 /** Where a series stands among the others: its group and its cycle. */
 const world = x => [x.gruppo, x.ciclo && x.ordine_ciclo != null ? `${x.ordine_ciclo}. ${x.ciclo}` : x.ciclo].filter(Boolean).join(' · ');
-const HOW = { incomplete: [() => t('Con volumi mancanti'), x => x.mancano_n > 0], complete: [() => t('Senza mancanze'), x => x.numeri && !x.mancano_n], leggere: [() => t('Con volumi da finire'), x => x.finiti < x.in_casa], finite: [() => t('Finite'), x => x.in_casa && x.finiti === x.in_casa], concluse: [() => t('Concluse dall’editore'), x => x.conclusa], corso: [() => t('In corso di pubblicazione'), x => !x.conclusa] };
+const HOW = { incomplete: [() => t('Con volumi mancanti'), x => x.mancano_n > 0], complete: [() => t('Senza mancanze'), x => x.numeri && !x.parziale && !x.mancano_n], leggere: [() => t('Con volumi da finire'), x => x.finiti < x.in_casa], finite: [() => t('Finite'), x => x.in_casa && x.finiti === x.in_casa], concluse: [() => t('Concluse dall’editore'), x => x.conclusa], corso: [() => t('In corso di pubblicazione'), x => !x.conclusa] };
 /** The series: what each one is, how many of its volumes are at home and how many are missing. */
 export async function seriesList(el, _m, q) {
   const { items } = await get('/series/tree', { tutte: 1 }), look = front(), kinds = [...new Set(items.map(x => x.tipo))], worlds = [...new Set(items.map(x => x.gruppo).filter(Boolean))].sort((a, b) => a.localeCompare(b)), p = Object.fromEntries(['q', 'tipo', 'gruppo', 'stato', 'sort'].map(k => [k, q.get(k) || '']));
-  const have = x => [inside(x), x.volumi ? t('su {n} volumi', { n: count(x.volumi) }) : ''].filter(Boolean).join(', '), gap = x => x.mancano_n ? h`<br>${x.mancano_n === 1 ? t('ne manca 1') : t('ne mancano {n}', { n: count(x.mancano_n) })}` : '';
+  const have = x => look ? t(SERIES[x.tipo] ?? 'Collana') : [inside(x), x.volumi ? t('su {n} volumi', { n: count(x.volumi) }) : ''].filter(Boolean).join(', '), gap = x => x.mancano_n ? h`${look ? ' · ' : h`<br>`}${x.mancano_n === 1 ? t('ne manca 1') : t('ne mancano {n}', { n: count(x.mancano_n) })}` : '';
   const pick = (name, label, all, l) => h`<label><span class="sr">${label}</span><select name="${name}">${all ? h`<option value="">${all}</option>` : ''}${l.map(([k, n]) => h`<option value="${k}" ${k === p[name] ? h`selected` : ''}>${n}</option>`)}</select></label>`;
-  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t('Collane')}</h1><p>${t('Serie, cicli, universi e opere in più volumi, con i numeri che ti mancano.')}</p></div>${look ? '' : h`<div class="azioni">${items.length ? h`<a class="b" href="#/archivio/collane">${icon('unisci')}${t('Elenco e unione')}</a>` : ''}<button type="button" class="b p" id="ns">${icon('piu')}${t('Nuova collana')}</button></div>`}</div>
+  put(el, h`<div class="${look ? 'corpo indice-consulta collane' : ''}"><div class="testa"><div><h1>${t('Collane')}</h1>${look ? h`<p role="status"></p>` : h`<p>${t('Serie, cicli, universi e opere in più volumi, con i numeri che ti mancano.')}</p>`}</div>${look ? '' : h`<div class="azioni">${batchButton(items)}${items.length ? h`<a class="b" href="#/archivio/collane">${icon('unisci')}${t('Elenco e unione')}</a>` : ''}<button type="button" class="b p" id="ns">${icon('piu')}${t('Nuova collana')}</button></div>`}</div>
     ${items.length ? h`<form class="barra" role="search" aria-label="${t('Collane')}"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Nome della collana')}"></label>
       ${kinds.length > 1 ? pick('tipo', t('Tipo'), t('Tutte'), kinds.map(k => [k, t(SERIES[k])])) : ''}${worlds.length ? pick('gruppo', t('Gruppo'), t('Tutti i gruppi'), worlds.map(w => [w, w])) : ''}${pick('stato', t('Stato'), t('Tutti gli stati'), Object.entries(HOW).map(([k, [name]]) => [k, name()]))}
-      ${pick('sort', t('Ordina per'), '', [['', t('Nome')], ['libri', t('Volumi posseduti')], ['mancano', t('Quanti ne mancano')], ['letti', t('Percentuale di volumi finiti')]])}</form><p role="status"></p><div id="esito"></div>`
+      ${pick('sort', t('Ordina per'), '', [['', t('Nome')], ['libri', t('Volumi posseduti')], ['mancano', t('Quanti ne mancano')], ['letti', t('Percentuale di volumi finiti')]])}</form>${look ? '' : h`<p role="status"></p>`}<div id="esito"></div>`
     : h`<div class="vuoto"><h2>${t('Nessuna collana')}</h2><p>${t('Una collana si crea indicandola nella scheda di un libro, oppure da qui.')}</p></div>`}</div>`);
   $('#ns', el)?.addEventListener('click', async () => { const r = await seriesDialog(); if (r) go(`/serie/${r.id}`); });
   const bar = $('.barra', el); if (!bar) return;
-  const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  wireBatch(el, items);
+  if (q.get('stato') === 'incomplete') bar.elements.stato.value = 'incomplete';
   const draw = () => {
     const v = values(bar), f = plain(v.q.trim()), some = f || v.tipo || v.gruppo || v.stato;
     // the ones inside others are in the page of those, and here as soon as something is looked for
@@ -48,9 +98,7 @@ export async function seriesList(el, _m, q) {
     $('[role=status]', el).textContent = t('Risultati: {n}', { n: count(l.length) });
     put($('#esito', el), l.length ? h`<ul class="gruppi">${l.map(x => card(x, `${at()}/serie/${x.id}`, h`${some && x.sopra_nome ? h`${t('Dentro {n}', { n: x.sopra_nome })}<br>` : ''}${world(x) ? h`${world(x)}<br>` : ''}${have(x)}${gap(x)}${progress(x)}`))}</ul>` : h`<div class="vuoto"><h2>${t('Nessuna collana corrisponde')}</h2><p></p></div>`);
   };
-  const keep = () => { draw(); const u = new URLSearchParams(Object.entries(values(bar)).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v)).toString(); history.replaceState(history.state, '', location.hash.split('?')[0] + (u ? '?' + u : '')); };
-  bar.oninput = keep; bar.onsubmit = e => e.preventDefault();
-  draw();
+  localFilters(bar, draw);
 }
 const groupDialog = x => ask({ title: x ? t('Modifica') : t('Nuova raccolta'), body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required maxlength="200"', ph: t('Da leggere quest’estate') })}${field('nota', t('Nota'), x?.nota, { area: 1 })}`, submit: async v => { const r = await api(x ? 'PUT' : 'POST', '/collections' + (x ? '/' + x.id : ''), v); toast(t('Salvato.')); return r; } });
 /** Everything that is in a list, page after page. */
@@ -73,7 +121,7 @@ const covers = (items, tail) => h`<ul class="scaffale">${items.map(b => volume(b
 
 export async function group(el, m) {
   const id = +m[1], [x, items] = await Promise.all([get(`/collections/${id}`), whole({ raccolta: id, sort: 'raccolta' })]), look = front();
-  put(el, h`<div class="${look ? 'corpo' : ''}"><nav class="dove"><a href="${at()}/raccolte">${icon('su')}${t('Raccolte')}</a></nav><div class="testa"><div><h1>${x.nome}</h1>${x.nota ? h`<p class="testo">${x.nota}</p>` : ''}<p>${items.length === 1 ? t('1 elemento') : t('{n} elementi', { n: count(items.length) })}</p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="agg">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button></div>`}</div>
+  put(el, h`<div class="${look ? 'corpo dettaglio-raccolta' : ''}"><nav class="dove"><a href="${at()}/raccolte">${icon('su')}${t('Raccolte')}</a></nav><div class="testa"><div><h1>${x.nome}</h1>${x.nota ? h`<p class="testo">${x.nota}</p>` : ''}<p>${items.length === 1 ? t('1 elemento') : t('{n} elementi', { n: count(items.length) })}</p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="agg">${icon('piu')}${t('Aggiungi')}</button><button type="button" class="b" id="mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button></div>`}</div>
     ${!items.length ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${look ? '' : t('Aggiungi da qui, dalla scheda di un libro o selezionandone più d’uno nella collezione.')}</p></div>` : look ? covers(items, b => x.note[b.id] ? h`<p class="testo">${x.note[b.id]}</p>` : '')
     : h`<div class="tabw"><table class="tab"><thead><tr><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Nota')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${items.map(b => h`<tr data-id="${b.id}"><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${x.note[b.id]}</td><td><div class="azioni" style="justify-content:flex-end">${arrows(b.titolo)}<button type="button" class="b ico" data-nota="${b.id}" aria-label="${t('Nota')}: ${b.titolo}">${icon('matita')}</button><button type="button" class="b ico" data-togli="${b.id}" aria-label="${t('Togli dalla raccolta')}: ${b.titolo}">${icon('x')}</button></div></td></tr>`)}</tbody></table></div>`}</div>`);
   if (look) return;
@@ -93,7 +141,7 @@ async function seriesDialog(x, parent) {
   const walk = (p, deep) => (kids[p] || []).filter(s => s.id !== x?.id).flatMap(s => [[s.id, '\u2003'.repeat(deep) + s.nome], ...walk(s.id, deep + 1)]);
   return ask({
     title: x ? t('Modifica') : t('Nuova collana'),
-    body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}<div class="griglia">${field('tipo', t('Che cos’è'), x?.tipo ?? 'collana', { options: Object.entries(SERIES).map(([k, l]) => [k, t(l)]) })}${field('volumi', t('Quanti volumi ha in tutto'), x?.volumi, { type: 'number', attrs: 'min="1" max="9999"', help: t('Facoltativo: serve a indicare i numeri mancanti.') })}</div>${field('parent_id', t('Dentro'), x ? x.parent_id : parent, { options: [['', t('Sta da sola')], ...walk(0, 0)] })}<div class="griglia">${field('gruppo', t('Gruppo'), x?.gruppo, { sugg: 1, ph: t('Mondo Disco'), help: t('Le collane dello stesso gruppo sono collegate tra loro.') })}${field('ciclo', t('Ciclo o stagione'), x?.ciclo, { ph: t('Le guardie') })}${field('ordine_ciclo', t('Posto del ciclo'), x?.ordine_ciclo, { type: 'number', attrs: 'min="0" max="65535"' })}</div>${checkbox('conclusa', t('È conclusa: non usciranno altri volumi'), x?.conclusa)}${field('descrizione', t('Descrizione'), x?.descrizione, { area: 1 })}`,
+    body: h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}<div class="griglia">${field('tipo', t('Che cos’è'), x?.tipo ?? 'collana', { options: Object.entries(SERIES).map(([k, l]) => [k, t(l)]) })}${field('volumi', t('Quanti volumi ha in tutto'), x?.volumi, { type: 'number', attrs: 'min="1" max="9999"', help: t('Facoltativo: serve a indicare i numeri mancanti.') })}</div>${field('indice_volumi', t('Indice dei volumi'), x?.indice_volumi, { area: 1, ph: '1. …\n2. …', help: t('Una riga per volume, per esempio «2. Le due torri». Con il totale vuoto contano solo i numeri elencati. Scrivi «-4» per escludere il numero 4.') })}${field('parent_id', t('Dentro'), x ? x.parent_id : parent, { options: [['', t('Sta da sola')], ...walk(0, 0)] })}<div class="griglia">${field('gruppo', t('Gruppo'), x?.gruppo, { sugg: 1, ph: t('Mondo Disco'), help: t('Le collane dello stesso gruppo sono collegate tra loro.') })}${field('ciclo', t('Ciclo o stagione'), x?.ciclo, { ph: t('Le guardie') })}${field('ordine_ciclo', t('Posto del ciclo'), x?.ordine_ciclo, { type: 'number', attrs: 'min="0" max="65535"' })}</div>${checkbox('conclusa', t('È conclusa: non usciranno altri volumi'), x?.conclusa)}${field('descrizione', t('Descrizione'), x?.descrizione, { area: 1 })}`,
     ready: d => suggest($('[name=gruppo]', d), async q => worlds.filter(w => w.toLowerCase().includes(q.toLowerCase())).map(label => ({ label }))),
     submit: async v => { const r = await api(x ? 'PUT' : 'POST', '/series' + (x ? '/' + x.id : ''), { ...v, parent_id: v.parent_id ? +v.parent_id : null, volumi: v.volumi || null }); toast(t('Salvato.')); return r; },
   });
@@ -140,23 +188,26 @@ async function named(name) {
 const HOLES = 60;
 export async function serie(el, m) {
   const id = +m[1], [x, all] = await Promise.all([get(`/series/${id}/inside`), whole({ collana: id, sort: 'collana' })]), look = front();
-  const at_ = Object.fromEntries(all.map(b => [b.id, b])), items = x.elementi.map(e => ({ ...at_[e.id], numero: e.numero_serie })).filter(b => b.id);
+  const at_ = Object.fromEntries(all.map(b => [b.id, b])), items = x.elementi.map(e => ({ ...at_[e.id], numero: e.numero_serie, dedotto: e.numero_dedotto })).filter(b => b.id);
   // the empty places stand among the volumes; a wish already stands in its own
   const open = x.mancano.filter(n => !x.desiderati.includes(n)), holes = open.slice(0, HOLES), first = b => parseInt(b.numero?.match(/\d+/)?.[0]), next = items.find(b => b.id === x.prossimo);
   const row = []; let k = 0;
   for (const b of items) { while (k < holes.length && !(first(b) <= holes[k])) row.push({ manca: holes[k++] }); row.push(b); }
   row.push(...holes.slice(k).map(manca => ({ manca })));
-  const wishes = open.length ? h` <button type="button" class="link" id="desidera">${t('Aggiungi ai desideri i numeri mancanti')}</button>` : '', to = b => look ? `#/scheda/${b.id}` : `#/libro/${b.id}`;
-  put(el, h`<div class="${look ? 'corpo' : ''}"><nav class="dove"><a href="${at()}/collane">${icon('su')}${t('Collane')}</a>${x.sopra.map(s => h`<a href="${at()}/serie/${s.id}">${s.nome}</a>`)}</nav><div class="testa"><div><h1>${x.nome}</h1><p>${inside(x)}${x.volumi ? h`, ${t('su {n} volumi', { n: count(x.volumi) })}` : ''}${x.conclusa ? h`, ${t('conclusa')}` : ''}</p>${world(x) ? h`<p>${x.gruppo ? h`<a class="link" href="${at()}/collane?gruppo=${encodeURIComponent(x.gruppo)}">${x.gruppo}</a>` : ''}${x.gruppo && x.ciclo ? ' · ' : ''}${x.ciclo ? world({ ...x, gruppo: '' }) : ''}</p>` : ''}${x.descrizione ? h`<p class="testo">${x.descrizione}</p>` : ''}</div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="agg">${icon('piu')}${t('Aggiungi')}</button>${items.length > 1 ? h`<button type="button" class="b" id="ordina">${icon('lista')}${t('Ordina e numera')}</button>` : ''}<button type="button" class="b" id="sotto">${icon('piu')}${t('Collana al suo interno')}</button><button type="button" class="b" id="mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b" id="fondi">${icon('unisci')}${t('Unisci')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button></div>`}</div>
+  const wishes = open.length ? h` <button type="button" class="link" id="desidera">${t('Aggiungi ai desideri i numeri mancanti')}${open.length > 200 ? ' · ' + t('Mostrati i primi {n}.', { n: 200 }) : ''}</button>` : '', to = b => look ? `#/scheda/${b.id}` : `#/libro/${b.id}`;
+  put(el, h`<div class="${look ? 'corpo dettaglio-collana' : ''}"><nav class="dove"><a href="${at()}/collane">${icon('su')}${t('Collane')}</a>${x.sopra.map(s => h`<a href="${at()}/serie/${s.id}">${s.nome}</a>`)}</nav><div class="testa"><div><h1>${x.nome}</h1><p>${inside(x)}${x.volumi ? h` ${t('su {n} volumi', { n: count(x.volumi) })}` : ''}${x.conclusa ? h`, ${t('conclusa')}` : ''}</p>${world(x) ? h`<p>${x.gruppo ? h`<a class="link" href="${at()}/collane?gruppo=${encodeURIComponent(x.gruppo)}">${x.gruppo}</a>` : ''}${x.gruppo && x.ciclo ? ' · ' : ''}${x.ciclo ? world({ ...x, gruppo: '' }) : ''}</p>` : ''}</div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="agg">${icon('piu')}${t('Aggiungi')}</button>${items.length > 1 ? h`<button type="button" class="b" id="ordina">${icon('lista')}${t('Ordina e numera')}</button>` : ''}<button type="button" class="b" id="sotto">${icon('piu')}${t('Collana al suo interno')}</button><button type="button" class="b" id="mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b" id="fondi">${icon('unisci')}${t('Unisci')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button></div>`}</div>
+    ${onlineInfo(x, look)}
     ${x.in_casa ? h`<div class="punto">${progress(x)}${next ? h`<a class="prossimo" href="${to(next)}">${cover({ ...next, autori: [] })}<span><small>${next.stato_lettura === 'in_lettura' ? t('In lettura') : t('Prossimo da leggere')}</small><b>${next.titolo}</b>${next.numero ? h`<small>${t('Numero {n}', { n: next.numero })}</small>` : ''}</span></a>` : ''}</div>` : ''}
-    ${x.dentro.length ? h`<section><h2 class="sr">${t('Al suo interno')}</h2><ul class="gruppi">${x.dentro.map(s => card(s, `${at()}/serie/${s.id}`, h`${world(s) ? h`${world(s)}<br>` : ''}${inside(s)}${progress(s)}`))}</ul></section>` : ''}
-    ${x.mancano.length ? h`<p class="avviso" id="mancano">${x.mancano_n === 1 ? t('Manca il numero {l}.', { l: x.mancano[0] }) : t('Mancano {n} numeri: {l}', { n: count(x.mancano_n), l: ranges(x.mancano) + (x.mancano_n > x.mancano.length ? '…' : '') })}${look ? '' : wishes}</p>` : ''}
+    ${x.dentro.length ? h`<section><h2 class="${look ? 'sottoserie' : 'sr'}">${t('Al suo interno')}</h2><ul class="gruppi">${x.dentro.map(s => card(s, `${at()}/serie/${s.id}`, h`${world(s) ? h`${world(s)}<br>` : ''}${inside(s)}${progress(s)}`))}</ul></section>` : ''}
+    <p class="criterio-serie">${x.parziale ? t('Confronto con i numeri trovati online. Il totale pubblicato non è confermato.') : x.stima ? x.stima_fino_a ? t('Totale sconosciuto. Stima fino al numero {n} in catalogo.', { n: x.ultimo_numero }) : t('Totale sconosciuto. Per individuare i mancanti inserisci il totale o l’indice in Gestisci.') : x.volumi ? t('Confronto con il totale indicato di {n} volumi.', { n: x.volumi }) : t('Confronto con l’indice dei volumi inserito in Gestisci.')}</p>
+    ${x.mancano.length ? h`<p class="avviso" id="mancano">${x.mancano_n === 1 ? t('Manca il numero {l}.', { l: x.mancano[0] }) : t('Mancano {n} numeri: {l}', { n: count(x.mancano_n), l: ranges(x.mancano.slice(0, 200)) + (x.mancano_n > 200 ? '…' : '') })}${look ? '' : wishes}</p>` : ''}
     ${x.doppi.length && !look ? h`<p class="avviso" id="doppi">${t('Numeri presenti più volte: {l}. Possono essere edizioni diverse o errori.', { l: x.doppi.join(', ') })}</p>` : ''}
-    ${items.length ? h`<section class="${x.dentro.length ? 'sez' : ''}">${look ? h`<ul class="scaffale">${row.map(b => b.manca ? h`<li class="volume"><div class="cop posto-vuoto"><span>${b.manca}</span></div><b>${t('Manca')}</b></li>` : volume(b, b.numero ? h`<span class="numero">${b.numero}</span>` : ''))}</ul>` : h`<div class="tabw"><table class="tab volumi"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${row.map(b => b.manca ? h`<tr class="manca"><td class="num">${b.manca}</td><td><div class="mini"></div></td><td>${t('Manca')}</td><td></td><td><div class="azioni" style="justify-content:flex-end"><button type="button" class="b" data-voglio="${b.manca}">${icon('cuore')}${t('Aggiungi ai desideri')}<span class="sr"> ${b.manca}</span></button></div></td></tr>` : h`<tr><td class="num">${b.numero}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${state(b)}</td><td><div class="azioni" style="justify-content:flex-end"><button type="button" class="b ico" data-num="${b.id}" aria-label="${t('Numero nella collana')}: ${b.titolo}">${icon('matita')}</button><button type="button" class="b ico" data-togli="${b.id}" aria-label="${t('Togli dalla collana')}: ${b.titolo}">${icon('x')}</button></div></td></tr>`)}</tbody></table></div>`}</section>` : x.dentro.length ? '' : h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p></p></div>`}
+    ${row.length ? h`<section class="${x.dentro.length ? 'sez' : ''}">${look ? h`<ul class="scaffale">${row.map(b => b.manca ? h`<li class="volume"><div class="cop posto-vuoto"><span>${b.manca}</span></div><b>${x.titoli_mancanti[b.manca] || t('Manca')}</b></li>` : volume(b, b.numero ? h`<span class="numero">${b.dedotto ? h`<span title="${t('Stima')}">≈</span>` : ''}${b.numero}</span>` : ''))}</ul>` : h`<div class="tabw"><table class="tab volumi"><thead><tr><th class="num">${t('N.')}</th><th><span class="sr">${t('Copertina')}</span></th><th>${t('Titolo')}</th><th>${t('Stato')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${row.map(b => b.manca ? h`<tr class="manca"><td class="num">${b.manca}</td><td><div class="mini"></div></td><td>${x.titoli_mancanti[b.manca] || t('Manca')}</td><td></td><td><div class="azioni" style="justify-content:flex-end"><button type="button" class="b" data-voglio="${b.manca}">${icon('cuore')}${t('Aggiungi ai desideri')}<span class="sr"> ${b.manca}</span></button></div></td></tr>` : h`<tr><td class="num">${b.dedotto ? h`<span title="${t('Stima')}">≈</span>` : ''}${b.numero}</td><td>${mini(b)}</td><td><a href="#/libro/${b.id}">${b.titolo}</a><br>${by(b)}</td><td>${state(b)}</td><td><div class="azioni" style="justify-content:flex-end"><button type="button" class="b ico" data-num="${b.id}" aria-label="${t('Numero nella collana')}: ${b.titolo}">${icon('matita')}</button><button type="button" class="b ico" data-togli="${b.id}" aria-label="${t('Togli dalla collana')}: ${b.titolo}">${icon('x')}</button></div></td></tr>`)}</tbody></table></div>`}</section>` : x.dentro.length ? '' : h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p></p></div>`}
     ${x.accanto.length ? h`<section class="sez" id="accanto"><h2>${x.gruppo ? t('Dello stesso gruppo') : t('Allo stesso livello')}</h2><br><ul class="gruppi">${x.accanto.map(s => card(s, `${at()}/serie/${s.id}`, h`${world(s) ? h`${world(s)}<br>` : ''}${inside(s)}`))}</ul></section>` : ''}</div>`);
+  wireIndex(el, x, look);
   if (look) return;
   const want = numeri => api('POST', `/series/${id}/wishes`, { numeri }).then(r => { toast(r.ids.length === 1 ? t('Aggiunto ai desideri.') : t('Aggiunti ai desideri: {n}', { n: count(r.ids.length) })); render(); }, fail);
-  $('#desidera', el)?.addEventListener('click', () => want(open));
+  $('#desidera', el)?.addEventListener('click', () => want(open.slice(0, 200)));
   $$('[data-voglio]', el).forEach(b => b.onclick = () => { b.disabled = true; want([+b.dataset.voglio]); });
   $('#ordina', el)?.addEventListener('click', async () => { if (await orderDialog(id, items)) { toast(t('Salvato.')); render(); } });
   $('#fondi', el).onclick = async () => { const r = await joinDialog(x); if (r) { toast(t('Collane unite.')); r.id === id ? render() : go(`/serie/${r.id}`); } };

@@ -189,7 +189,8 @@ test('a film has its card, a book does not', async ({ app }) => {
   for (const x of ['1 h 35 min', 'Ana de Armas, Daniel Craig', 'danese, inglese', '15', 'B']) await expect(dl.locator('dd').filter({ hasText: x }).first()).toBeVisible();
   await app.getByRole('link', { name: 'Modifica' }).click();
   await box(app, 'Tipo').selectOption('libro');
-  await expect(app.locator('#film')).toBeHidden();
+  await expect(box(app, 'Interpreti')).toBeVisible();
+  await expect(box(app, 'Tracce')).toBeHidden();
   await app.getByRole('button', { name: 'Salva', exact: true }).click();
   await app.getByRole('link', { name: 'Modifica' }).click();
   await box(app, 'Tipo').selectOption('dvd');

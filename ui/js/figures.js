@@ -5,12 +5,13 @@ import { bars, wireCharts } from './charts.js';
 
 /** What a record can lack: each is a filter of the collection. */
 export const GAPS = { senza_isbn: 'Senza ISBN', senza_autore: 'Senza autore', senza_editore: 'Senza editore', senza_anno: 'Senza anno', senza_genere: 'Senza genere', senza_lingua: 'Senza lingua', senza_dewey: 'Senza classe Dewey', senza_descrizione: 'Senza descrizione' };
-export const tabs = k => h`<nav class="chips" id="capitoli" aria-label="${t('Statistiche')}">${[['', t('Collezione')], ['letture', t('Letture')], ['arrivi', t('Arrivi e spese')], ['prestiti', t('Prestiti')], ['collane', t('Collane')], ['schede', t('Schede da completare')]].map(([x, l]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/statistiche${x && '/' + x}" ${x === k ? h`aria-current="page"` : ''}>${l}</a>`)}</nav>`;
+export const tabs = k => h`<nav class="chips" id="capitoli" aria-label="${t('Statistiche')}">${[['', t('Collezione')], ['letture', t('Letture')], ['resoconto', t('Resoconto')], ['arrivi', t('Arrivi e spese')], ['prestiti', t('Prestiti')], ['collane', t('Collane')], ['schede', t('Schede da completare')]].map(([x, l]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/statistiche${x && '/' + x}" ${x === k ? h`aria-current="page"` : ''}>${l}</a>`)}</nav>`;
 const query = o => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 const share = (n, all) => all ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: n / all < 0.01 ? 1 : 0 }).format(n / all) : '';
 
 export async function figures(el, m, q) {
   const k = m[1] || '';
+  if (k === 'resoconto') return (await import('./review.js')).review(el, q, tabs(k));
   // the reading of a year had this address before it had a page of its own
   if (!k && q.get('anno')) return (await import('./rest.js')).stats(el, m, q);
   const y = +today().slice(0, 4), p = { dal: q.get('dal') || '', al: q.get('al') || '', media: q.get('media') || '' }, loans = k === 'prestiti', still = k === 'collane';
@@ -78,7 +79,12 @@ function arrivals(s, to, fact) {
 function seriesTable(l) {
   // one that only holds others has no volumes to count
   l = l.filter(x => x.in_casa || x.numeri).sort((a, b) => b.mancano - a.mancano || b.in_casa - a.in_casa);
-  const whole = l.filter(x => x.numeri && !x.mancano).length, gaps = l.filter(x => x.mancano).length;
+  const owned = x => {
+    if (x.stima_fino_a) return h`<small>${t('{n} su {m}', { n: count(x.numeri_stimati - x.mancano), m: count(x.numeri_stimati) })} · ${t('Stima')}</small>`;
+    if (!x.numeri) return h`<small>${count(x.in_casa)}</small>`;
+    return h`<progress max="${x.numeri}" value="${x.presenti}" aria-hidden="true"></progress><small>${t('{n} su {m}', { n: count(x.presenti), m: count(x.numeri) })}${x.parziale ? ' · ' + t('Stima') : ''}</small>`;
+  };
+  const whole = l.filter(x => x.numeri && !x.parziale && !x.mancano).length, gaps = l.filter(x => x.mancano).length;
   return h`<ul class="cifre"><li><a href="#/collane?stato=complete"><b>${count(whole)}</b>${t('senza mancanze')}</a></li><li><a href="#/collane?stato=incomplete"><b>${count(gaps)}</b>${t('con numeri mancanti')}</a></li><li><a href="#/collane?stato=finite"><b>${count(l.filter(x => x.in_casa && x.finiti === x.in_casa).length)}</b>${t('finite')}</a></li></ul>
-    <div class="tabw"><table class="tab"><thead><tr><th>${t('Collana')}</th><th>${t('In casa')}</th><th>${t('Finiti')}</th><th class="num">${t('Mancano')}</th></tr></thead><tbody>${l.map(x => h`<tr><td><a href="#/serie/${x.id}">${x.nome}</a>${x.conclusa ? h`<br><small>${t('conclusa')}</small>` : ''}</td><td><span class="misura">${x.numeri ? h`<progress max="${x.numeri}" value="${x.presenti}" aria-hidden="true"></progress><small>${t('{n} su {m}', { n: count(x.presenti), m: count(x.numeri) })}</small>` : h`<small>${count(x.in_casa)}</small>`}</span></td><td><span class="misura">${x.in_casa ? h`<progress max="${x.in_casa}" value="${x.finiti}" aria-hidden="true"></progress>` : ''}<small>${t('{n} su {m}', { n: count(x.finiti), m: count(x.in_casa) })}</small></span></td><td class="num">${x.mancano ? h`<a href="#/serie/${x.id}">${count(x.mancano)}</a>` : '0'}</td></tr>`)}</tbody></table></div>`;
+    <div class="tabw"><table class="tab"><thead><tr><th>${t('Collana')}</th><th>${t('In casa')}</th><th>${t('Finiti')}</th><th class="num">${t('Mancano')}</th></tr></thead><tbody>${l.map(x => h`<tr><td><a href="#/serie/${x.id}">${x.nome}</a>${x.conclusa ? h`<br><small>${t('conclusa')}</small>` : ''}</td><td><span class="misura">${owned(x)}</span></td><td><span class="misura">${x.in_casa ? h`<progress max="${x.in_casa}" value="${x.finiti}" aria-hidden="true"></progress>` : ''}<small>${t('{n} su {m}', { n: count(x.finiti), m: count(x.in_casa) })}</small></span></td><td class="num">${x.mancano ? h`<a href="#/serie/${x.id}">${count(x.mancano)}</a>` : '0'}</td></tr>`)}</tbody></table></div>`;
 }

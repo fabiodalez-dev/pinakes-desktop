@@ -4,6 +4,8 @@ target/debug/pinakes-devserver 8460 /tmp/sample-library ui &
 python3 tools/sample-library.py [http://127.0.0.1:8460]
 """
 import json,sys,urllib.request,urllib.parse
+from pathlib import Path
+descriptions=json.loads(Path(__file__).with_name('sample-descriptions.json').read_text(encoding='utf-8'))
 from concurrent.futures import ThreadPoolExecutor
 U=(sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8460')+'/api'
 def api(m,p,b=None):
@@ -28,7 +30,9 @@ for a in [('disco','Kind of Blue Miles Davis','Miles'),('disco','The Dark Side o
     med.append(pick(*a)); time.sleep(2)
 ids=[]
 for n,(v,t) in enumerate([(v,'libro') for i,v,e in got if v]+[(m,None) for m in med]):
-    b=v['libro']; 
+    b=v['libro']
+    if not b.get('descrizione') and b['titolo'] in descriptions:
+        b['descrizione']=descriptions[b['titolo']]
     if t: b.update(posizione_id=s[n%2],genere_id=g,stato_lettura=['letto','da_leggere','in_lettura','letto'][n%4])
     else: b.update(posizione_id=s[2])
     if b.get('stato_lettura')=='letto': b.update(rating=3+n%3,date_read=f'2026-{1+n%11:02}-14')
@@ -45,4 +49,4 @@ for i,v,e in got:
 for x in ids: print(*x)
 api('POST','/loans',{'libro_id':ids[0][0],'persona':'Anna','data_prestito':'2026-12-12','data_scadenza':'2027-01-11'})
 api('POST','/loans',{'libro_id':ids[3][0],'persona':'Marco','data_prestito':'2026-11-02','data_scadenza':'2026-12-02'})
-for t in('Le città invisibili','Il deserto dei Tartari'): api('POST','/books',{'titolo':t,'is_desiderata':1})
+for t in('Le città invisibili','Il deserto dei Tartari'): api('POST','/books',{'titolo':t,'is_desiderata':1,'descrizione':descriptions[t]})

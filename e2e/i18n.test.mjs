@@ -21,3 +21,32 @@ test('no text speaks in the first person', () => {
   const theirs = ['Ho capito', 'Ho finito', 'Ho finito con {p}', 'L’ho comprato', 'Non ce l’ho ancora: è un desiderio', 'Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!', 'Ciao {p}, ti ricordi di queste cose che ti ho prestato?'];
   assert.deepEqual(Object.keys(JSON.parse(read('ui/i18n/en.json'))).filter(k => said.test(k) && !theirs.includes(k)), []);
 });
+
+test('Arabic and Simplified Chinese keep the same genre tree and macOS resources', () => {
+  const genres = JSON.parse(read('core/data/genres.json'));
+  const files = JSON.parse(read('app/tauri.conf.json')).bundle.macOS.files;
+  const ids = rows => rows.map(([id, , parent]) => [id, parent]);
+  for (const [language, resource, script] of [['ar', 'ar', /\p{Script=Arabic}/u], ['zh', 'zh-Hans', /\p{Script=Han}/u]]) {
+    assert.equal(files[`Resources/${resource}.lproj/InfoPlist.strings`], `lang/${language}.strings`);
+    assert.deepEqual(ids(genres[language]), ids(genres.it));
+    for (const [, name] of genres[language]) assert.match(name, script);
+    const ui = JSON.parse(read(`ui/i18n/${language}.json`));
+    for (const text of ['Consulta', 'Gestisci', 'Catalogo', 'Impostazioni', 'Scegli la lingua. I dati restano in questo computer.']) assert.match(ui[text], script);
+  }
+});
+
+test('Dewey tables cover the same notation and use the selected script', () => {
+  const dewey = l => JSON.parse(read(`core/data/dewey_${l}.json`));
+  const codes = Object.keys(dewey('it')).sort();
+  for (const l of languages) {
+    const table = dewey(l);
+    assert.deepEqual(Object.keys(table).sort(), codes, l);
+    for (const [code, label] of Object.entries(table)) {
+      assert.ok(label.trim(), `${l} ${code}${label}`);
+      // Product names Windows, UNIX / Linux and macOS retain their spelling.
+      if (['005.432', '005.434', '005.435'].includes(code)) continue;
+      if (l === 'ar') assert.match(label, /\p{Script=Arabic}/u, code);
+      if (l === 'zh') assert.match(label, /\p{Script=Han}/u, code);
+    }
+  }
+});

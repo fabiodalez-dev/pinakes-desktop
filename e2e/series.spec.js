@@ -93,3 +93,83 @@ test('two series that are one are joined from the page of either', async ({ app,
   await app.locator('main').getByRole('link', { name: 'Cicli' }).first().click();
   await expect(rows(app).last()).toContainText('Delta');
 });
+
+test('online series index, automatic match, review, unlink and local override', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Il barone rampante', collana: 'I nostri antenati', numero_serie: '2' });
+  await app.open('/catalogo/serie/' + b.collana_id);
+  await expect(app.locator('[data-fonte-indice]')).toContainText('Wikidata');
+  await expect(app.locator('.sinossi-serie')).toContainText('Trilogia di Italo Calvino');
+  await expect(app.locator('.dettaglio-collana')).toContainText('Il visconte dimezzato');
+  await app.open('/serie/' + b.collana_id);
+  await app.locator('[data-indice]').click();
+  await expect(app.locator('dialog ol li')).toHaveCount(3);
+  await app.locator('dialog [data-no]').click();
+  await app.locator('[data-scollega]').click();
+  await app.locator('dialog .azioni .d').click();
+  await expect(app.locator('[data-fonte-indice]')).toHaveCount(0);
+  await app.locator('[data-indice]').click();
+  await expect(app.locator('dialog ol li')).toHaveCount(3);
+  await app.locator('dialog .azioni .p').click();
+  await expect(app.locator('[data-fonte-indice]')).toContainText('Wikidata');
+  await app.locator('#mod').click();
+  await app.locator('dialog [name=indice_volumi]').fill('-1\n3 Il mio titolo');
+  await save(app);
+  await expect(rows(app)).toContainText([/Il barone rampante/, /Il mio titolo/]);
+});
+
+test('bulk lookup fills only series with reliable matches and respects settings', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Harry Potter and the Goblet of Fire', collana: 'Harry Potter', numero_serie: '4' });
+  await app.open('/impostazioni');
+  await app.locator('[data-sezione=fonti]').click();
+  const toggle = app.locator('[name=indici_automatici]');
+  await toggle.uncheck();
+  await app.locator('.salva-preferenze button').click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', '/settings')).indici_automatici).toBe('0');
+  await app.open('/serie/' + b.collana_id);
+  await expect(app.locator('[data-indice]')).toBeEnabled();
+  expect((await lib.api('GET', '/series/' + b.collana_id + '/inside')).online).toBeUndefined();
+  await lib.api('PUT', '/settings', { indici_automatici: '1' });
+  await app.open('/collane');
+  await app.locator('#indici').click();
+  await expect(app.locator('dialog [role=status]')).toHaveText('Indici salvati: 1');
+  await app.locator('dialog button').click();
+  await app.open('/catalogo/serie/' + b.collana_id);
+  await expect(app.locator('[data-fonte-indice]')).toContainText('Open Library');
+  await expect(app.locator('.dettaglio-collana')).toContainText('Harry Potter and the Half-Blood Prince');
+});
+
+test('an online description is previewed before replacing the current text', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Il mio libro', isbn13: '9788806219352', descrizione: 'Nota originale' });
+  await app.open('/libro/' + b.id);
+  await app.locator('#cerca-descrizione').click();
+  const description = app.locator('dialog textarea');
+  await expect(description).toBeVisible();
+  expect((await description.inputValue()).length).toBeGreaterThan(30);
+  await app.locator('dialog [data-no]').click();
+  expect((await lib.api('GET', '/books/' + b.id)).descrizione).toBe('Nota originale');
+  await app.locator('#cerca-descrizione').click();
+  const text = await description.inputValue();
+  await save(app);
+  await app.toast('Salvato.');
+  const saved = await lib.api('GET', '/books/' + b.id);
+  expect(saved.descrizione).toBe(text);
+  expect(saved.titolo).toBe('Il mio libro');
+});
+
+test('without an ISBN, switching description sources preserves a draft until confirmation', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'La casa rossa', autori: [{ nome: 'Ada Neri' }] });
+  await app.open('/libro/' + b.id);
+  await app.locator('#cerca-descrizione').click();
+  const source = dlg(app).locator('[name=scelta]'), text = dlg(app).locator('textarea');
+  await expect(source.locator('option')).toHaveText([/Wikipedia/, /Open Library/]);
+  await expect(text).toHaveValue(/CC BY-SA/);
+  await text.fill('Il mio riassunto.');
+  await source.selectOption('1');
+  await expect(text).toHaveValue('Una ragazza torna nella casa dove è cresciuta.');
+  await source.selectOption('0');
+  await expect(text).toHaveValue('Il mio riassunto.');
+  await save(app);
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', '/books/' + b.id)).descrizione).toBe('Il mio riassunto.');
+});

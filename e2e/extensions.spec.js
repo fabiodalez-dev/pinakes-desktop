@@ -81,17 +81,17 @@ test('a catalogue asks for the machine and for the covers one at a time', async 
 
 test('a language from a file is chosen like the others, and what it lacks is in English', async ({ app, lib }) => {
   await app.open('/estensioni');
-  await give(app, JSON.stringify({ formato: 'pinakes-estensione', versione: 1, id: 'arabo', nome: 'العربية', parti: [{ tipo: 'lingua', nome: 'العربية', codice: 'ar', frasi: { Impostazioni: 'الإعدادات' } }] }));
+  await give(app, JSON.stringify({ formato: 'pinakes-estensione', versione: 1, id: 'persiano', nome: 'فارسی', parti: [{ tipo: 'lingua', nome: 'فارسی', codice: 'fa', frasi: { Impostazioni: 'تنظیمات' } }] }));
   await box(app).getByRole('checkbox').check();
   await box(app).getByRole('button', { name: 'Installa' }).click();
   await app.toast('Estensione installata.');
   await app.open('/impostazioni');
-  await app.getByLabel('Lingua dell’interfaccia').selectOption('ar');
+  await app.getByLabel('Lingua dell’interfaccia').selectOption('fa');
   await app.locator('main form').getByRole('button', { name: 'Salva', exact: true }).click();
-  await expect(app.getByRole('heading', { name: 'الإعدادات', level: 1 })).toBeVisible();
+  await expect(app.getByRole('heading', { name: 'تنظیمات', level: 1 })).toBeVisible();
   await expect(app.getByRole('heading', { name: 'Extensions' })).toBeVisible();
-  expect(await app.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(['ar', 'rtl']);
-  await lib.api('DELETE', '/extensions/arabo');
+  expect(await app.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(['fa', 'rtl']);
+  await lib.api('DELETE', '/extensions/persiano');
   await app.reload();
   await expect(app.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 });

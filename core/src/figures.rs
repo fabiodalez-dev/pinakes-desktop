@@ -84,7 +84,7 @@ pub fn collection(c: &Connection, r: &Req) -> Res<Value> {
         "scaffali": rest(top(ask(group("s.id AS id, s.percorso AS nome", "JOIN (SELECT id AS libro_id, posizione_id AS p FROM libri WHERE posizione_id IS NOT NULL UNION SELECT libro_id, posizione_id FROM copie WHERE posizione_id IS NOT NULL) j ON j.libro_id = l.id JOIN posizioni s ON s.id = j.p", "ORDER BY n DESC, in_ordine(s.percorso)")?, "posto"), 12), "senza_posizione")?,
         "arrivi_anno": when(4)?, "arrivi_mese": when(7)?,
         "schede": gaps,
-        "collane": collections::every_series(c)?.into_iter().filter(|x| x["libri"] != 0).map(|x| json!({ "id": x["id"], "nome": x["nome"], "in_casa": x["in_casa"], "finiti": x["finiti"], "presenti": x["presenti"], "numeri": x["numeri"], "mancano": x["mancano_n"], "conclusa": x["conclusa"] })).collect::<Vec<_>>(),
+        "collane": collections::every_series(c)?.into_iter().filter(|x| x["libri"] != 0).map(|x| json!({ "id": x["id"], "nome": x["nome"], "in_casa": x["in_casa"], "finiti": x["finiti"], "presenti": x["presenti"], "numeri": x["numeri"], "stima_fino_a": x["stima_fino_a"], "numeri_stimati": x["numeri_stimati"], "parziale": x["parziale"], "mancano": x["mancano_n"], "conclusa": x["conclusa"] })).collect::<Vec<_>>(),
     }))
 }
 
@@ -137,4 +137,38 @@ pub fn export(c: &Connection, r: &Req) -> Res<Reply> {
     let name = format!("pinakes-statistiche-{}", today());
     if r.q("formato") == "xlsx" { return Ok(Reply::File { name: name + ".xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".into(), bytes: history::book("Statistiche", &HEAD, &out)? }); }
     Ok(Reply::File { name: name + ".csv", mime: "text/csv; charset=utf-8".into(), bytes: exchange::write(b';', &HEAD, out)? })
+}
+
+/// A shareable period. Readings are events, jackets are distinct titles. Never
+/// send private notes or excluded titles to the image composer.
+pub fn review(c: &Connection, r: &Req) -> Res<Value> {
+    let (a, z) = (r.q("dal"), r.q("al"));
+    if !catalog::is_date(a) || !catalog::is_date(z) || a > z {
+        return Err(crate::Error::new(422, "Data non valida."));
+    }
+    let period = [Sql::Text(a.into()), Sql::Text(z.into()), Sql::Text(r.q("media").into())];
+    let visible = "l.deleted_at IS NULL AND l.non_pubblicare=0 AND l.is_desiderata=0
+        AND (?3='' OR l.tipo_media=?3)";
+    let read = format!("FROM letture x JOIN libri l ON l.id=x.libro_id WHERE {visible}
+        AND x.abbandonata=0 AND x.fine BETWEEN ?1 AND ?2");
+    let added = format!("FROM libri l WHERE {visible} AND {CAME} BETWEEN ?1 AND ?2");
+    let sessions = format!("FROM sedute s JOIN libri l ON l.id=s.libro_id WHERE {visible}
+        AND s.giorno BETWEEN ?1 AND ?2");
+    let totals = rows(c, &format!("SELECT count(*) AS letture, count(DISTINCT l.id) AS titoli,
+        (SELECT count(*) {added}) AS arrivi, (SELECT coalesce(sum(s.minuti),0) {sessions}) AS minuti,
+        (SELECT coalesce(sum(s.pagine),0) {sessions}) AS pagine {read}"), &period)?;
+    if r.q("solo_totali") == "1" {
+        return Ok(json!({"totali":totals[0]}));
+    }
+    let book = "l.id, l.titolo, l.tipo_media, l.copertina,
+        (SELECT a.nome FROM libri_autori la JOIN autori a ON a.id=la.autore_id
+        WHERE la.libro_id=l.id ORDER BY la.ordine, a.id LIMIT 1) AS autore";
+    let finished = rows(c, &format!("SELECT {book}, max(x.fine) AS data, count(*) AS volte
+        {read} GROUP BY l.id ORDER BY data DESC, l.id DESC"), &period)?;
+    let arrivals = rows(c, &format!("SELECT {book}, {CAME} AS data {added} ORDER BY data DESC, l.id DESC"), &period)?;
+    let quotes = rows(c, &format!("SELECT {book}, n.id AS appunto, n.testo, n.pagina, n.quando AS data
+        FROM appunti n JOIN libri l ON l.id=n.libro_id WHERE {visible} AND n.citazione=1
+        AND n.lettore_id IS ?4 AND n.quando BETWEEN ?1 AND ?2 ORDER BY n.quando DESC, n.id DESC"),
+        &[period[0].clone(), period[1].clone(), period[2].clone(), crate::readers::id().map_or(Sql::Null, Sql::Integer)])?;
+    Ok(json!({"totali":totals[0], "letti":finished, "arrivi":arrivals, "citazioni":quotes}))
 }

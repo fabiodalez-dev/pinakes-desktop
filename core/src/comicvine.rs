@@ -7,7 +7,7 @@ type Book = Map<String, Value>;
 const API: &str = "https://comicvine.gamespot.com/api";
 const SHOWN: usize = 15;
 /// What an issue is asked for: the whole of it would be a hundred times larger.
-const ISSUE: &str = "id,name,issue_number,cover_date,store_date,description,image,volume,person_credits,character_credits,story_arc_credits";
+const ISSUE: &str = "id,name,issue_number,cover_date,store_date,description,image,volume,person_credits,character_credits,story_arc_credits,team_credits,location_credits";
 
 fn s(v: &Value) -> &str { text::trim(v.as_str().unwrap_or("")) }
 fn list(v: &Value) -> impl Iterator<Item = &Value> { v.as_array().into_iter().flatten() }
@@ -57,6 +57,12 @@ pub fn one(web: &dyn Fetch, which: &str, key: &str) -> Result<Option<Book>, Stri
     }
     let names = |k: &str, n: usize| list(&x[k]).map(|c| s(&c["name"])).filter(|n| !n.is_empty()).take(n).collect::<Vec<_>>().join(", ");
     put(&mut b, "personaggi", names("character_credits", 40));
+    crate::metadata::scalar(&mut b,"data_copertina",&x["cover_date"]);
+    crate::metadata::scalar(&mut b,"data_pubblicazione",&x["store_date"]);
+    crate::metadata::add(&mut b,"squadre",&names("team_credits",12));
+    crate::metadata::add(&mut b,"luoghi",&names("location_credits",12));
+    let covers=list(&x["person_credits"]).filter(|p|s(&p["role"]).to_lowercase().contains("cover")).map(|p|s(&p["name"])).collect::<Vec<_>>().join(", ");
+    crate::metadata::add(&mut b,"copertinista",&covers);
     put(&mut b, "arco", names("story_arc_credits", 5));
     let plot = text::html_to_plain(s(&x["description"]));
     if !plot.is_empty() { put(&mut b, "descrizione", format!("{plot} (Comic Vine)")); }

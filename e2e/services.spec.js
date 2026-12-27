@@ -15,7 +15,7 @@ test('without keys the page of a film says how to have the votes, and nothing is
 });
 test('the keys are set one by one in the settings', async ({ app }) => {
   await app.open('/impostazioni');
-  for (const [id, name, field] of [['tmdb', 'TMDB', 'Chiave di TMDB'], ['omdb', 'OMDb', 'Chiave di OMDb']]) {
+  for (const [id, name, field] of [['bgg', 'BoardGameGeek', 'Token di BoardGameGeek'], ['tmdb', 'TMDB', 'Chiave di TMDB'], ['omdb', 'OMDb', 'Chiave di OMDb']]) {
     const card = app.locator('.servizio', { has: app.getByRole('heading', { name }) });
     for (const [stato, word] of [['rifiutato', 'Chiave rifiutata'], ['finito', 'Finito per oggi'], ['ok', 'Collegato']]) {
       await app.route(`**/api/settings/${id}`, r => r.fulfill({ json: { stato } }));
@@ -57,7 +57,8 @@ test('films go in the order of their vote, only where there are films', async ({
 test('the number of a page is corrected by pasting its address', async ({ app }) => {
   await app.open(`/libro/${film}/modifica`);
   await expect(app.getByLabel('IMDb')).toHaveValue('tt0053779');
-  await expect(app.getByLabel('Discogs')).toBeHidden();
+  await expect(app.getByLabel('Discogs', { exact: true })).toBeHidden();
+  await expect(app.getByLabel('Discogs, tutte le edizioni', { exact: true })).toBeHidden();
   await app.getByLabel('Letterboxd').fill('https://example.org/altro');
   await app.getByRole('button', { name: 'Salva', exact: true }).click();
   await expect(app.getByLabel('Letterboxd')).toHaveAttribute('aria-invalid', 'true');
@@ -248,4 +249,50 @@ test('a failed appearance change stays pending and Save retries it', async ({ ap
   await app.toast('Salvato.');
   expect((await lib.api('GET', '/settings')).tema).toBe('scuro');
   await expect(app.locator('[name=tema]')).toHaveValue('scuro');
+});
+
+test('personal LibraryThing token, explicit searches and removal', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'Dune', isbn13: '9780441172719' });
+  await app.open('/scheda/' + id);
+  await expect(app.locator('[data-lt]')).toHaveCount(0);
+  await app.route('**/api/settings/librarything', route => route.fulfill({ json: { stato: 'ok' } }));
+  await app.open('/impostazioni');
+  const input = app.locator('[name=librarything_key]');
+  await input.fill('personal-token');
+  await app.locator('[data-prova=librarything]').click();
+  await expect(app.locator('[data-fonte=librarything] .stato')).toHaveText('Collegato');
+  await expect(input).toHaveValue('••••••••');
+  expect(JSON.stringify(await lib.api('GET', '/settings'))).not.toContain('personal-token');
+  const sent = [];
+  await app.route('**/api/librarything/*', async route => {
+    sent.push(route.request().postDataJSON().q);
+    await route.fulfill({ json: { stato: 'ok', opera: '12', items: [{ codice: '9780306406157' }] } });
+  });
+  await app.open('/scheda/' + id);
+  expect(sent).toEqual([]);
+  await app.route('**/api/covers/remote?*', route => route.fulfill({ path: require('./lib.js').sheet('notizie.example_porto.png'), contentType: 'image/png' }));
+  await app.locator('[data-lt=editions]').click();
+  await app.locator('[data-lt-cover]').click();
+  await expect(app.locator('.lt-anteprima img')).toBeVisible();
+  await expect(app.locator('.lt-anteprima button')).toHaveText('Salva questa copertina');
+  await expect(app.locator('.lt-riga')).toContainText('9780306406157');
+  await app.locator('.lt-riga a[href^="#/aggiungi"]').click();
+  await expect(app.locator('main input[name=q]')).toHaveValue('9780306406157');
+  await app.open('/libro/' + id);
+  await app.locator('[data-lt=recommend]').click();
+  await expect(app.locator('.lt-riga')).toBeVisible();
+  await app.open('/catalogo/scopri');
+  await app.locator('.lt-comandi input[type=search]').fill('astronaut stranded on mars');
+  await app.locator('[data-lt=talpa]').click();
+  await expect(app.locator('.lt-riga')).toBeVisible();
+  await app.locator('.lt-multi summary').click();
+  await app.locator('.lt-multi input').fill('0300178727, 024543391937');
+  await app.locator('.lt-multi button').click();
+  await expect(app.locator('.lt-riga')).toBeVisible();
+  expect(sent).toEqual(['9780441172719', '9780441172719', 'astronaut stranded on mars', '0300178727, 024543391937']);
+  await app.open('/impostazioni');
+  await input.fill('');
+  await app.locator('main form button.p').click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', '/settings')).librarything_key).toBeFalsy();
 });

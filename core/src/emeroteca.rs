@@ -752,7 +752,10 @@ pub(crate) fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             drop_covers(app, &[&v["pdf"]]);
             ok(json!({}))
         }
-        ("GET", [id]) => ok(masthead(&app.db(), num(id)?)?),
+        ("GET", [id]) => {
+            let c = app.db();
+            ok(crate::dewey::with_name(&c, masthead(&c, num(id)?)?)?)
+        }
         ("PUT", [id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| save_masthead(c, Some(id), &b))?; ok(json!({ "id": id })) }
         ("DELETE", [id]) => {
             let id = num(id)?;

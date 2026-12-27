@@ -1,5 +1,6 @@
 //! Dewey notation rules (DeweyValidator) and the bundled classification trees.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub fn is_valid(c: &str) -> bool {
@@ -41,56 +42,82 @@ pub fn chain(c: &str) -> Vec<String> {
     v
 }
 
-#[derive(Deserialize)]
-struct Node {
-    code: String,
-    name: String,
-    #[serde(default)]
-    children: Vec<Node>,
-}
-
 #[derive(Serialize, Clone, Debug)]
 pub struct Entry {
     pub code: String,
     pub name: String,
 }
 
-fn load(json: &str) -> Vec<Entry> {
-    fn walk(n: Vec<Node>, out: &mut Vec<Entry>) {
-        for x in n {
-            out.push(Entry { code: x.code, name: x.name });
-            walk(x.children, out);
+struct Index {
+    entries: Vec<Entry>,
+    children: BTreeMap<String, Vec<usize>>,
+}
+
+impl Index {
+    fn load(json: &str) -> Self {
+        let names: BTreeMap<String, String> = serde_json::from_str(json).expect("bundled Dewey data");
+        let mut children = BTreeMap::<String, Vec<usize>>::new();
+        for (i, code) in names.keys().enumerate() {
+            // Some decimal subdivisions omit intermediate levels in the abridged tables.
+            let ancestor = chain(code).into_iter().rev().skip(1).find(|c| names.contains_key(c));
+            children.entry(ancestor.unwrap_or_default()).or_default().push(i);
         }
+        let entries = names.into_iter().map(|(code, name)| Entry { code, name }).collect();
+        Self { entries, children }
     }
-    let mut v = vec![];
-    walk(serde_json::from_str(json).expect("bundled dewey data"), &mut v);
-    v
+}
+
+fn index(locale: &str) -> &'static Index {
+    macro_rules! table {
+        ($lang:literal) => {{
+            static INDEX: OnceLock<Index> = OnceLock::new();
+            INDEX.get_or_init(|| Index::load(include_str!(concat!("../data/dewey_", $lang, ".json"))))
+        }};
+    }
+    match locale.split(['-', '_']).next().unwrap_or_default() {
+        "it" | "" => table!("it"),
+        "fr" => table!("fr"),
+        "es" => table!("es"),
+        "de" => table!("de"),
+        "ar" => table!("ar"),
+        "zh" => table!("zh"),
+        "ca" => table!("ca"),
+        "da" => table!("da"),
+        _ => table!("en"),
+    }
 }
 
 pub fn entries(locale: &str) -> &'static [Entry] {
-    static IT: OnceLock<Vec<Entry>> = OnceLock::new();
-    static EN: OnceLock<Vec<Entry>> = OnceLock::new();
-    if locale.starts_with("it") {
-        IT.get_or_init(|| load(include_str!("../data/dewey_it.json")))
-    } else {
-        EN.get_or_init(|| load(include_str!("../data/dewey_en.json")))
-    }
+    &index(locale).entries
 }
 
 pub fn name(code: &str, locale: &str) -> Option<String> {
-    entries(locale).iter().find(|e| e.code == code).map(|e| e.name.clone())
+    let list = entries(locale);
+    list.binary_search_by_key(&code, |e| e.code.as_str()).ok().map(|i| list[i].name.clone())
+}
+
+/// Only decorate the detail response. Names are never stored in the catalogue.
+pub(crate) fn with_name(c: &rusqlite::Connection, mut item: serde_json::Value) -> crate::Res<serde_json::Value> {
+    if let Some(code) = item["classificazione_dewey"].as_str() {
+        let lang = crate::db::setting(c, "lingua")?.unwrap_or_default();
+        if let Some(label) = name(code, &lang) {
+            item["dewey_nome"] = label.into();
+        }
+    }
+    Ok(item)
 }
 
 /// What stands right under a code; the ten classes under none.
 pub fn inside(code: &str, locale: &str) -> Vec<Entry> {
-    entries(locale).iter().filter(|e| parent(&e.code).unwrap_or_default() == code && is_valid(&e.code)).cloned().collect()
+    let idx = index(locale);
+    idx.children.get(code).into_iter().flatten().map(|&i| idx.entries[i].clone()).collect()
 }
 
 pub fn search(q: &str, locale: &str) -> Vec<Entry> {
     let f = crate::text::fold(crate::text::trim(q));
     let t = crate::search::terms(q);
     if f.is_empty() {
-        return entries(locale).iter().filter(|e| level(&e.code) == Some(1)).cloned().collect();
+        return inside("", locale);
     }
     entries(locale).iter().filter(|e| e.code.starts_with(&f) || (!t.is_empty() && crate::search::matches(&e.name, &crate::text::fold(&e.name), &t))).take(40).cloned().collect()
 }

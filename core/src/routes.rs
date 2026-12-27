@@ -3,9 +3,12 @@ use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collec
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+mod fill;
+mod specific;
+
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 28] = ["nome_lettore", "copia_digitali", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 33] = ["librarything_key", "bgg_token", "metadati_automatici", "completa_automatico", "indici_automatici", "nome_lettore", "copia_digitali", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 /// How the pages look: what each choice may be. Nothing chosen is the empty word.
@@ -48,7 +51,10 @@ pub(crate) fn tx<T>(app: &App, f: impl FnOnce(&Connection) -> Res<T>) -> Res<T> 
 fn settings(c: &Connection) -> Res<Value> {
     let mut v = json!({});
     for k in SETTINGS {
-        v[k] = json!(db::setting(c, k)?);
+        let value = db::setting(c, &fill::setting(c, k)?)?;
+        v[k] = if k == "librarything_key" && value.as_ref().is_some_and(|s| !s.is_empty()) {
+            json!(crate::librarything::MASK)
+        } else { json!(value) };
     }
     Ok(v)
 }
@@ -65,6 +71,10 @@ pub(crate) fn drop_covers(app: &App, names: &[&Value]) {
 }
 
 pub(crate) fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
+    save_cover(app, id, bytes, false)
+}
+
+fn save_cover(app: &App, id: i64, bytes: &[u8], only_missing: bool) -> Res<Value> {
     if bytes.len() > 10 * 1024 * 1024 {
         return Err(Error::new(413, "L'immagine supera i 10 MB."));
     }
@@ -72,10 +82,11 @@ pub(crate) fn set_cover(app: &App, id: i64, bytes: &[u8]) -> Res<Value> {
     let old = catalog::get(&app.db(), id)?;
     let name = format!("{id}-{}.{ext}", chrono::Utc::now().timestamp_micros());
     std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
-    let saved = tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", params![name, id])?));
+    let saved = tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL AND (NOT ? OR copertina IS NULL)", params![name, id, only_missing])?));
     if !matches!(saved, Ok(1)) {
         drop_covers(app, &[&json!(name)]);
         saved?;
+        if only_missing { return catalog::get(&app.db(), id); }
         return Err(not_found());
     }
     drop_covers(app, &[&old["copertina"]]);
@@ -156,7 +167,7 @@ fn keys(app: &App) -> Res<scrape::Keys> {
     let off = db::setting(&c, services::OFF)?.unwrap_or_default();
     // the key of a service turned off stays written, and is not used
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty() && !services::ALL.iter().any(|s| s.key == Some(n) && services::is_off(&off, s.id)))) };
-    Ok(scrape::Keys { discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), added: crate::extensions::sources(&c)?, google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
+    Ok(scrape::Keys { bgg:k("bgg_token")?, discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), added: crate::extensions::sources(&c)?, google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -211,7 +222,11 @@ fn lookup(app: &App, b: &Value, by_title: bool) -> Res<Found> {
     let t = |f: &str| b[f].as_str();
     let kind = t("tipo_media").unwrap_or("libro");
     let number = if items::searched(kind, &k) { items::by_number(web, &b["identificatori"], &k)? } else { None };
-    let known = match number { Some(v) => Ok(v), None => match (code_of(b), t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
+    let object = t("tipo_media").filter(|k| matches!(*k, "altro" | "libro" | "audiolibro" | "fumetto"))
+        .filter(|_| code_of(b).is_none()).and_then(|kind| b["identificatori"]["wikidata"].as_str().map(|id|(kind,id)));
+    let known = match (number,object) { (Some(v),_) => Ok(v), (None,Some((kind,id))) => {
+        crate::metadata::object(web,id,&k.lingua,kind)
+    }, (None,None) => match (code_of(b), t("ean").or(t("numero_catalogo").filter(|_| kind == "disco"))) {
         (Some(i), _) => scrape::by_isbn(web, i, &k),
         (_, Some(c)) => items::by_code(web, c, &k),
         _ => Err(Error::new(422, "Il libro non ha un ISBN.")),
@@ -239,7 +254,7 @@ fn compare(app: &App, id: i64) -> Res<Value> {
     let found = &f.item["libro"];
     let mut rows = vec![];
     for k in ["titolo", "sottotitolo", "autori", "editori", "anno_pubblicazione", "collana", "numero_serie", "edizione", "luogo_pubblicazione", "lingua", "original_languages", "numero_pagine", "formato", "tipo_media", "durata_minuti", "numero_catalogo", "paese",
-        "isbn13", "isbn10", "ean", "classificazione_dewey", "classificazione_eta", "prezzo", "parole_chiave", "interpreti", "tracce", "personaggi", "arco", "piattaforma", "giocatori", "descrizione", "identificatori", "copertina_url"] {
+        "isbn13", "isbn10", "ean", "classificazione_dewey", "classificazione_eta", "prezzo", "parole_chiave", "interpreti", "tracce", "personaggi", "arco", "piattaforma", "giocatori", "descrizione", "dimensioni", "extra", "identificatori", "copertina_url"] {
         let mut v = match (&found[k], found[k].as_str()) {
             (Value::Null, _) => continue,
             (_, Some(s)) => json!(match k { "descrizione" => crate::text::html_to_plain(s), "lingua" => crate::lang::normalize(s), "interpreti" | "tracce" => crate::text::lines(s), _ => crate::text::trim(s).into() }),
@@ -259,7 +274,7 @@ fn compare(app: &App, id: i64) -> Res<Value> {
                 who(&now) == who(&v)
             }
             "editori" => { now = json!(list(&now).iter().map(name).collect::<Vec<_>>()); let l = |v: &Value| list(v).iter().map(|x| crate::text::fold(&name(x))).collect::<Vec<_>>(); l(&now) == l(&v) }
-            "identificatori" => {
+            "identificatori" | "extra" => {
                 let new: serde_json::Map<String, Value> = v.as_object().into_iter().flatten().filter(|(s, n)| now[s.as_str()] != **n).map(|(s, n)| (s.clone(), n.clone())).collect();
                 now = json!(now.as_object().into_iter().flatten().filter(|(s, _)| new.contains_key(*s)).map(|(s, n)| (s.clone(), n.clone())).collect::<serde_json::Map<_, _>>());
                 v = json!(new);
@@ -276,6 +291,39 @@ fn compare(app: &App, id: i64) -> Res<Value> {
     Ok(json!({ "campi": rows, "sicuro": f.sure, "fonti": f.item["fonti"] }))
 }
 
+/// Only propose text. A save is a separate operation with a check for intervening edits.
+fn description(app: &App, id: i64) -> Res<Value> {
+    let b = catalog::get(&app.db(), id)?;
+    let mut choices = Vec::new();
+    let result = lookup(app, &b, true);
+    if let Ok(f) = &result {
+        let found = &f.item["libro"];
+        let d = crate::text::html_to_plain(found["descrizione"].as_str().unwrap_or(""));
+        if !d.is_empty() {
+            choices.push(json!({ "descrizione": d, "titolo": found["titolo"], "sicuro": f.sure && (!f.guessed || f.same), "fonte": f.item["fonte_descrizione"].as_str().or(f.item["fonti"][0].as_str()) }));
+        }
+    }
+    if let (Some(t), Some(a), Some("libro" | "audiolibro" | "fumetto")) = (b["titolo"].as_str(), b["autori"][0]["nome"].as_str(), b["tipo_media"].as_str()) {
+        let network = web(app)?;
+        let lang = keys(app)?.lingua;
+        if let Some(intro) = fill::article(&*network, t, a, &lang) {
+            choices.push(json!({"descrizione":intro,"titolo":t,"fonte":"Wikipedia","sicuro":false}));
+        }
+        if choices.iter().all(|x| x["fonte"] == "Wikipedia") {
+            if let Some(d) = scrape::work_details(&*network, t, a).ok().map(|w| w.description).filter(|d| !d.is_empty()) {
+                choices.push(json!({"descrizione":d,"titolo":t,"fonte":"Open Library","sicuro":false}));
+            }
+        }
+    }
+    if choices.is_empty() {
+        if let Err(e) = result { if !matches!(e.status, 404 | 422) { return Err(e); } }
+    }
+    let mut preview = choices.first().cloned().unwrap_or_else(||json!({}));
+    preview["precedente"] = b["descrizione"].clone();
+    preview["alternative"] = json!(choices);
+    Ok(preview)
+}
+
 fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
     let b = catalog::get(&app.db(), id)?;
     let Found { item: found, sure, guessed, same } = lookup(app, &b, by_title)?;
@@ -289,12 +337,24 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
             // a translator alone still wants an author
             "autori" => b[k].as_array().is_none_or(|a| !a.iter().any(|x| x["ruolo"] == "principale")),
             "editori" => b[k].as_array().is_none_or(|a| a.is_empty()),
-            "copertina_url" => b["copertina"].is_null(),
+            // The first ISBN of a work might belong to another edition. The dedicated
+            // queue checks editions by title, author, publisher and language instead.
+            "copertina_url" => b["copertina"].is_null() && !(guessed && matches!(b["tipo_media"].as_str(),Some("libro" | "audiolibro" | "fumetto"))),
             "titolo" => nameless,
             // a guess is good for a plot, not for the number of the edition
             "identificatori" => {
                 let new = services::missing(&b[k], v);
                 if sure && same && !new.as_object().unwrap().is_empty() { set[k] = new; filled.push(k.clone()); }
+                false
+            }
+            "extra" => {
+                if sure && same {
+                    let missing = services::missing(&b[k],v);
+                    if let Some(fields)=missing.as_object().filter(|m|!m.is_empty()) {
+                        filled.extend(fields.keys().map(|key|format!("extra.{key}")));
+                        set[k]=missing;
+                    }
+                }
                 false
             }
             // a code found through the title is taken unless another item here already has it
@@ -387,11 +447,18 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // everything a search finds, to choose it all at once
         ("GET", ["books", "ids"]) => ok(json!({ "ids": catalog::ids(&app.db(), r)? })),
         // what "complete the library" goes through
+        ("GET", ["books", "missing-media"]) => ok(fill::queue(&app.db())?),
+        ("POST", ["books", id, "fill-media"]) => ok(fill::one(app, num(id)?, &r.json()?)?),
+        ("GET", ["books", "specific"]) => ok(specific::queue(&app.db())?),
+        ("POST", ["books", id, "specific"]) => ok(specific::fill(app,num(id)?,&r.json()?)?),
         ("GET", ["books", "incomplete"]) => ok(tidy::incomplete(&app.db(), r.q("tutti") == "1")?),
         ("GET", ["tidy"]) => ok(tidy::overview(&app.db())?),
         ("POST", ["tidy", "apart"]) => { tidy::keep_apart(&app.db(), &numbers(&r.json()?["ids"]))?; ok(json!({})) }
         ("POST", ["books", "merge"]) => ok(merge(app, &r.json()?)?),
-        ("GET", ["books", id]) => ok(catalog::get(&app.db(), num(id)?)?),
+        ("GET", ["books", id]) => {
+            let c = app.db();
+            ok(dewey::with_name(&c, catalog::get(&c, num(id)?)?)?)
+        }
         ("PUT", ["books", id]) => ok(save_book(app, Some(num(id)?), &r.json()?)?),
         ("DELETE", ["books", id]) => {
             tx(app, |c| catalog::delete(c, num(id)?))?;
@@ -400,6 +467,17 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["books", id, "restore"]) => {
             tx(app, |c| catalog::restore(c, num(id)?))?;
             ok(catalog::get(&app.db(), num(id)?)?)
+        }
+        ("GET", ["books", id, "description"]) => ok(description(app, num(id)?)?),
+        ("PUT", ["books", id, "description"]) => {
+            let (id, body) = (num(id)?, r.json()?);
+            ok(tx(app, |c| {
+                let prev = catalog::get(c, id)?;
+                if prev["descrizione"] != body["precedente"] { return Err(Error::new(409, "La scheda è cambiata. Riaprila e riprova.")); }
+                let d = body["descrizione"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| Error::new(422, "Valore non valido."))?;
+                catalog::save(c, Some(id), &json!({"descrizione":d}))?;
+                Ok(json!({"salvato":true}))
+            })?)
         }
         ("GET", ["books", id, "compare"]) => ok(compare(app, num(id)?)?),
         ("POST", ["books", id, "enrich"]) => ok(enrich(app, num(id)?, r.q("titolo") == "1")?),
@@ -411,8 +489,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["import", "discogs"]) => ok(discogs::import(app, &*web(app)?, &keys(app)?, r)?),
         ("POST", ["books", id, "cover"]) => ok(set_cover(app, num(id)?, &r.body)?),
         ("POST", ["books", id, "cover-url"]) => {
-            let img = scrape::cover(&*web(app)?, r.json()?["url"].as_str().unwrap_or(""))?;
-            ok(set_cover(app, num(id)?, &img)?)
+            let request = r.json()?;
+            let img = scrape::cover(&*web(app)?, request["url"].as_str().unwrap_or(""))?;
+            ok(save_cover(app, num(id)?, &img, request["mancante"] == true)?)
         }
         ("DELETE", ["books", id, "cover"]) => {
             let b = catalog::get(&app.db(), num(id)?)?;
@@ -509,6 +588,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["books", id, "hidden"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::hide(c, &[id], &list_of(&b, "lettori")))?; ok(json!({})) }
         ("PUT", ["books", id, "wish"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::wish(c, id, b["desidera"] == true))?; ok(catalog::get(&app.db(), id)?) }
         // the codes in a frame of the camera, or in a photograph
+        ("GET", ["scan", "queue"]) => ok(scan::pending(&app.db(), None)?),
+        ("PUT", ["scan", "queue"]) => ok(tx(app, |c| scan::pending(c, Some(&r.json()?)))?),
         ("POST", ["scan"]) => ok(json!({ "codici": scan::read(&r.body, r.q("molti") == "1")? })),
         // the files one reads or listens to
         (m, ["ereaders", ..] | ["books", _, "send", ..]) => ok(crate::ereaders::route(app, m, &p, r)?),
@@ -611,6 +692,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["books", id, "collections"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::of_book(c, id, &list_of(&b, "ids")))?; ok(json!({})) }
         ("GET", ["series", "tree"]) => ok(json!({ "items": if r.q("tutte") == "1" { collections::every_series(&app.db())? } else { collections::series(&app.db(), None)? } })),
         ("PUT", ["series", "order"]) => { let b = r.json()?; tx(app, |c| collections::order_series(c, &list_of(&b, "ids")))?; ok(json!({})) }
+        ("POST", ["series", id, "index"]) => ok(crate::series_index::search(app, num(id)?, &r.json()?)?),
+        ("PUT", ["series", id, "index"]) => ok(tx(app, |c| crate::series_index::apply(c, num(id)?, &r.json()?))?),
         ("GET", ["series", id, "inside"]) => ok(collections::one_series(&app.db(), num(id)?)?),
         ("PUT", ["series", id, "numbers"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::renumber(c, id, b["numeri"].as_array().map(Vec::as_slice).unwrap_or_default()))?; ok(json!({})) }
         ("POST", ["series", id, "books"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "aggiunti": tx(app, |c| collections::assign(c, id, &list_of(&b, "ids"), b["da"].as_i64()))? })) }
@@ -698,6 +781,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(catalog::stats(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
+        ("GET", ["stats", "review"]) => ok(figures::review(&app.db(), r)?),
         ("GET", ["stats", "collection"]) => ok(figures::collection(&app.db(), r)?),
         ("GET", ["stats", "loans"]) => ok(figures::lending(&app.db(), r)?),
         ("GET", ["export", "stats"]) => figures::export(&app.db(), r),
@@ -705,6 +789,10 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             use chrono::Datelike;
             ok(reading::figures(&app.db(), r.q("anno").parse().unwrap_or_else(|_| chrono::Local::now().year()))?)
         }
+        ("GET", ["browse"]) => ok(crate::browse::summary(&app.db())?),
+        ("PUT", ["browse"]) => ok(tx(app, |c| crate::browse::change(c, &r.json()?))?),
+        ("GET", ["browse", "discover"]) => ok(crate::browse::discover(&app.db())?),
+        ("GET", ["browse", "quotes"]) => ok(crate::browse::quotes(&app.db(), r.q("q"), r.q("conta") == "1")?),
         ("GET", ["parts"]) => { let c = app.db(); ok(json!({ "raccolte": c.query_row("SELECT (SELECT count(*) FROM raccolte) + (SELECT count(*) FROM collane)", [], |r| r.get::<_, i64>(0))?, "collane": c.query_row("SELECT count(*) FROM collane", [], |r| r.get::<_, i64>(0))?, "archivi": archives::count(&c)?, "emeroteca": crate::emeroteca::count(&c)?, "autori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_autori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "editori": c.query_row("SELECT EXISTS (SELECT 1 FROM libri_editori j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL)", [], |r| r.get::<_, i64>(0))?, "generi": c.query_row("SELECT EXISTS (SELECT 1 FROM libri WHERE deleted_at IS NULL AND genere_id IS NOT NULL)", [], |r| r.get::<_, i64>(0))? })) },
         // ---- archives
         ("POST", ["archives", "import"]) => {
@@ -816,7 +904,13 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             tx(app, |c| {
                 for (k, v) in b.as_object().into_iter().flatten().filter(|(k, _)| SETTINGS.contains(&k.as_str())) {
                     let v = v.as_str().map(crate::text::trim).unwrap_or("");
-                    if k == "lingua" && !crate::extensions::language(c, v)? || !look_ok(k, v) {
+                    if k == "librarything_key" {
+                        if v == crate::librarything::MASK { continue; }
+                        if v.len() > 256 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+                            return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
+                        }
+                    }
+                    if k == "lingua" && !crate::extensions::language(c, v)? || !look_ok(k, v) || matches!(k.as_str(), "indici_automatici" | "completa_automatico" | "metadati_automatici") && !matches!(v, "0" | "1" | "") {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {
@@ -831,7 +925,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                     }
                     // Saving a service or loan duration must not rebuild the search index.
                     if k == "lingua" && db::setting(c, k)?.as_deref() == Some(v) { continue; }
-                    db::set_setting(c, k, &if k == services::OFF { services::clean(v) } else { v.to_string() })?;
+                    db::set_setting(c, &fill::setting(c, k)?, &if k == services::OFF { services::clean(v) } else { v.to_string() })?;
                     if k == "lingua" {
                         db::seed_genres(c, v)?;
                         // each language has its alphabet
@@ -844,12 +938,15 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["settings", id]) if services::ALL.iter().any(|s| s.id == *id && s.key.is_some())
             && services::is_off(&db::setting(&app.db(), services::OFF)?.unwrap_or_default(), id) => ok(json!({ "stato": "spento" })),
+        ("GET", ["settings", "librarything"]) => ok(crate::librarything::query(app, "test", &Value::Null)?),
+        ("POST", ["librarything", action]) => ok(crate::librarything::query(app, action, &r.json()?)?),
         ("GET", ["settings", "discogs"]) => {
             let k = keys(app)?;
             ok(json!({ "stato": k.discogs.map_or("assente", |t| items::token_state(&*app.web, &t)) }))
         }
         ("GET", ["settings", "tmdb"]) => ok(json!({ "stato": keys(app)?.tmdb.map_or("assente", |t| tmdb::state(&*app.web, &t)) })),
         ("GET", ["settings", "comicvine"]) => ok(json!({ "stato": keys(app)?.comicvine.map_or("assente", |t| comicvine::state(&*app.web, &t)) })),
+        ("GET", ["settings", "bgg"]) => ok(json!({ "stato": keys(app)?.bgg.map_or("assente", |t| crate::bgg::state(&*app.web, &t)) })),
         ("GET", ["settings", "omdb"]) => ok(json!({ "stato": keys(app)?.omdb.map_or("assente", |t| services::omdb_state(&*app.web, &t)) })),
         ("GET", ["settings", "europeana"]) => ok(json!({ "stato": keys(app)?.europeana.map_or("assente", |t| europeana::state(&*app.web, &t)) })),
         ("GET", ["services"]) => {
@@ -934,6 +1031,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(authors::one(&*web(app)?, q, &keys(app)?.lingua)?)
         }
         ("PUT", ["authors", id]) => ok(save_author(app, num(id)?, r.json()?)?),
+        ("POST" | "DELETE", [kind @ ("authors" | "publishers"), id, "photo"]) => {
+            ok(name_image(app, kind, num(id)?, (m == "POST").then_some(&r.body))?)
+        }
         (_, [kind, rest @ ..]) if KINDS.contains(kind) => match (m, rest) {
             ("GET", []) => ok(catalog::entities(&app.db(), kind, r.q("q"), r.q("solo") == "nome")?),
             ("POST", []) => {
@@ -987,6 +1087,36 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
     }
 }
 
+/// The name and its image change independently. Never accept a file path from the form.
+fn name_image(app: &App, kind: &str, id: i64, data: Option<&[u8]>) -> Res<Value> {
+    let author = kind == "authors";
+    let (field, prefix, ext) = if author { ("ritratto", "r", "jpg") } else { ("logo", "m", "png") };
+    let old = catalog::entity_get(&app.db(), kind, id)?[field].clone();
+    let name = if let Some(bytes) = data {
+        if bytes.len() > 10 * 1024 * 1024 { return Err(Error::new(413, "L'immagine supera i 10 MB.")); }
+        let bytes = if author { pictures::photo(bytes) } else { pictures::logo(bytes) }
+            .ok_or_else(|| Error::new(422, "Il file non è un'immagine JPEG, PNG, GIF o WebP."))?;
+        let name = format!("{prefix}{id}-{}.{ext}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
+        let path = app.dir.join("copertine").join(&name);
+        let mut file = std::fs::File::create_new(&path)?;
+        if let Err(e) = std::io::Write::write_all(&mut file, &bytes) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(e.into());
+        }
+        Some(name)
+    } else { None };
+    let result = tx(app, |c| {
+        let sql = if author {
+            "UPDATE main.autori SET ritratto = ?1, ritratto_fonte = NULL, ritratto_licenza = NULL, ritratto_autore = NULL WHERE id = ?2 AND ritratto IS ?3"
+        } else { "UPDATE main.editori SET logo = ?1 WHERE id = ?2 AND logo IS ?3" };
+        if c.execute(sql, params![name, id, old.as_str()])? == 0 { return Err(Error::new(409, "La scheda è cambiata. Riaprila e riprova.")); }
+        catalog::entity_get(c, kind, id)
+    });
+    if result.is_err() { drop_covers(app, &[&json!(name)]); } else { drop_covers(app, &[&old]); }
+    result
+}
+
 /// Saves an author; with the address of a portrait, the picture comes first: without it nothing changes.
 fn save_author(app: &App, id: i64, mut b: Value) -> Res<Value> {
     let old = catalog::entity_get(&app.db(), "authors", id)?;
@@ -1022,7 +1152,7 @@ fn codes(app: &App, text: &str) -> Res<Value> {
 }
 
 /// The book already on the shelf for this ISBN, in either form.
-fn owned(app: &App, i: &str) -> Res<Value> {
+pub(crate) fn owned(app: &App, i: &str) -> Res<Value> {
     let (a, b) = isbn::typed(i).map(|i| isbn::variants(&i)).unwrap_or_default();
     let c = app.db();
     let x = catalog::rows(&c, "SELECT id, titolo, is_desiderata FROM libri WHERE deleted_at IS NULL AND (isbn10 = ?1 OR isbn13 = ?2 OR ean = ?2) LIMIT 1", &[a, b.or_else(|| isbn::normalize_ean(i))].map(|v| v.map(rusqlite::types::Value::Text).unwrap_or(rusqlite::types::Value::Null)))?;

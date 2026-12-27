@@ -33,7 +33,7 @@ for (const p of ['', '/arrivi', '/prestiti', '/schede', `?dal=${y}-01-01&al=${y}
 });
 test('the series of the figures are the ones of their pages', async ({ app }) => {
   await app.open('/statistiche/collane');
-  await expect(app.locator('main tbody tr')).toHaveText(/Prima\s*2 su 3\s*1 su 2\s*1/);
+  await expect(app.locator('main tbody tr')).toHaveText(/Prima\s*2 su 3 · Stima\s*1 su 2\s*1/);
   await app.locator('.cifre a', { hasText: 'con numeri mancanti' }).click();
   await expect(results(app)).toHaveText('Risultati: 1');
   await app.locator('.gruppo a').first().click();
@@ -61,4 +61,53 @@ test('the reading of a year keeps its old address', async ({ app }) => {
   await expect(app.locator('#anno')).toBeVisible();
   await app.locator('#capitoli').getByRole('link', { name: 'Letture' }).click();
   await expect(app.locator('#anno')).toBeVisible();
+});
+
+test('an online index alone cannot prove a complete series', async ({ app, lib }) => {
+  let series;
+  for (const [i, titolo] of ['Il visconte dimezzato', 'Il barone rampante', 'Il cavaliere inesistente'].entries()) {
+    series = (await lib.api('POST', '/books', { titolo, collana: 'I nostri antenati', numero_serie: String(i + 1) })).collana_id;
+  }
+  expect((await lib.api('POST', '/series/' + series + '/index', { automatico: true })).salvato).toBe(true);
+  await app.open('/statistiche/collane');
+  const complete = app.locator('.cifre a', { hasText: 'senza mancanze' }).locator('b');
+  const row = app.locator('main tbody tr', { hasText: 'I nostri antenati' });
+  await expect(row).toContainText('3 su 3 · Stima');
+  await expect(complete).toHaveText('0');
+  await lib.api('PUT', '/series/' + series, { volumi: 3 });
+  await app.reload();
+  await expect(complete).toHaveText('1');
+  await expect(row).not.toContainText('Stima');
+});
+
+test('a calendar review compares periods and saves only its chosen page or quotation', async ({ app, lib }) => {
+  const item = await lib.api('POST', '/books', { titolo: 'La pioggia', data_acquisizione: '2024-02-08', stato_lettura: 'letto', date_read: '2024-02-29' });
+  await lib.api('POST', '/books', { titolo: 'Il diario nascosto', data_acquisizione: '2024-02-08', non_pubblicare: 1 });
+  for (const [citazione, testo] of [[1, 'Una pagina'], [0, 'Riservato']]) await lib.api('POST', '/books/' + item.id + '/notes', { citazione, testo, quando: '2024-02-15' });
+  await app.open('/statistiche/resoconto?mesi=1&dal=2024-02-09&media=libro');
+  const box = app.locator('.resoconto');
+  await expect(box.locator('[name=al]')).toHaveValue('2024-02-29');
+  await expect(box.locator('.volume')).toHaveCount(1);
+  await expect(box).toContainText('La pioggia');
+  const pic = async trigger => {
+    await trigger.click();
+    const png = await app.save_(() => app.locator('dialog .azioni .p').click());
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1440, 1440]);
+  };
+  await pic(box.locator('[data-mosaico]'));
+  await box.locator('[data-gruppo=citazioni]').click();
+  await expect(box).toContainText('Una pagina');
+  await expect(box).not.toContainText('Riservato');
+  await pic(box.locator('[data-frase]'));
+  await box.locator('[data-gruppo=arrivi]').click();
+  await expect(box).not.toContainText('Il diario nascosto');
+  await box.locator('[name=mesi]').selectOption('3');
+  await box.getByRole('button', { name: 'Applica' }).click();
+  await expect(app).toHaveURL(/mesi=3/);
+  await expect(box.locator('[name=dal]')).toHaveValue('2024-01-01');
+  await expect(box.locator('[name=al]')).toHaveValue('2024-03-31');
+  await box.getByRole('link', { name: 'Precedente' }).click();
+  await expect(box.locator('[name=dal]')).toHaveValue('2023-10-01');
+  await app.setViewportSize({ width: 390, height: 800 });
+  expect(await app.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toEqual(0);
 });

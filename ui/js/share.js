@@ -113,3 +113,65 @@ export async function cardDialog(b) {
     submit: async (v, f) => { try { await navigator.clipboard.writeText(f.elements.testo.value); } catch { f.elements.testo.select(); if (!document.execCommand('copy')) throw new Error(t('Copia non riuscita: seleziona il testo e copialo manualmente.')); } },
   })) toast(t('Scheda copiata.'));
 }
+
+// One local image per visible page. A quote is included only by an explicit choice.
+export async function reviewImage(books, title, dates, quote) {
+  const covers = await Promise.all(books.map(b => b.copertina ? load(coverUrl(b, true) + '&colori=1') : null));
+  await document.fonts.ready;
+  let canvas;
+  const saved = await ask({
+    title: t('Anteprima'), ok: t('Salva l’immagine'),
+    body: h`<canvas class="mostra" role="img" aria-label="${t('Anteprima dell’immagine')}"></canvas><p>${t('L’immagine si salva o si copia: non viene inviata a nessuno.')}</p>`,
+    ready: w => {
+      canvas = $('canvas', w);
+      canvas.width = canvas.height = 1440;
+      const x = canvas.getContext('2d');
+      x.fillStyle = '#f6f1e8'; x.fillRect(0, 0, 1440, 1440);
+      x.fillStyle = STAR; x.font = '600 29px ' + SANS; x.fillText('PINAKES', 78, 89);
+      x.fillStyle = INK; x.font = '500 67px ' + SERIF; x.fillText(title, 74, 185, 1280);
+      x.textAlign = 'right'; x.font = '400 31px ' + SANS; x.fillText(dates, 1362, 89, 900);
+      x.fillRect(78, 230, 1284, 2);
+      x.textAlign = 'left';
+      if (quote) {
+        let size = 68, words;
+        do {
+          size -= 2;
+          x.font = '500 ' + size + 'px ' + SERIF;
+          words = lines(x, '“' + quote.testo.slice(0, 3000) + '”', 1220, Math.floor(850 / (size * 1.25)));
+        } while (words.at(-1).endsWith('…') && size > 36);
+        const y = 735 - (words.length - 1) * size * 0.625;
+        words.forEach((s, i) => x.fillText(s, 100, y + i * size * 1.25));
+        x.font = '500 43px ' + SERIF; x.fillText(quote.titolo, 100, 1260, 1220);
+        x.font = '400 32px ' + SANS; x.fillText([quote.autore, quote.pagina].filter(Boolean).join(' · '), 100, 1320, 1220);
+        return;
+      }
+      const cols = Math.min(books.length, Math.ceil(Math.sqrt(books.length * 1.5)));
+      const rows = Math.ceil(books.length / cols), dx = 1320 / cols, dy = 1120 / rows;
+      books.forEach((b, i) => {
+        const image = covers[i], ratio = image ? image.width / image.height : 2 / 3;
+        const height = Math.min(dy - 26, (dx - 26) / ratio), width = height * ratio;
+        const first = Math.floor(i / cols) * cols;
+        const cx = 720 + (i % cols + 0.5 - Math.min(cols, books.length - first) / 2) * dx;
+        const top = 260 + (Math.floor(i / cols) + 0.5) * dy - height / 2;
+        x.save(); x.translate(cx - width / 2, top);
+        x.shadowColor = '#291e2540'; x.shadowBlur = 14; x.shadowOffsetY = 8;
+        if (image) x.drawImage(image, 0, 0, width, height);
+        else {
+          x.fillStyle = ['#164544', '#56253f', '#23294c', '#9c3928'][b.id % 4];
+          x.fillRect(0, 0, width, height);
+          x.shadowColor = 'transparent'; x.fillStyle = '#fff2d6';
+          x.font = '500 ' + width * 0.112 + 'px ' + SERIF;
+          lines(x, b.titolo, width * 0.82, 6).forEach((s, n) => x.fillText(s, width * 0.09, width * (0.22 + n * 0.135)));
+          x.font = '400 ' + width * 0.075 + 'px ' + SANS;
+          x.fillText(b.autore || '', width * 0.09, height - width * 0.11, width * 0.82);
+        }
+        x.restore();
+      });
+    },
+    submit: async () => {
+      const blob = await new Promise(ok => canvas.toBlob(ok, 'image/png'));
+      if (!blob || !await savePicture(blob, title + ' ' + dates)) throw new Error(t('Nessuna modifica salvata.'));
+    },
+  });
+  if (saved) toast(t('Immagine salvata.'));
+}

@@ -12,7 +12,7 @@ const test = base.extend({
     await new Promise((ok, no) => { p.stdout.on('data', d => /ready/.test(d) && ok()); p.stderr.on('data', d => no(new Error(String(d)))); p.on('exit', c => no(new Error('devserver ' + c))); });
     const url = `http://127.0.0.1:${port}/`;
     const api = async (method, p, body) => { const r = await fetch(url + 'api' + p, { method, body: body && JSON.stringify(body) }); const v = await r.json(); if (!r.ok) throw new Error(`${method} ${p}: ${JSON.stringify(v)}`); return v; };
-    await api('PUT', '/settings', { lingua: 'it' });
+    if (!info.project.name.startsWith('languages')) await api('PUT', '/settings', { lingua: 'it' });
     await use({ url, api, dir });
     p.removeAllListeners('exit'); p.kill();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

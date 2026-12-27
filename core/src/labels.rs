@@ -4,6 +4,8 @@ use crate::{catalog, db, isbn, text, App, Error, Reply, Req, Res};
 use krilla::{geom::{PathBuilder, Point, Rect}, num::NormalizedF32, page::PageSettings, paint::Fill, color::rgb, surface::Surface, text::{Font, TextDirection}, Document};
 use serde_json::{json, Value};
 
+mod scripts;
+
 const REGULAR: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 const BOLD: &[u8] = include_bytes!("../fonts/DejaVuSans-Bold.ttf");
 pub(crate) const MM: f32 = 72.0 / 25.4;
@@ -106,7 +108,7 @@ pub(crate) fn paper(sheets: &[Vec<Line>]) -> Res<Vec<u8>> {
             let mut y = edge;
             while let Some((t, bold, size, step)) = left.first().filter(|x| y + x.3 <= h - edge) {
                 y += step;
-                s.draw_text(Point::from_xy(edge, y), if *bold { f.1.clone() } else { f.0.clone() }, *size, t, false, TextDirection::Auto);
+                f.draw(&mut s, Point::from_xy(edge, y), *bold, *size, t);
                 left = &left[1..];
             }
             s.finish();
@@ -124,7 +126,7 @@ impl Fonts {
     }
     pub(crate) fn width(&self, t: &str, bold: bool, size: f32) -> f32 {
         let f = if bold { &self.3 } else { &self.2 };
-        t.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).unwrap_or(1200) as f32).sum::<f32>() / f.units_per_em() as f32 * size
+        t.chars().map(|c| if scripts::chinese(c) { f.units_per_em() as f32 } else { f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).unwrap_or(1200) as f32 }).sum::<f32>() / f.units_per_em() as f32 * size
     }
     /// Breaks between words, and inside one only when it is longer than the line.
     pub(crate) fn wrap(&self, t: &str, bold: bool, size: f32, max: f32) -> Vec<String> {
@@ -146,7 +148,7 @@ impl Fonts {
         let mut size = (h * 0.8).min(28.0);
         loop {
             let l = self.wrap(t, bold, size, w);
-            let whole = t.split_whitespace().all(|x| self.width(x, bold, size) <= w);
+            let whole = t.split(|c: char| c.is_whitespace() || scripts::chinese(c)).all(|x| self.width(x, bold, size) <= w);
             if (l.len() as f32 * size * 1.18 <= h && (whole || size <= 5.0)) || size <= 3.0 { return (size, l) }
             size -= 0.25;
         }
@@ -200,7 +202,7 @@ fn lines(s: &mut Surface, f: &Fonts, l: &[&(Block, f32)], x: f32, mut y: f32, w:
                 let mut top = y + (bh - step * lines.len().min(max) as f32) / 2.0 + size * 0.93;
                 for line in lines.iter().take(max) {
                     let at = x + (w - f.width(line, *bold, size)) / 2.0;
-                    s.draw_text(Point::from_xy(at, top), if *bold { f.1.clone() } else { f.0.clone() }, size, line, false, TextDirection::Auto);
+                    f.draw(s, Point::from_xy(at, top), *bold, size, line);
                     top += step;
                 }
             }

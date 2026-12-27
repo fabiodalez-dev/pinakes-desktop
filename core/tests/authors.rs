@@ -67,3 +67,30 @@ fn it_survives_a_backup_and_a_merge() {
     // and another change does not lose the picture that has the name of the author who is gone
     assert_eq!(l.put(&format!("/api/authors/{other}"), json!({ "pseudonimo": "Dedalus" }))["ritratto"], a["ritratto"]);
 }
+
+#[test]
+fn local_author_and_publisher_images_survive_restore_and_reject_bad_replacements() {
+    let l = lib();
+    let author = eco(&l);
+    fill(&l, author);
+    let publisher = l.post("/api/publishers", json!({ "nome": "Casa" }))["id"].as_i64().unwrap();
+    let png = include_bytes!("../../ui/icon.png");
+    for (kind, id, key) in [("authors", author, "ritratto"), ("publishers", publisher, "logo")] {
+        let path = format!("/api/{kind}/{id}");
+        let url = format!("{path}/photo");
+        let (status, record) = l.send(&url, png);
+        assert_eq!(status, 200, "{record}");
+        assert!(record["ritratto_fonte"].is_null());
+        let name = record[key].as_str().unwrap();
+        let image = format!("/api/covers/{}?v={name}", name.split('-').next().unwrap());
+        let bytes = l.file(&image);
+        assert!(!bytes.is_empty());
+        if kind == "publishers" { assert!(bytes.starts_with(b"\x89PNG")); }
+        assert_eq!(l.send(&url, b"not a photo").0, 422);
+        assert_eq!(l.get(&path)[key], name);
+        let other = lib();
+        assert_eq!(other.send("/api/restore", &l.file("/api/backup")).0, 200);
+        assert_eq!(other.file(&image), bytes);
+        assert_eq!(other.get(&path)[key], name);
+    }
+}

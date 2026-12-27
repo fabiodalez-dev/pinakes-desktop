@@ -44,10 +44,10 @@ export async function paint(b) {
 export function covers(root) {
   if (still()) return () => {};
   const near = r => r.bottom > -200 && r.top < innerHeight + 200, was = new Map();
-  $$('.corpo .volume', root).forEach(v => { const r = v.getBoundingClientRect(); if (near(r)) was.set($('a', v).hash, r); });
+  $$('.corpo .volume:has(a)', root).forEach(v => { const r = v.getBoundingClientRect(); if (near(r)) was.set($('a', v).hash, r); });
   return now => {
     let i = 0;
-    for (const v of $$('.corpo .volume', now)) {
+    for (const v of $$('.corpo .volume:has(a)', now)) {
       const r = v.getBoundingClientRect();
       if (!near(r)) continue;
       const o = was.get($('a', v).hash);

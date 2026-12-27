@@ -403,13 +403,28 @@ fn dewey_codes() {
     for loc in pinakes_core::words::LANGS {
         let e = dewey::entries(loc);
         let all: std::collections::HashSet<&str> = e.iter().map(|e| e.code.as_ref()).collect();
-        assert!(all.len() > 900 && all.len() == e.len(), "{loc}: {} codes, {} rows", all.len(), e.len());
+        assert_eq!(all.len(), 1321, "{loc}");
+        assert_eq!(all.len(), e.len());
+        assert!(e.iter().all(|x| !x.name.trim().is_empty()), "{loc}");
+        assert!(e.iter().map(|x| &x.code).eq(dewey::entries("it").iter().map(|x| &x.code)), "{loc}");
+        let mut pending = dewey::inside("", loc);
+        assert_eq!(pending.len(), 10);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(node) = pending.pop() {
+            pending.extend(dewey::inside(&node.code, loc));
+            assert!(seen.insert(node.code), "{loc}");
+        }
+        assert_eq!(seen.len(), e.len(), "{loc}");
         for e in e {
             assert!(dewey::is_valid(&e.code), "{loc} {}", e.code);
             // the tables skip some steps after the point, never the three figures before it
             assert!(all.contains(&e.code[..3]) && all.contains(format!("{}0", &e.code[..2]).as_str()) && all.contains(format!("{}00", &e.code[..1]).as_str()), "{loc}: {} hangs from nothing", e.code);
         }
     }
+    for (lang, term) in [("it", "mammiferi"), ("en", "mammals"), ("fr", "mammiferes"), ("es", "mamiferos"), ("de", "Säugetiere"), ("ar", "الثَّدْيِيَّات"), ("zh", "哺乳动物"), ("ca", "mamífers"), ("da", "pattedyr")] {
+        assert!(dewey::search(term, lang).iter().any(|e| e.code == "599"), "{lang}: {term}");
+    }
+    assert_eq!(dewey::name("641.5945", "zh-CN").as_deref(), Some("意大利烹饪"));
     // a code deeper than the bundled tables
     let l = lib();
     let id = l.book(json!({ "titolo": "Donne", "classificazione_dewey": "305.42097" }));

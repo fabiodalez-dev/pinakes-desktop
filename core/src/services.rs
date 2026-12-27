@@ -15,7 +15,9 @@ pub struct Service {
 }
 const fn free(id: &'static str, hosts: &'static [&'static str]) -> Service { Service { id, hosts, key: None, pause: 0 } }
 
-pub const ALL: [Service; 20] = [
+pub const ALL: [Service; 22] = [
+    Service { id: "librarything", hosts: &["www.librarything.com"], key: Some("librarything_key"), pause: 1100 },
+    Service { id: "bgg", hosts: &["boardgamegeek.com"], key: Some("bgg_token"), pause: 5000 },
     // Its host is chosen by the owner. Withholding the endpoint stops the lookup.
     Service { id: "custom", hosts: &[], key: Some("custom_url"), pause: 0 },
     free("sbn", &["opac.sbn.it"]),
@@ -33,7 +35,7 @@ pub const ALL: [Service; 20] = [
     Service { id: "musicbrainz", hosts: &["musicbrainz.org", "coverartarchive.org"], key: None, pause: 1100 },
     free("deezer", &["api.deezer.com"]),
     Service { id: "tmdb", hosts: &["api.themoviedb.org"], key: Some("tmdb_key"), pause: 50 },
-    free("wikidata", &["www.wikidata.org", "wikipedia.org", "wikimedia.org"]),
+    free("wikidata", &["www.wikidata.org", "query.wikidata.org", "wikipedia.org", "wikimedia.org"]),
     Service { id: "omdb", hosts: &["www.omdbapi.com"], key: Some("omdb_key"), pause: 200 },
     Service { id: "comicvine", hosts: &["comicvine.gamespot.com"], key: Some("comicvine_key"), pause: 1100 },
     Service { id: "europeana", hosts: &["api.europeana.eu"], key: Some("europeana_key"), pause: 200 },

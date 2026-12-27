@@ -3,6 +3,8 @@ import { $, $$, api, ask, checkbox, count, fail, field, get, h, icon, inside, pu
 import { render, restart } from './app.js';
 import { inviteTo } from './home.js';
 import { shelfGrid } from './books.js';
+import { resetFill } from './fill.js';
+import { endBatch } from './tidy.js';
 
 const MAY = () => ({ guarda: t('Guarda soltanto'), presta: t('Presta e riprende'), gestisce: t('Modifica tutto') });
 /** What the one who keeps the library is called, here and in the choice on top. */
@@ -51,7 +53,9 @@ export async function chooser(el) {
   if (!items.length) return put(el, '');
   put(el, h`<label><span class="sr">${t('Chi usa la biblioteca adesso')}</span><select>${[[0, keeper(await get('/settings'))], ...items.map(p => [p.id, p.nome])].map(([k, l]) => h`<option value="${k}" ${k === (ora ?? 0) ? h`selected` : ''}>${l}</option>`)}</select></label>`);
   $('select', el).onchange = async e => {
-    try { await api('PUT', '/readers/now', { id: +e.target.value || null }); await restart(); $('#lettore select')?.focus(); } catch (x) { fail(x); render(); }
+    const id = +e.target.value || null;
+    e.target.disabled = true;
+    try { await endBatch(); resetFill(); await api('PUT', '/readers/now', { id }); await restart(); $('#lettore select')?.focus(); } catch (x) { fail(x); render(); }
   };
 }
 

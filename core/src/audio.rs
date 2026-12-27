@@ -43,6 +43,8 @@ pub fn info(path: &Path, kind: &str) -> Res<Info> {
     if let Some(y) = s.get(&["DATE", "YEAR"]) { m.insert("anno_pubblicazione".into(), year(y)); }
     if let Some(l) = s.get(&["LANGUAGE"]){ m.insert("lingua".into(), json!(crate::lang::normalize(l))); }
     if let Some(i) = s.get(&["ISBN"]) { crate::ebook::code(&mut m, i); }
+    crate::metadata::add(&mut m,"formato_audio",&kind.to_uppercase());
+    if !s.chapters.is_empty(){crate::metadata::add(&mut m,"capitoli",&s.chapters.len().to_string());}
     let secs = Some(s.secs).filter(|n| n.is_finite() && (1.0..1e7).contains(n)).map(|n| n.round() as i64);
     if let Some(n) = secs { m.insert("durata_minuti".into(), json!(((n + 30) / 60).max(1))); }
     Ok(Info { item: m, cover: s.cover, locked: s.locked, secs })
@@ -69,7 +71,7 @@ fn said(path: &Path, kind: &str) -> Res<Said> {
 fn plain(b: &[u8]) -> String {
     let (Some(k), b) = (b.first(), b.get(1..).unwrap_or(&[])) else { return String::new() };
     match k {
-        1 | 2 => { let big = *k == 2 || b.starts_with(&[0xfe, 0xff]); let b = if b.starts_with(&[0xfe, 0xff]) || b.starts_with(&[0xff, 0xfe]) { &b[2..] } else { b }; let u: Vec<u16> = b.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect(); String::from_utf16_lossy(&u) }
+        1 | 2 => { let big = *k == 2 || b.starts_with(&[0xfe, 0xff]); let b = if b.starts_with(&[0xfe, 0xff]) || b.starts_with(&[0xff, 0xfe]) { &b[2..] } else { b }; let u: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect(); String::from_utf16_lossy(&u) }
         3 => String::from_utf8_lossy(b).into_owned(),
         _ => encoding_rs::WINDOWS_1252.decode_without_bom_handling(b).0.into_owned(),
     }
@@ -77,7 +79,7 @@ fn plain(b: &[u8]) -> String {
 /// A first part closed by a zero, and what comes after it.
 fn halves(b: &[u8]) -> (&[u8], &[u8]) {
     let (k, b) = (b.first().copied().unwrap_or(0), b.get(1..).unwrap_or(&[]));
-    if k == 1 || k == 2 { let i = b.chunks_exact(2).position(|c| c == [0, 0]).map_or(b.len(), |i| i * 2); (&b[..i], b.get(i + 2..).unwrap_or(&[])) } else { let i = b.iter().position(|x| *x == 0).unwrap_or(b.len()); (&b[..i], b.get(i + 1..).unwrap_or(&[])) }
+    if k == 1 || k == 2 { let i = b.as_chunks::<2>().0.iter().position(|&c| c == [0, 0]).map_or(b.len(), |i| i * 2); (&b[..i], b.get(i + 2..).unwrap_or(&[])) } else { let i = b.iter().position(|x| *x == 0).unwrap_or(b.len()); (&b[..i], b.get(i + 1..).unwrap_or(&[])) }
 }
 fn with(k: u8, b: &[u8]) -> String { plain(&[&[k], b].concat()) }
 fn id3(b: &[u8], v: u8, s: &mut Said, deep: bool) {
@@ -188,7 +190,7 @@ fn words<'a>(tracks: &[&'a [u8]]) -> Option<&'a [u8]> {
     let tracks = &tracks[..tracks.len().min(TRACKS)];
     let mut told = std::collections::HashMap::new();
     for t in tracks.iter().filter(|t| inside(t, &[b"mdia", b"hdlr"]).and_then(|b| b.get(8..12)) == Some(b"text")) { if let Some(n) = number(t) { told.entry(n).or_insert(*t); } }
-    tracks.iter().filter_map(|t| inside(t, &[b"tref", b"chap"])).flat_map(|b| b.chunks_exact(4).map(|c| be(c, 0, 4))).take(NAMED).find_map(|n| told.get(&n).copied())
+    tracks.iter().filter_map(|t| inside(t, &[b"tref", b"chap"])).flat_map(|b| b.as_chunks::<4>().0.iter().map(|c| be(c, 0, 4))).take(NAMED).find_map(|n| told.get(&n).copied())
 }
 fn list(b: &[u8]) -> Vec<(f64, String)> {
     let (mut v, mut i) = (vec![], if b.first() == Some(&1) { 9 } else { 5 });
@@ -204,8 +206,8 @@ fn track(f: &mut File, t: &[u8]) -> Option<Vec<(f64, String)>> {
     let (same, many) = (be(stsz, 4, 4), (be(stsz, 8, 4) as usize).min(CHAPTERS));
     let mut begins = vec![];
     let mut now = 0u64;
-    for r in stts.get(8..)?.chunks_exact(8) { for _ in 0..be(r, 0, 4) { if begins.len() >= many { break; } begins.push(now); now = now.saturating_add(be(r, 4, 4)); } }
-    let runs: Vec<(u64, u64)> = stsc.get(8..)?.chunks_exact(12).map(|r| (be(r, 0, 4), be(r, 4, 4))).collect();
+    for r in stts.get(8..)?.as_chunks::<8>().0 { for _ in 0..be(r, 0, 4) { if begins.len() >= many { break; } begins.push(now); now = now.saturating_add(be(r, 4, 4)); } }
+    let runs: Vec<(u64, u64)> = stsc.get(8..)?.as_chunks::<12>().0.iter().map(|r| (be(r, 0, 4), be(r, 4, 4))).collect();
     let (mut v, mut run) = (vec![], 0);
     for c in 0..(be(places, 4, 4) as usize).min(CHAPTERS) {
         while runs.get(run + 1).is_some_and(|r| r.0 <= c as u64 + 1) { run += 1; }

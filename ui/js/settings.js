@@ -1,4 +1,4 @@
-import { $, $$, api, checkbox, fail, field, frameTheme, get, h, icon, LANGS, native, openFolder, openLink, put, showError, t, toast } from './lib.js';
+import { $, $$, api, checkbox, fail, field, frameTheme, get, h, icon, inside, LANGS, native, openFolder, openLink, put, showError, t, toast } from './lib.js';
 import { restart } from './app.js';
 import { homeBox } from './home.js';
 import { programsBox } from './programs.js';
@@ -73,6 +73,8 @@ export async function settings(el) {
     <section id="aspetto" class="blocco"></section>
     <fieldset id="servizi"><legend>${t('Servizi di importazione')}</legend><p>${t('Da qui arrivano i dati e le copertine quando aggiungi un libro, un disco o un film.')}</p>
       <h2>${t('Con una tua chiave')}</h2><div class="servizi">
+        ${service('librarything', 'LibraryThing', t('Edizioni, consigli e ricerca Talpa. Solo su richiesta, per uso non commerciale.'), s.librarything_key, h`${field('librarything_key', t('Chiave di {s}', { s: 'LibraryThing' }), s.librarything_key, { type: 'password', attrs: 'dir="ltr" autocomplete="off" spellcheck="false"', help: t('Cancella il campo e salva per rimuovere la chiave.') })}`, t('Crea una chiave'))}
+        ${service('bgg', 'BoardGameGeek', t('Meccaniche, espansioni e gioco base dal codice BoardGameGeek.'), s.bgg_token, h`${field('bgg_token', t('Token di BoardGameGeek'), s.bgg_token, { type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Apri BoardGameGeek'))}
         ${service('discogs', 'Discogs', t('Dischi: edizioni, tracce, etichetta, codice a barre. Con il token è il primo servizio interrogato.'), s.discogs_token, h`${field('discogs_token', t('Token di Discogs'), s.discogs_token, { help: t('È gratuito: si crea nelle impostazioni sviluppatore del tuo account.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea il token sul sito di Discogs'))}
         ${service('tmdb', 'TMDB', t('Film e serie: trama, interpreti, locandina ed età consigliata nella tua lingua. Con la chiave è il primo servizio interrogato.'), s.tmdb_key, h`${field('tmdb_key', t('Chiave di TMDB'), s.tmdb_key, { help: t('È gratuita per uso personale: vanno bene sia la chiave API sia il token di lettura.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di TMDB'))}
         ${service('omdb', 'OMDb', t('I voti di IMDb, Rotten Tomatoes e Metacritic nella scheda di ogni film.'), s.omdb_key, h`${field('omdb_key', t('Chiave di OMDb'), s.omdb_key, { help: t('È gratuita, fino a mille richieste al giorno: arriva per email.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Chiedi la chiave sul sito di OMDb'))}
@@ -80,7 +82,19 @@ export async function settings(el) {
         ${service('google', 'Google Books', t('Libri: dati, descrizioni e copertine, anche di edizioni recenti.'), s.google_key, h`${field('google_key', t('Chiave Google Books'), s.google_key, { help: t('È gratuita: si crea nella console di Google Cloud, attivando Books API.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Crea la chiave sul sito di Google'))}
         ${service('europeana', 'Europeana', t('Libri antichi e rari, anche senza ISBN, dalle biblioteche d’Europa. Viene interrogata per ultima, se gli altri servizi non danno risultati.'), s.europeana_key, h`${field('europeana_key', t('Chiave di Europeana'), s.europeana_key, { help: t('È gratuita: si chiede dal proprio account.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}`, t('Chiedi la chiave sul sito di Europeana'))}
         ${service('custom', t('Server API personale'), t('Titoli, descrizioni e copertine da un server personale, come il plugin API Book Scraper di Pinakes web. È interrogato prima degli altri servizi.'), s.custom_url, h`${field('custom_url', t('Indirizzo del server'), s.custom_url, { ph: 'https://…/{isbn}', help: t('{isbn} viene sostituito dal codice. Se manca, il codice è aggiunto alla fine come ?isbn=.') })}${field('custom_key', t('Chiave del server'), s.custom_key, { help: t('Viene inviata nell’intestazione X-API-Key. Lascia vuoto il campo se il server non la richiede.'), type: 'password', attrs: 'autocomplete="off" spellcheck="false"' })}${field('custom_timeout', t('Attesa massima, in secondi'), s.custom_timeout || 10, { type: 'number', attrs: 'min="5" max="60"' })}`, t('Come deve rispondere il server'))}</div>
-      <section id="fonti">${switches((s.servizi_spenti || '').split(','))}</section></fieldset>
+      <section id="fonti">${switches((s.servizi_spenti || '').split(','))}
+        <div class="riquadro indici-preferenze"><h3>${t('Descrizioni e copertine')}</h3>
+          ${checkbox('completa_automatico', t('Cerca i dati mancanti dei libri all’avvio'), s.completa_automatico === '1')}
+          <p>${t('Una volta al giorno, i cataloghi attivi ricevono ISBN oppure titolo, autore, editore e lingua dei libri in casa. Puoi seguire o fermare la ricerca in «Da sistemare».')}</p>
+        </div>
+        <div class="riquadro indici-preferenze"><h3>${t('Dati specifici')}</h3>
+          ${checkbox('metadati_automatici', t('Completa i dati specifici all’avvio e dopo il salvataggio'), s.metadati_automatici === '1')}
+          <p>${t('I cataloghi attivi ricevono i codici o il titolo e l’autore. Si aggiungono solo dati mancanti con una corrispondenza sicura.')}</p>
+        </div>
+        <div class="riquadro indici-preferenze"><h3>${t('Indici delle collane')}</h3>
+          ${checkbox('indici_automatici', t('Cerca l’indice quando apro una collana'), s.indici_automatici !== '0')}
+          <p>${t('Wikidata e Open Library ricevono il nome della collana. Il confronto con i libri avviene sul computer. Le correzioni manuali restano prioritarie.')}</p>
+        </div></section></fieldset>
     </form>
     <section class="blocco" id="casa"></section>
     <section class="blocco" id="rete"></section>
@@ -119,11 +133,11 @@ export async function settings(el) {
   const author = 'https://github.com/fabiodalez-dev', repo = author + '/pinakes-desktop';
   const links = { web: author + '/Pinakes', progetto: repo, 'autore-app': author, licenza: repo + '/blob/main/LICENSE', segnala: repo + '/issues/new' };
   for (const [id, url] of Object.entries(links)) $('#' + id, el).onclick = async () => { try { await openLink(url); } catch (x) { fail(x); } };
-  const SITE = { discogs: 'https://www.discogs.com/settings/developers', tmdb: 'https://www.themoviedb.org/settings/api', omdb: 'https://www.omdbapi.com/apikey.aspx', comicvine: 'https://comicvine.gamespot.com/api/', europeana: 'https://www.europeana.eu/account/api-keys', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
+  const SITE = { librarything: 'https://www.librarything.com/developer/tokens', bgg: 'https://boardgamegeek.com/applications', discogs: 'https://www.discogs.com/settings/developers', tmdb: 'https://www.themoviedb.org/settings/api', omdb: 'https://www.omdbapi.com/apikey.aspx', comicvine: 'https://comicvine.gamespot.com/api/', europeana: 'https://www.europeana.eu/account/api-keys', google: 'https://console.cloud.google.com/apis/library/books.googleapis.com', custom: 'https://github.com/fabiodalez-dev/Pinakes/tree/main/storage/plugins/api-book-scraper' };
   $$('[data-crea]', el).forEach(b => b.onclick = () => openLink(SITE[b.dataset.crea]));
   const form = $('form', el), save = $('.salva-preferenze button', form), pending = $('.salva-preferenze span', form);
   // Only changed fields go out. Appearance has its own live save.
-  const entries = () => Object.fromEntries($$('#generali [name], .servizio [name]', form).map(i => [i.name, i.value.trim()]));
+  const entries = () => ({ ...Object.fromEntries($$('#generali [name], .servizio [name]', form).map(i => [i.name, i.value.trim()])), metadati_automatici: form.elements.metadati_automatici.checked ? '1' : '0', indici_automatici: form.elements.indici_automatici.checked ? '1' : '0', completa_automatico: form.elements.completa_automatico.checked ? '1' : '0' });
   const saved = { ...entries(), servizi_spenti: turnedOff(form) };
   const changes = () => Object.fromEntries(Object.entries({ ...entries(), servizi_spenti: turnedOff(form) }).filter(([k, v]) => saved[k] !== v));
   const dirty = () => { pending.textContent = appearance.pending() || Object.keys(changes()).length ? t('Da salvare') : ''; };
@@ -148,6 +162,12 @@ export async function settings(el) {
     const reveal = put(document.createElement('button'), t('Mostra'));
     reveal.type = 'button'; reveal.className = 'link rivela'; reveal.setAttribute('aria-controls', secret.id);
     secret.before(reveal);
+    if (id === 'librarything') {
+      secret.onfocus = () => { if (secret.value === '••••••••') secret.select(); };
+      const hideMask = () => { reveal.hidden = secret.value === '••••••••'; };
+      secret.addEventListener('input', hideMask);
+      hideMask();
+    }
     reveal.onclick = () => {
       secret.type = secret.type === 'password' ? 'text' : 'password';
       reveal.textContent = secret.type === 'password' ? t('Mostra') : t('Nascondi');
@@ -160,11 +180,18 @@ export async function settings(el) {
       inputs.forEach(i => { i.readOnly = true; i.removeAttribute('aria-invalid'); $('.err', i.closest('.f'))?.remove(); });
       try {
         await api('PUT', '/settings', v);
+        if (id === 'librarything') inside.libraryThing = !!v.librarything_key && toggle.checked && !inside.is;
+        if (id === 'librarything' && v.librarything_key) {
+          v.librarything_key = secret.value = '••••••••';
+          secret.type = 'password';
+          reveal.textContent = t('Mostra');
+          reveal.hidden = true;
+        }
         Object.assign(saved, v);
         dirty();
         const r = await get('/settings/' + id), k = r.stato, got = [r.titolo && t('titolo'), r.descrizione && t('descrizione'), r.copertina && t('copertina')].filter(Boolean);
         if (r.codice && k in SAID) { note.hidden = false; note.textContent = k === 'ok' && got.length ? t('Per {c} ha dato: {n}.', { c: r.codice, n: got.join(', ') }) : t(SAID[k], { c: r.codice }); }
-        show(...({ spento: ['', t('Disattivato')], sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], finito: ['fuori', t('Finito per oggi')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k] ?? ['scaduto', t('Risposta non valida')]));
+        show(...({ token: ['scaduto', t('Chiave non valida o limite raggiunto.')], spento: ['', t('Disattivato')], sconosciuto: ['letto', t('Collegato')], strano: ['scaduto', t('Risposta non valida')], ok: ['letto', t('Collegato')], rifiutato: ['scaduto', t('Chiave rifiutata')], finito: ['fuori', t('Finito per oggi')], muto: ['fuori', t('Non risponde')], assente: ['', t('Da collegare')] }[k] ?? ['scaduto', t('Risposta non valida')]));
       } catch (x) {
         status();
         showError(form, x);

@@ -1,5 +1,5 @@
 // Authors and publishers: the whole list, to search and put in order or only to look at, and a page for each one.
-import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, portrait, put, ROLES, shown, sure, t, toast, waitFocus } from './lib.js';
+import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, portrait, put, ROLES, shown, sure, t, toast, upload, waitFocus } from './lib.js';
 import { instead, go, render } from './app.js';
 import { genreOf } from './genres.js';
 import { outside } from './services.js';
@@ -18,6 +18,70 @@ const works = x => (x.opere ?? []).map(b => b.titolo).join(', ') + (x.in_casa > 
 const wrote = x => !Object.keys(x.ruoli ?? {}).length || !!(x.ruoli.principale || x.ruoli['co-autore']);
 const did = x => Object.keys(ROLES).filter(r => x.ruoli?.[r] && !['principale', 'co-autore'].includes(r)).map(r => t(ROLES[r])).join(', ');
 
+// A portrait when available, otherwise the initials in the spelling used by the library.
+const signature = (k, x) => {
+  const author = k === 'autori';
+  if (!author && x.logo) return h`<img class="marchio-editore" loading="lazy" src="${portrait({ ritratto: x.logo })}" alt="${t('Logo di {n}', { n: x.nome })}">`;
+  if (author && x.ritratto) return h`<img class="ritratto" loading="lazy" src="${portrait(x)}" alt="${t('Ritratto di {n}', { n: x.nome })}">`;
+  const words = (x.pseudonimo || x.nome).trim().split(/\s+/u);
+  const initials = (author && words.length > 1 ? [words[0], words.at(-1)] : [words[0]]).map(w => [...w][0]).join('').toLocaleUpperCase(locale);
+  return h`<span class="sigla ${author ? 'monogramma' : 'edizione'} tinta${x.id % 5}" aria-hidden="true">${initials}</span>`;
+};
+
+function directory(out, k, list, p, set) {
+  const letters = [...new Set(list.map(x => x.iniziale))];
+  const initial = letters.includes(p.lettera) ? p.lettera : '';
+  const shown = initial ? list.filter(x => x.iniziale === initial) : list;
+  const author = k === 'autori', one = KIND[k][2];
+  const item = (x, i) => {
+    const books = (x.opere ?? []).slice(0, x.in_casa);
+    const facts = author ? [did(x), life(x), x.nazionalita].filter(Boolean).join(' · ') : '';
+    const n = x.in_casa === 1 ? t('1 titolo') : t('{n} titoli', { n: count(x.in_casa) });
+    return h`<li>${!p.sort && shown[i - 1]?.iniziale !== x.iniziale ? h`<div class="lettera sr"><h2>${x.iniziale}</h2></div>` : ''}
+      <a href="#/catalogo?${one}=${x.id}">
+        ${signature(k, x)}
+        <span class="dati-nome"><strong>${called(k, x)}</strong>
+          <small>${n}${facts ? ' · ' + facts : ''}</small>
+          ${books.length ? h`<span class="opere">${books.map(b => b.titolo).join(' · ')}</span>` : ''}
+        </span>
+        <span class="esempi" aria-hidden="true">${books.map(b => cover(b))}</span>${icon('giu')}
+      </a></li>`;
+  };
+  put(out, h`${letters.length > 1 ? h`<div class="alfabeto" role="group" aria-label="${t('Iniziale')}">${['', ...letters].map((l, i) => h`<button type="button" data-iniziale="${i}" aria-pressed="${String(initial === l)}">${l || t('Tutti')}</button>`)}</div>` : ''}
+    <ul class="nomi">${shown.map(item)}</ul>`);
+  $('[role=status]', out.parentElement).textContent = t('Risultati: {n}', { n: count(shown.length) });
+  $$('[data-iniziale]', out).forEach(b => b.onclick = () => {
+    const i = +b.dataset.iniziale;
+    set({ lettera: i ? letters[i - 1] : '' });
+    waitFocus(`main [data-iniziale="${i}"]`);
+  });
+}
+
+const uploadLabel = k => k === 'autori' ? t('Carica ritratto') : t('Carica logo');
+const photoButton = (k, x, small) => h`<button type="button" class="b${small ? ' ico' : ''}" data-immagine="${x.id}" aria-label="${uploadLabel(k)} ${x.nome}" title="${uploadLabel(k)}">${icon('foto')}${small ? '' : uploadLabel(k)}</button>`;
+async function changePhoto(k, x) {
+  const path = `/${KIND[k][0]}/${x.id}/photo`;
+  const done = await ask({
+    title: uploadLabel(k),
+    body: h`<p>${called(k, x)}</p><div class="foto-nome">${signature(k, x)}</div>${field('immagine', t('Immagine dal computer'), '', { type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp,image/gif" required' })}`,
+    ready: d => {
+      const file = $('input[type=file]', d), save = $('.azioni .p', d);
+      save.disabled = true;
+      let url;
+      const release = () => { if (url) URL.revokeObjectURL(url); };
+      d.addEventListener('close', release, { once: true });
+      file.onchange = () => {
+        release();
+        save.disabled = !file.files.length;
+        if (save.disabled) return;
+        url = URL.createObjectURL(file.files[0]);
+        put($('.foto-nome', d), h`<img alt="" src="${url}">`);
+      };
+    },
+    submit: (_, f) => upload(path, f.elements.immagine.files[0]),
+  });
+  if (done) { toast(t('Salvato.')); render(); }
+}
 const form = (k, x) => k === 'autori' ? h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('pseudonimo', t('Pseudonimo'), x?.pseudonimo)}<div class="griglia">${field('data_nascita', t('Nascita'), x?.data_nascita)}${field('data_morte', t('Morte'), x?.data_morte)}</div>${field('nazionalita', t('Nazionalità'), x?.nazionalita)}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('biografia', t('Biografia'), x?.biografia, { area: 1 })}`
   : h`${field('nome', t('Nome'), x?.nome, { attrs: 'required' })}${field('sito_web', t('Sito web'), x?.sito_web, { ph: 'https://' })}${field('indirizzo', t('Indirizzo'), x?.indirizzo)}<div class="griglia">${field('telefono', t('Telefono'), x?.telefono)}${field('email', t('Email'), x?.email, { type: 'email' })}${field('referente_nome', t('Referente'), x?.referente_nome)}${field('referente_telefono', t('Telefono del referente'), x?.referente_telefono)}${field('referente_email', t('Email del referente'), x?.referente_email, { type: 'email' })}${field('codice_fiscale', t('Codice fiscale'), x?.codice_fiscale)}</div>${field('note', t('Note'), x?.note, { area: 1 })}`;
 const edit = (k, x) => ask({ title: x ? t('Modifica') : t('Aggiungi'), body: form(k, x), submit: v => api(x ? 'PUT' : 'POST', `/${KIND[k][0]}${x ? '/' + x.id : ''}`, v) }).then(o => { if (o) toast(t('Salvato.')); return o; });
@@ -42,10 +106,10 @@ export async function namesList(el, m, q) {
   const list = known.filter(x => (!p.paese || x.nazionalita === p.paese) && (!p.quanti || (p.quanti === '0') === !x.in_casa));
   if (p.sort === 'libri') list.sort((a, b) => b.in_casa - a.in_casa);
   const path = `${look ? '/catalogo' : '/archivio'}/${k}`;
-  const set = n => { const u = new URLSearchParams(Object.entries({ ...p, ...n }).filter(([, v]) => v)).toString(); go(path + (u ? '?' + u : '')); };
+  const set = n => { const u = new URLSearchParams(Object.entries({ ...p, ...(look && !('sort' in n) ? { lettera: '' } : {}), ...n }).filter(([, v]) => v)).toString(); go(path + (u ? '?' + u : '')); };
   const pick = (name, label, l) => h`<label><span class="sr">${label}</span><select name="${name}">${l.map(([v, w]) => h`<option value="${v}" ${v === (p[name] || '') ? h`selected` : ''}>${w}</option>`)}</select></label>`;
   const many = !look && known.some(x => !x.in_casa) || p.quanti;
-  put(el, h`<div class="${look ? 'corpo' : ''}"><div class="testa"><div><h1>${t(title)}</h1><p>${t(words)} <span role="status">${t('Risultati: {n}', { n: count(list.length) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button></div>`}</div>
+  put(el, h`<div class="${look ? 'corpo indice-consulta ' + k : ''}"><div class="testa"><div><h1>${t(title)}</h1><p>${look ? '' : t(words)} <span role="status">${t('Risultati: {n}', { n: count(list.length) })}</span></p></div>${look ? '' : h`<div class="azioni"><button type="button" class="b p" id="n">${icon('piu')}${t('Aggiungi')}</button></div>`}</div>
     <form class="barra" role="search" aria-label="${k === 'autori' ? t('Autori') : t('Editori')}"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${k === 'autori' ? t('Nome, pseudonimo o nazionalità') : t('Nome o sito')}"></label>
       ${others ? pick('ruolo', t('Ruolo'), [['', p.q ? t('Autori e collaboratori') : t('Autori')], ['altri', t('Altri collaboratori')], ['tutti', t('Tutti')]]) : ''}
       ${from.length || p.paese ? pick('paese', t('Nazionalità'), [['', t('Ogni nazionalità')], ...from.map(x => [x, x])]) : ''}
@@ -60,16 +124,10 @@ export async function namesList(el, m, q) {
   $('#n', el)?.addEventListener('click', async () => { if (await edit(k)) render(); });
   if (!list.length) return void put(out, h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p>${all.length ? '' : t('Arrivano da soli quando aggiungi qualcosa.')}</p></div>`);
 
-  if (look) {
-    const link = x => h`<li><a href="#/catalogo?${one}=${x.id}">${fan(x)}<span><strong>${called(k, x)}</strong><small>${[did(x), life(x), x.nazionalita].filter(Boolean).join(', ') || works(x)}</small></span><b>${count(x.in_casa)}<span class="sr"> ${t('Libri')}</span></b></a></li>`;
-    if (p.sort === 'libri') return void put(out, h`<ul class="nomi">${list.map(link)}</ul>`);
-    const letters = new Map();
-    list.forEach(x => letters.set(x.iniziale, [...letters.get(x.iniziale) ?? [], x]));
-    return void put(out, h`<div class="lettere">${[...letters].map(([l, xs]) => h`<section class="lettera l${Math.min(3, xs.length)}"><h2>${l}</h2><ul class="nomi">${xs.map(link)}</ul></section>`)}</div>`);
-  }
+  if (look) return directory(out, k, list, p, set);
   const STEP = 300, chosen = new Set(), box = $('.scelti', el);
   let upto = STEP;
-  const table = () => put(out, h`<div class="tabw"><table class="tab nomi-tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th>${k === 'autori' ? h`<th>${t('Vita')}</th><th>${t('Nazionalità')}</th>` : h`<th>${t('Sito web')}</th>`}<th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${list.slice(0, upto).map(x => h`<tr><td><input type="checkbox" value="${x.id}" ${chosen.has(x.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${x.nome}"></td><td><div class="chi-e">${fan(x)}<div><a href="#/libri?${one}=${x.id}">${called(k, x)}</a><small>${[did(x), works(x)].filter(Boolean).join(' · ')}</small></div></div></td>${k === 'autori' ? h`<td>${life(x)}</td><td>${x.nazionalita}</td>` : h`<td>${x.sito_web ? outside(x.sito_web, x.sito_web.replace(/^https?:\/\/|\/$/g, '')) : ''}</td>`}<td class="num">${count(x.in_casa)}${x.libri > x.in_casa ? h`<br><small>${t('Desideri')} ${count(x.libri - x.in_casa)}</small>` : ''}</td><td><div class="azioni" style="justify-content:flex-end"><button type="button" class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button type="button" class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>
+  const table = () => put(out, h`<div class="tabw"><table class="tab nomi-tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th>${k === 'autori' ? h`<th>${t('Vita')}</th><th>${t('Nazionalità')}</th>` : h`<th>${t('Sito web')}</th>`}<th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${list.slice(0, upto).map(x => h`<tr><td><input type="checkbox" value="${x.id}" ${chosen.has(x.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${x.nome}"></td><td><div class="chi-e">${x.ritratto || x.logo ? signature(k, x) : fan(x)}<div><a href="#/libri?${one}=${x.id}">${called(k, x)}</a><small>${[did(x), works(x)].filter(Boolean).join(' · ')}</small></div></div></td>${k === 'autori' ? h`<td>${life(x)}</td><td>${x.nazionalita}</td>` : h`<td>${x.sito_web ? outside(x.sito_web, x.sito_web.replace(/^https?:\/\/|\/$/g, '')) : ''}</td>`}<td class="num">${count(x.in_casa)}${x.libri > x.in_casa ? h`<br><small>${t('Desideri')} ${count(x.libri - x.in_casa)}</small>` : ''}</td><td><div class="azioni" style="justify-content:flex-end">${photoButton(k, x, true)}<button type="button" class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button type="button" class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>
     ${list.length > upto ? h`<div class="altri"><button type="button" class="b" id="altri">${t('Mostra altri')}</button></div>` : ''}`);
   const picked = () => list.filter(x => chosen.has(x.id));
   const draw = () => {
@@ -81,7 +139,8 @@ export async function namesList(el, m, q) {
   out.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'altri') { upto += STEP; table(); $$('tbody tr', out)[upto - STEP]?.querySelector('a').focus(); return; }
-    const x = list.find(i => i.id == (b.dataset.mod ?? b.dataset.del));
+    const x = list.find(i => i.id == (b.dataset.mod ?? b.dataset.del ?? b.dataset.immagine));
+    if (b.dataset.immagine) return changePhoto(k, x);
     if (b.dataset.mod ? await edit(k, x) : await remove(k, [x])) render();
   };
   box.onclick = async e => {
@@ -106,16 +165,17 @@ export async function heading(p, look, wish) {
   // how to reach a publisher: only where one manages
   const reach = look || one === 'autore' ? [] : [x.indirizzo, x.telefono, x.email, x.referente_nome && [`${t('Referente')}: ${x.referente_nome}`, x.referente_telefono, x.referente_email].filter(Boolean).join(', '), x.codice_fiscale && `${t('Codice fiscale')}: ${x.codice_fiscale}`].filter(Boolean);
   const from = one === 'autore' ? origin(x) : [];
-  const html = h`<section class="filtrato" aria-labelledby="di-chi">${x.ritratto ? h`<img class="ritratto" src="${portrait(x)}" alt="${t('Ritratto di {n}', { n: x.nome })}">` : ''}<div><p>${one === 'autore' ? wrote(x) ? t('Filtrato per autore') : t('Filtrato per collaboratore') : t('Filtrato per editore')}</p><h2 id="di-chi">${called(k, x)}</h2>${facts ? h`<p>${facts}</p>` : ''}${reach.map(r => h`<p>${r}</p>`)}${words ? h`<p class="testo breve">${words}</p>` : ''}${words?.length > 260 ? h`<button type="button" class="link" id="di-piu" aria-expanded="false">${t('Leggi tutto')}</button>` : ''}
+  const html = h`<section class="filtrato${look ? ' profilo' : ''}" aria-labelledby="di-chi">${look || x.ritratto || x.logo ? signature(k, x) : ''}<div>${look ? h`<a class="ritorno-indice" href="#/catalogo/${k}">${icon('su')}${t(KIND[k][1])}</a>` : ''}<p class="${look ? 'sr' : ''}">${one === 'autore' ? wrote(x) ? t('Filtrato per autore') : t('Filtrato per collaboratore') : t('Filtrato per editore')}</p><h2 id="di-chi">${called(k, x)}</h2>${facts ? h`<p>${facts}</p>` : ''}${reach.map(r => h`<p>${r}</p>`)}${words ? h`<p class="testo breve">${words}</p>` : ''}${words?.length > 260 ? h`<button type="button" class="link" id="di-piu" aria-expanded="false">${t('Leggi tutto')}</button>` : ''}
       ${from.length ? h`<p class="origine"><small>${from.map((s, i) => h`${i ? '. ' : ''}${s}`)}</small></p>` : ''}${!p[other] && near.items.length > 1 ? h`<div class="vicini" role="group" aria-label="${other === 'editore' ? t('Pubblicato da') : t('Autori pubblicati')}">${near.items.slice(0, 12).map(o => h`<a class="chip" href="#${base}?${one}=${id}&${other}=${o.id}">${o.pseudonimo || o.nome} <small>${count(o.n)}</small></a>`)}</div>` : ''}
       ${look && there.total ? h`<p>${t('Desideri')}: ${there.items.map((b, i) => h`${i ? ', ' : ''}<a href="#/scheda/${b.id}">${b.titolo}</a>`)}${there.total > there.items.length ? '…' : ''}</p>` : ''}</div>
-    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`${one === 'autore' ? h`<button type="button" class="b" id="wiki">${icon('rete')}${t('Cerca su Wikipedia')}</button>` : ''}${x.ritratto ? h`<button type="button" class="b" id="di-foto">${icon('foto')}${t('Togli il ritratto')}</button>` : ''}<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
+    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`${one === 'autore' ? h`<button type="button" class="b" id="wiki">${icon('rete')}${t('Cerca su Wikipedia')}</button>` : ''}${photoButton(k, x, false)}${x.ritratto || x.logo ? h`<button type="button" class="b" id="di-foto">${icon('foto')}${x.logo ? t('Togli il logo') : t('Togli il ritratto')}</button>` : ''}<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
   const wire = el => {
     $('#di-mod', el)?.addEventListener('click', async () => { if (await edit(k, x)) render(); });
     $('#di-via', el)?.addEventListener('click', async () => { if (await remove(k, [x])) go('/archivio/' + k); });
     const wait = async (b, f) => { b.disabled = true; try { await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
     $('#wiki', el)?.addEventListener('click', e => wait(e.currentTarget, () => askWikipedia(x)));
-    $('#di-foto', el)?.addEventListener('click', async e => { const b = e.currentTarget; if (await sure(t('Togliere il ritratto?'), t('Puoi cercarlo di nuovo quando vuoi.'), t('Togli'))) wait(b, async () => { await api('PUT', `/authors/${id}`, { ritratto: '' }); render(); }); });
+    $('[data-immagine]', el)?.addEventListener('click', () => changePhoto(k, x));
+    $('#di-foto', el)?.addEventListener('click', async e => { const b = e.currentTarget; if (await sure(x.logo ? t('Togliere il logo?') : t('Togliere il ritratto?'), t('Puoi cercarlo di nuovo quando vuoi.'), t('Togli'))) wait(b, async () => { await api('DELETE', `/${KIND[k][0]}/${id}/photo`); render(); }); });
     $('#di-piu', el)?.addEventListener('click', e => { const on = $('.filtrato .testo', el).classList.toggle('breve'); e.target.setAttribute('aria-expanded', String(!on)); e.target.textContent = on ? t('Leggi tutto') : t('Riduci'); });
   };
   return { html, wire };

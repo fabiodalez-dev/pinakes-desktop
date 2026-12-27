@@ -205,7 +205,7 @@ mod eyes {
             if new {
                 let known: Option<Retained<NSArray<NSString>>> = msg_send![&*ask, supportedRecognitionLanguagesAndReturnError: std::ptr::null_mut::<*mut NSError>()];
                 let known: Vec<String> = known.map(|k| k.iter().map(|s| s.to_string()).collect()).unwrap_or_default();
-                let want: Vec<Retained<NSString>> = ["it-IT", "en-US", "fr-FR", "de-DE", "es-ES", "da-DK"].iter().filter(|l| known.iter().any(|k| k == *l)).map(|l| NSString::from_str(l)).collect();
+                let want: Vec<Retained<NSString>> = ["it-IT", "en-US", "fr-FR", "de-DE", "es-ES", "da-DK", "ar-SA", "zh-Hans"].iter().filter(|l| known.iter().any(|k| k == *l)).map(|l| NSString::from_str(l)).collect();
                 if !want.is_empty() { let l = NSArray::from_retained_slice(&want); let _: () = msg_send![&*ask, setRecognitionLanguages: &*l]; }
             }
             let data = NSData::with_bytes(png.get_ref());
