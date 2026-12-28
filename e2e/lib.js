@@ -45,4 +45,6 @@ const contrast = (...two) => {
   return (a + 0.05) / (b + 0.05);
 };
 const sheet = n => path.join(ROOT, 'core/tests/fixtures', n);
-module.exports = { test, expect, contrast, sheet };
+/** The engine Playwright has for Linux without a window leaves the box of a date empty: the one of the program is tried by the CI in a window. */
+const writesDates = (browserName, headless) => test.skip(browserName === 'webkit' && process.platform === 'linux' && headless, 'no parts of a date to write in');
+module.exports = { test, expect, contrast, sheet, writesDates };

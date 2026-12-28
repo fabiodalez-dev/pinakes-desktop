@@ -138,6 +138,7 @@ test('a loan from the day it leaves to the day it comes back', async ({ app: pag
   await page.getByRole('button', { name: 'Com’è tornato?' }).click();
   await sheet(page).getByLabel('Condizioni al rientro').fill('Costa piegata');
   await sheet(page).getByRole('button', { name: 'Salva' }).click();
+  await expect(page.locator('dialog')).toHaveCount(0);
   await page.open('/prestiti?stato=chiusi');
   await expect(row).toContainText('Rientrato: Costa piegata');
   // the closed one can still be annotated, not rewritten

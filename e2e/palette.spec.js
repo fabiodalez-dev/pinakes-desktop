@@ -7,7 +7,8 @@ test.describe.configure({ mode: 'serial' });
 const pal = page => page.locator('#tavolozza'), field = page => pal(page).getByRole('combobox'), options = page => pal(page).getByRole('option');
 const group = (page, name) => pal(page).getByRole('group', { name, exact: true });
 const first = page => pal(page).locator('[role=option][aria-selected=true]');
-const call = async page => { await page.keyboard.press('ControlOrMeta+k'); await expect(field(page)).toBeFocused(); };
+// a box just closed is still there for a moment, and the keys are its own
+const call = async page => { await expect(page.locator('dialog[open]')).toHaveCount(0); await page.keyboard.press('ControlOrMeta+k'); await expect(field(page)).toBeFocused(); };
 const ask = async (page, words) => { await field(page).fill(words); await expect(pal(page).locator('#tv-lista')).toHaveAttribute('aria-busy', 'false'); };
 const lastOnes = page => page.locator('#operazioni');
 const ids = {};

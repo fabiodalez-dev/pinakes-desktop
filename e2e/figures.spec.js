@@ -1,5 +1,5 @@
 // Every number of the statistics is what one finds after clicking it.
-const { test, expect } = require('./lib.js');
+const { test, expect, writesDates } = require('./lib.js');
 test.describe.configure({ mode: 'serial' });
 const y = new Date().getFullYear(), results = app => app.locator('main .testa p, main p[role=status]').filter({ hasText: 'Risultati' }).first();
 const n = s => +s.replace(/\D/g, '');
@@ -73,8 +73,7 @@ test('the keyboard stays where somebody went after the page was drawn again, how
   await expect(from).toBeFocused();
 });
 test('a period written by hand counts when its dates are whole, not at every digit of a year', async ({ app, browserName, headless }) => {
-  // the engine Playwright has for Linux without a window leaves the box of a date empty: the one of the program is tried by the CI in a window
-  test.skip(browserName === 'webkit' && process.platform === 'linux' && headless, 'no parts of a date to write in');
+  writesDates(browserName, headless);
   await app.open('/statistiche');
   await app.getByLabel('Periodo').selectOption('mie');
   const from = app.getByLabel('Dal', { exact: true }), to = app.getByLabel('Al', { exact: true });

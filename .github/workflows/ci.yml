@@ -43,8 +43,8 @@ jobs:
       - run: npm test -- --shard=${{ matrix.shard }}/2
       # the window of the program on Linux is a WebKitGTK one, and only with a window does Playwright use that
       - name: Dates written by hand, in WebKitGTK
-        if: matrix.shard == 2
-        run: xvfb-run -a npx playwright test --headed --workers=1 --project=books-webkit --project=figures-webkit -g "a date is saved when its field is left|a library with something of everything|a period written by hand"
+        if: ${{ !cancelled() && matrix.shard == 2 }}
+        run: xvfb-run -a npx playwright test --headed --workers=1 --output=test-results/gtk --project=books-webkit --project=figures-webkit -g "a date is saved when its field is left|what is written again in a field|a library with something of everything|a period written by hand"
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: 'playwright-${{ matrix.shard }}', path: test-results }

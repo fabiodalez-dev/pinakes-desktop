@@ -1,6 +1,6 @@
 // The life of a book, by the clicks a person makes. Cases from Pinakes' full-test (phases 3-8, 17-19),
 // issue-34, 53, 58, 63, 66, 74, 78, 83, genre-*, csrf/xss.
-const { test, expect, sheet } = require('./lib');
+const { test, expect, sheet, writesDates } = require('./lib');
 const fs = require('node:fs');
 test.describe.configure({ mode: 'serial' });
 const box = (p, l) => p.getByLabel(l, { exact: true });
@@ -295,8 +295,7 @@ test('a cover taken away comes back with Annulla', async ({ app, lib }) => {
   expect((await lib.api('GET', `/books/${id}`)).copertina).toBe(name);
 });
 test('a date is saved when its field is left, not at every digit of its year', async ({ app, lib, browserName, headless }) => {
-  // the engine Playwright has for Linux without a window leaves the box of a date empty: the one of the program is tried by the CI in a window
-  test.skip(browserName === 'webkit' && process.platform === 'linux' && headless, 'no parts of a date to write in');
+  writesDates(browserName, headless);
   const id = (await lib.api('POST', '/books', { titolo: 'Con le date' })).id, saved = async k => (await lib.api('GET', `/books/${id}`))[k];
   await app.open(`/libro/${id}`);
   const from = app.locator('[name=date_started]'), to = app.locator('[name=date_read]');
@@ -349,7 +348,8 @@ test('a date is saved when its field is left, not at every digit of its year', a
   await expect.poll(() => saved('date_started')).toBe('0020-06-06');
 });
 // the answer to the save may be late, and so may the page that is drawn again after it: the keys that arrive in the field meanwhile are of who is writing
-for (const [what, kept] of [['its save', 'PUT'], ['the page drawn again after it', 'GET']]) test(`what is written again in a field while ${what} is on its way is not taken away`, async ({ app, lib, browserName }) => {
+for (const [what, kept] of [['its save', 'PUT'], ['the page drawn again after it', 'GET']]) test(`what is written again in a field while ${what} is on its way is not taken away`, async ({ app, lib, browserName, headless }) => {
+  writesDates(browserName, headless);
   const id = (await lib.api('POST', '/books', { titolo: 'Con una data' })).id, saved = async () => (await lib.api('GET', `/books/${id}`)).date_started;
   await lib.api('PUT', `/books/${id}`, { date_started: '2024-03-03' });
   await app.open(`/libro/${id}`);

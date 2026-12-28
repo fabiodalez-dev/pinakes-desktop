@@ -79,6 +79,7 @@ test('invited by name: some titles are not there, the rest is read and voted for
   await app.getByRole('button', { name: 'Chi lo vede' }).click();
   await app.locator('dialog').getByLabel('Anna').uncheck();
   await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
+  await expect(app.locator('dialog')).toHaveCount(0);
   await app.open('/impostazioni?s=casa');
   await expect(app.locator('#lettori')).toContainText('1 scelti a mano');
   await app.locator('#lettori').getByRole('button', { name: 'Invita' }).click();
