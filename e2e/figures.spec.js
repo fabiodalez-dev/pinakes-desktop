@@ -72,7 +72,9 @@ test('the keyboard stays where somebody went after the page was drawn again, how
   await app.clock.runFor(2000);
   await expect(from).toBeFocused();
 });
-test('a period written by hand counts when its dates are whole, not at every digit of a year', async ({ app, browserName }) => {
+test('a period written by hand counts when its dates are whole, not at every digit of a year', async ({ app, browserName, headless }) => {
+  // the engine Playwright has for Linux without a window leaves the box of a date empty: the one of the program is tried by the CI in a window
+  test.skip(browserName === 'webkit' && process.platform === 'linux' && headless, 'no parts of a date to write in');
   await app.open('/statistiche');
   await app.getByLabel('Periodo').selectOption('mie');
   const from = app.getByLabel('Dal', { exact: true }), to = app.getByLabel('Al', { exact: true });
@@ -90,11 +92,12 @@ test('a period written by hand counts when its dates are whole, not at every dig
   // from one date to the other nothing moves: the two are a period together
   await leave();
   await expect(to).toBeFocused();
-  await write(`31/12/${y - 2}`);
+  // a day that is also a month: some systems write one first, some the other
+  await write(`12/12/${y - 2}`);
   await app.waitForTimeout(500);
   await expect(app).toHaveURL(/#\/statistiche$/);
   await app.keyboard.press('Enter');
-  await expect(app).toHaveURL(new RegExp(`dal=${y - 2}-01-01&al=${y - 2}-12-31`));
+  await expect(app).toHaveURL(new RegExp(`dal=${y - 2}-01-01&al=${y - 2}-12-12`));
   await expect(app.locator('.cifre li').first()).toContainText('2');
   await expect(app.getByLabel('Al', { exact: true })).toBeFocused();
 });

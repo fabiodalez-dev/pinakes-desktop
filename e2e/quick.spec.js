@@ -16,7 +16,9 @@ async function seed(lib) {
   await lib.api('POST', '/loans', { libro_id: ids.rosa, persona: 'Marta', data_prestito: '2025-01-01', data_scadenza: '2025-02-01' });
 }
 /** The window, as far as the icon goes: it keeps what it was asked, and answers what the test says. */
-const window_ = (app, label) => app.addInitScript(label => {
+const window_ = (app, label, platform = 'MacIntel') => app.addInitScript(([label, platform]) => {
+  // the words are of the system the page finds: the same wherever the tests run
+  Object.defineProperty(navigator, 'platform', { get: () => platform });
   window.asked = []; window.desk = { system: 'macos', icon: false, sight: true, login: false, why: '' };
   window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label } } };
   window.__TAURI__ = { core: { convertFileSrc: x => x, Channel: class {}, invoke: async (cmd, a) => {
@@ -25,7 +27,7 @@ const window_ = (app, label) => app.addInitScript(label => {
     if (cmd === 'desk_login') { if (window.desk.refuse) throw { error: 'Operazione non riuscita.', data: { detail: 'no' } }; window.desk.login = a.on; }
     return cmd.startsWith('desk') ? { ...window.desk } : null;
   } } };
-}, label);
+}, [label, platform]);
 const asked = app => app.evaluate(() => window.asked);
 
 test('the page stands alone, with one field ready, and says what is here: which edition, where, and who has it', async ({ app, lib }) => {

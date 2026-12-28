@@ -396,7 +396,8 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
 fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
-            if !mine { o.remove("private_comment"); }
+            // how far somebody got, and when they finished, is theirs: that a book was read is said, as its votes are
+            if !mine { for k in ["private_comment", "date_started", "date_read", "pagina_corrente", "avanzamento_in"] { o.remove(k); } }
             for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file", "origine", "non_pubblicare",
                 "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami",
                 // how a dynamic collection chooses its items, how wide a shelf is, and when what stands on it was last checked and what was missing
@@ -514,7 +515,8 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["books", _, "diary"] | ["books", _, "editions"] | ["series", _, "inside"] | ["codes"] => true,
         ["overview"] => true,
         ["digital", id, what] | ["digital", id, what, _] => id.parse::<i64>().is_ok() && crate::digital::GUESTS.contains(what) && get(app, "rete_file") == "1",
-        ["overview", what] => *what != "tag",
+        // not the tags, nor the card of the day, which is somebody's diary
+        ["overview", "autore" | "editore" | "collana" | "raccolta" | "genere"] => true,
         ["archives", "units" | "agents" | "activities" | "places"] | ["archives", "units" | "agents" | "activities" | "places", _] => true,
         // not the subscriptions: who sells them and what they cost is for the owner
         ["periodicals"] | ["periodicals", "summary" | "issues" | "articles"] => true,
@@ -774,8 +776,80 @@ fn page(app: &App, url: &str) -> Out {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/table.rs"]
+mod table;
+#[cfg(test)]
 mod tests {
     use super::*;
+    /// The card of the day is a diary: what was read and when, what was written down, to whom something went.
+    #[test]
+    fn the_card_of_the_day_is_of_nobody_who_only_looks() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!("a file") };
+        let then = chrono::Local::now().date_naive() - chrono::Months::new(24);
+        let book = own("POST", "/api/books", json!({ "titolo": "Un diario segreto" }))["id"].clone();
+        own("POST", &format!("/api/books/{book}/readings"), json!({ "inizio": then.to_string(), "fine": then.to_string() }));
+        own("POST", &format!("/api/books/{book}/notes"), json!({ "testo": "Parole mie", "citazione": 1 }));
+        let anna = own("POST", "/api/readers", json!({ "nome": "Anna" }))["id"].as_i64().unwrap();
+        let guest = |manages, reader| Guest { id: String::new(), manages, reader };
+        let seen = |g: &Guest, m: &str, p: &str| match answer(&app, g, Req::new(m, p, b"{}".to_vec())) { Reply::Json(s, v) => (s, v), _ => panic!("a file") };
+        for g in [guest(false, None), guest(false, Some(json!({ "id": anna, "nome": "Anna" })))] {
+            for m in ["GET", "POST", "PUT"] { let (s, v) = seen(&g, m, "/api/overview/today"); assert!(s == 403 && !v.to_string().contains("segreto") && !v.to_string().contains("Parole"), "{m}: {s} {v}"); }
+        }
+        // asking did not choose the quotation of the day for who keeps the library
+        assert!(get(&app, "citazione_giorno").is_empty());
+        // the lists to choose from are still there, one by one; whoever keeps the library from a phone has the card too
+        for k in ["autore", "editore", "collana", "raccolta", "genere"] { assert_eq!(seen(&guest(false, None), "GET", &format!("/api/overview/{k}")).0, 200, "{k}"); }
+        assert_eq!(seen(&guest(false, None), "GET", "/api/overview/tag").0, 403);
+        assert_eq!(seen(&guest(true, None), "GET", "/api/overview/today").1["citazione"]["testo"], "Parole mie");
+    }
+    /// Every address that only reads, asked by who has no name here, of a library where each private thing has a word of
+    /// its own. An address added tomorrow is tried without anybody remembering it: none may say one of those words.
+    #[test]
+    fn no_address_tells_a_guest_what_is_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v["id"].as_i64().unwrap_or(0) } _ => panic!("a file") };
+        let field = own("POST", "/api/fields", json!({ "nome": "qxjcampo", "tipo": "testo" }));
+        let book = own("POST", "/api/books", json!({ "titolo": "Aperto a tutti", "autori": [{ "nome": "Umberto Eco" }], "editori": ["Bompiani"], "collana": "Oscar", "preqxjo": 4321.5, "from_where": "qxjnegozio", "proprietario": "qxjproprietario",
+            "private_comment": "qxjcommento", "tag": ["qxjtag"], "campi": { field.to_string(): "qxjvalore" } }));
+        own("PUT", "/api/publishers/1", json!({ "nome": "Bompiani", "telefono": "qxjtelefono", "email": "qxj@posta.it", "note": "qxjnota" }));
+        own("POST", &format!("/api/books/{book}/readings"), json!({ "inizio": "1987-06-01", "fine": "1987-06-05", "nota": "qxjlettura" }));
+        own("POST", &format!("/api/books/{book}/sessions"), json!({ "giorno": "1987-06-03", "pagine": 7, "nota": "qxjseduta" }));
+        own("POST", &format!("/api/books/{book}/notes"), json!({ "testo": "qxjappunto" }));
+        let person = own("POST", "/api/people", json!({ "nome": "qxjpersona", "contatti": "qxjcontatto", "nota": "qxjnotapersona" }));
+        own("POST", "/api/loans", json!({ "libro_id": book, "persona_id": person, "note": "qxjprestito" }));
+        let gone = own("POST", "/api/books", json!({ "titolo": "qxjuscito" }));
+        own("POST", &format!("/api/books/{gone}/leave"), json!({ "motivo": "venduto", "a_chi": "qxjcompratore", "nota": "qxjnotauscita" }));
+        let bin = own("POST", "/api/books", json!({ "titolo": "qxjcestino" }));
+        own("DELETE", &format!("/api/books/{bin}"), Value::Null);
+        let wish = own("POST", "/api/books", json!({ "titolo": "Desiderio", "is_desiderata": 1 }));
+        own("PUT", &format!("/api/books/{wish}/order"), json!({ "acquisto": "ordinato", "nota_ordine": "qxjordine", "from_where": "qxjnegozio" }));
+        own("POST", "/api/collections", json!({ "nome": "Dinamica", "regole": "q=qxjregola" }));
+        own("PUT", &format!("/api/books/{book}"), json!({ "edizione": "Seconda" }));
+        let guest = Guest { id: String::new(), manages: false, reader: None };
+        let all = super::table::table();
+        let read: Vec<&String> = all.iter().filter(|(m, _)| m == "GET").map(|(_, p)| p).collect();
+        assert!(read.len() > 120, "{}", read.len());
+        let (mut open, mut told) = (0, vec![]);
+        for p in read {
+            // with a word to look for, and an answer that would leave nothing out
+            for q in ["", "?q=qxj", "?per=200&cestino=0&desiderata=1&pubblici=0"] {
+                let said = match answer(&app, &guest, Req::new("GET", &format!("/api/{p}{q}"), vec![])) {
+                    Reply::Json(s, v) => { if s < 300 { open += 1; } v.to_string() }
+                    Reply::File { name, bytes, .. } => name + &String::from_utf8_lossy(&bytes),
+                    Reply::Disk { name, .. } => name,
+                };
+                // the words it was asked with come back in no answer either
+                for secret in ["qxj", "4321", "1987-06"] {
+                    if let Some(at) = said.find(secret) { let near = |n: usize| (0..=n).rev().find(|i| said.is_char_boundary(*i)).unwrap_or(0); told.push(format!("GET /api/{p}{q}: …{}…", &said[near(at.saturating_sub(60))..near((at + 40).min(said.len()))])); }
+                }
+            }
+        }
+        assert!(told.is_empty(), "{}", told.join("\n"));
+        assert!(open > 45, "the library is open, and says what it may: {open}");
+    }
     #[test]
     fn who_only_looks_is_not_told_how_a_collection_chooses_nor_how_a_shelf_was_found() {
         let dir = tempfile::tempdir().unwrap();

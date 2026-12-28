@@ -294,7 +294,9 @@ test('a cover taken away comes back with Annulla', async ({ app, lib }) => {
   await expect(app.getByRole('button', { name: 'Cambia copertina' })).toBeVisible();
   expect((await lib.api('GET', `/books/${id}`)).copertina).toBe(name);
 });
-test('a date is saved when its field is left, not at every digit of its year', async ({ app, lib, browserName }) => {
+test('a date is saved when its field is left, not at every digit of its year', async ({ app, lib, browserName, headless }) => {
+  // the engine Playwright has for Linux without a window leaves the box of a date empty: the one of the program is tried by the CI in a window
+  test.skip(browserName === 'webkit' && process.platform === 'linux' && headless, 'no parts of a date to write in');
   const id = (await lib.api('POST', '/books', { titolo: 'Con le date' })).id, saved = async k => (await lib.api('GET', `/books/${id}`))[k];
   await app.open(`/libro/${id}`);
   const from = app.locator('[name=date_started]'), to = app.locator('[name=date_read]');

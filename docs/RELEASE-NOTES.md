@@ -26,6 +26,8 @@ Pinakes Desktop 0.7.0 makes the library faster to reach and safer to change, tel
 
 **Speed and corrections.** Lists, searches and the shelf are faster on libraries of thousands of items. I corrected the defects found in a full review of the program: among them, two open loans on the same copy, spaces lost in the search of the collection, long forms lost by leaving the page, and digits lost while a page was drawn again after a save.
 
+**On the home network.** Somebody who opens the library from a phone without choosing a name no longer sees when you started and finished a book, nor the page you reached.
+
 **Libraries underneath.** SQLite, the XML reader and the D-Bus library are updated to the versions that close RUSTSEC-2026-0459, RUSTSEC-2026-0194, RUSTSEC-2026-0195 and RUSTSEC-2026-0724.
 
 Not tried on the real thing: the notifications, the icon beside the clock and the opening at login on Windows and Linux, and Google Books with a personal key. If something does not work with yours, open an issue.

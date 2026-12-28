@@ -13,7 +13,20 @@ export const put = (el, x) => {
     tb.classList.add('schede');
     for (const r of $$('tbody tr', tb)) [...r.children].forEach((c, i) => { if ($('.azioni', c)) c.classList.add('fai'); else if ($('input', c)) c.classList.add('scegli'); else if (names[i] && c.textContent.trim()) c.dataset.nome = names[i]; });
   }
+  // a year has four digits: without a limit Chromium takes six, and a date with one too many passes for a whole one
+  for (const i of $$('input[type=date]:not([max])', el)) i.max = '9999-12-31';
+  for (const c of $$('.cop', el)) c.classList.toggle('con-foto', !!$(':scope>img', c));
+  level(el);
   return el;
+};
+const SHAPES = ['quadra', 'larga', 'rivista'], shape = c => SHAPES.find(k => c.classList.contains(k)) ?? 'alta';
+/** The covers of a shelf stand on the same line also when they are of several shapes. It is written here and not asked
+ *  with `:has()`, which WebKit now and then leaves unanswered when a whole page comes in at once. */
+export const level = el => {
+  for (const s of [el, ...$$('.scaffale', el)]) if (s.classList?.contains('scaffale')) {
+    s.classList.toggle('misto', new Set($$('.cop', s).map(shape)).size > 1);
+    for (const v of $$('.volume', s)) { const c = $('.cop', v); if (c) v.dataset.forma = shape(c); }
+  }
 };
 export const $ = (s, e = document) => e.querySelector(s);
 export const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -209,7 +222,9 @@ export const openFile = id => call('open_file', { id });
 /** The PDF of an issue (`p`) or of an article (`a`). */
 export const openPdf = (what, id) => call('open_pdf', { what, id });
 export const openAttachment = id => call('open_attachment', { id });
-document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) e.target.remove(); }, true);
+// WebKit does not hold a year to the limit of its box: the fifth digit is not taken, before any page hears of it
+document.addEventListener('input', e => { const i = e.target; if (i.type === 'date' && /^\d{5}/.test(i.value)) i.value = i.value.replace(/^(\d{4})\d+/, '$1'); }, true);
+document.addEventListener('error', e => { if (e.target.matches?.('.cop img')) { e.target.closest('.cop').classList.remove('con-foto'); e.target.remove(); } }, true);
 export const mini = b => b.copertina ? h`<img class="mini" src="${base}${b.id}?v=${b.copertina}&mini=1" alt="" loading="lazy">` : h`<div class="mini k${(b.titolo ? mark(b.titolo) : b.id ?? 0) % 5}"></div>`;
 
 export const STATES = { da_leggere: 'Da leggere', in_lettura: 'In lettura', letto: 'Letto', abbandonato: 'Abbandonato' };

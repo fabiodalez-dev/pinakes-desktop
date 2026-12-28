@@ -1,5 +1,5 @@
 // The front page of the area to look at things: the covers in front, then the whole collection with every filter one click away.
-import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, MAKER, place, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
+import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, level, MAKER, place, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { suggestions } from './phrases.js';
 import { controls, jackets, saveButton, wireWall } from './shelf.js';
 import { parade } from './motion.js';
@@ -155,6 +155,7 @@ export async function catalogue(el, _m, q) {
     }
     mine.pages++; mine.ids.push(...r.items.map(x => x.id));
     $(list, el).append(...$(list.slice(7), put(document.createElement('div'), draw(r.items))).children);
+    level($(list, el));
     more.hidden = !r.items.length || mine.pages * PER >= r.total; mine.more = !more.hidden;
     watch.unobserve(more); if (!more.hidden) watch.observe(more);
   };

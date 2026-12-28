@@ -70,7 +70,8 @@ test('the two budgets are set right there, and the months and the year are measu
   const row = app.locator('#spesa-mesi tbody tr').nth(now.getMonth());
   await expect(row.locator('td').last()).toHaveText(`oltre di ${money(thisMonth - 50)}`);
   await expect(row.locator('td').last()).toHaveClass(/oltre/);
-  await expect(app.locator('#anno-budget')).toHaveText(`${y}: ${money(all)} di ${money(1000.5)} · restano ${money(1000.5 - all)}`);
+  // some systems write a dot after the thousand, some do not
+  await expect(app.locator('#anno-budget')).toHaveText(new RegExp(`^${y}: ${money(all)} di 1\\.?000,50 · restano ${money(1000.5 - all)}$`));
   await expect(app.getByLabel('Budget del mese')).toHaveValue('50');
   await expect(app.getByLabel('Budget dell’anno')).toHaveValue('1000.5');
   // the drawing has the budget beside the spending, and says both to who cannot see it

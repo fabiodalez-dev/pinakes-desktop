@@ -114,8 +114,8 @@ button.chip svg{width:14px;height:14px}
 .cop .senza.stampa3{background:#8c3026;color:#ffefce}.cop .senza.stampa4{background:#163e38;color:#ffebc5}.cop .senza.stampa5{background:#202744;color:#fff4d8}
 .cop.quadra .senza{padding-top:7cqi;font-size:10cqi;gap:3cqi}.cop.quadra .senza svg{height:36%}.cop.larga .senza svg{display:none}
 .cop.larga .senza{padding-top:5cqi;font-size:9cqi;gap:2cqi}
-body.pieno .cop:has(>img){background:transparent;box-shadow:none;overflow:visible}
-body.pieno .cop:has(>img)::after,body.pieno .cop:has(>img) .senza{display:none}
+body.pieno .cop.con-foto{background:transparent;box-shadow:none;overflow:visible}
+body.pieno .cop.con-foto::after,body.pieno .cop.con-foto .senza{display:none}
 body.pieno .cop:not(.logo)>img{position:absolute;inset:auto 0 0;margin:auto;object-fit:contain;object-position:center bottom;filter:drop-shadow(0 6px 6px rgb(27 23 32/.16))}
 .volume a:hover .cop{transform:translateY(-4px);box-shadow:0 2px 3px rgb(27 23 32/.14),0 22px 28px -16px rgb(27 23 32/.5)}
 .volume b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:12px;color:var(--ink);font-weight:500;line-height:1.35}
@@ -191,8 +191,8 @@ progress::-webkit-progress-bar{background:var(--soft)}progress::-webkit-progress
 .cifre b{display:block;font:500 calc(34px*var(--t))/1.1 Fraunces,Georgia,serif;color:var(--ink);font-variant-numeric:lining-nums}
 .sez{margin-top:44px}
 .sez>.testa{margin-bottom:16px;align-items:center}
-.duecol{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:44px}
-.lettura{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:20px}
+.duecol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:44px}
+.lettura{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:20px}
 .lettura article{display:grid;grid-template-columns:92px minmax(0,1fr);gap:18px;align-items:center}
 .lettura .cop .senza{font-size:12px;padding:10px 8px 8px 13px}.lettura .cop .senza small{display:none}
 .lettura a{text-decoration:none;color:var(--ink);font-weight:500;padding-block:3px}
@@ -390,7 +390,7 @@ body.pieno main{grid-column:1;padding:0}body.pieno main>*{max-width:none}
 body.pieno .scaffale{grid-template-columns:repeat(auto-fill,minmax(calc(172px*var(--c)),1fr));gap:38px 30px}
 @media(min-width:901px){body.pieno #esito>.scaffale{grid-template-columns:repeat(var(--colonne-catalogo,6),minmax(0,1fr))}}
 /* a record next to books stands on the same shelf */
-.scaffale:has(.cop:not(.quadra)) :is(.quadra,.volume:has(.quadra) .sel){margin-top:50%}
+.scaffale.misto :is(.cop.quadra,.volume[data-forma=quadra] .sel){margin-top:50%}
 .altri{display:flex;justify-content:center;margin-top:40px}
 @media(max-width:900px){.generi-cat{gap:4px 14px}.generi-cat a{gap:6px;padding:6px 0}.cat-filtri{position:static}body.pieno .scaffale{grid-template-columns:repeat(auto-fill,minmax(calc(130px*var(--c)),1fr));gap:24px 16px}}
 progress:indeterminate{background:linear-gradient(90deg,var(--soft) 0 30%,var(--magenta) 50%,var(--soft) 70% 100%) 0/200% 100%;animation:corre 1.4s linear infinite}progress:indeterminate::-webkit-progress-bar{background:none}
@@ -574,7 +574,7 @@ label.b:focus-within{outline:2px solid var(--ink);outline-offset:2px}
 #rete{scroll-margin-top:20px}#esci{flex:none}#aree[hidden]{display:none}.benvenuto form{margin-top:24px;display:grid;gap:18px;justify-items:start}.benvenuto form>.f{width:100%}
 /* whole archives come in and go out only at the computer of the library */
 .fuori #esp,.fuori #imp{display:none}
-.cop.larga{aspect-ratio:3/2;border-radius:4px}.cop.larga::after{content:none}.scaffale:has(.cop:not(.larga)) :is(.larga,.volume:has(.larga) .sel){margin-top:83%}
+.cop.larga{aspect-ratio:3/2;border-radius:4px}.cop.larga::after{content:none}.scaffale.misto :is(.cop.larga,.volume[data-forma=larga] .sel){margin-top:83%}
 .tag{display:inline-flex;align-items:center;gap:7px}.tag::before{content:"";width:10px;height:10px;border-radius:50%;flex:none;background:#6b6470}.tag.rosso::before{background:#c62828}.tag.arancio::before{background:#c75300}.tag.giallo::before{background:#a67c00}.tag.verde::before{background:#1d7a4b}.tag.azzurro::before{background:#0b83a8}.tag.blu::before{background:#2757c9}.tag.viola::before{background:#7a3fc0}.tag.rosa::before{background:#cf3f86}
 #tag{align-items:center;margin:16px 0 0}.disegno{display:inline-flex;margin-top:8px;color:var(--ink)}.disegno svg{width:28px;height:28px}
 /* the timer stays at the bottom of every page, and what else stands there makes room for it */
@@ -692,7 +692,7 @@ dialog.largo{width:min(860px,calc(100vw - 32px))}dialog.largo form{grid-template
 .raffica-qui{margin:0 0 14px}
 /* periodicals: covers of three to four, and one square for each issue of a year; the squares differ by outline too, not only by colour */
 .cop.rivista{aspect-ratio:3/4;border-radius:2px}.cop.rivista::after{content:none}.cop.rivista .senza{padding:9cqi 8cqi 7cqi}.cop.rivista .senza span{font-size:clamp(13px,14cqi,42px);line-height:1.02;letter-spacing:-.02em;font-weight:600;-webkit-line-clamp:5}.cop.rivista .senza small{border-top:1px solid rgb(255 255 255/.45);padding-top:6px;font-size:clamp(11px,6cqi,16px);opacity:1}
-.cop.logo img{object-fit:contain;background:#fff;padding:10%}.scaffale:has(.cop:not(.rivista)) :is(.rivista,.volume:has(.rivista) .sel){margin-top:17%}
+.cop.logo img{object-fit:contain;background:#fff;padding:10%}.scaffale.misto :is(.cop.rivista,.volume[data-forma=rivista] .sel){margin-top:17%}
 #ultimi{margin-bottom:40px}#ultimi h2{margin-bottom:14px}.fila_,body.pieno .fila_{display:flex;gap:24px;overflow-x:auto;padding:6px 4px 26px;margin:0 -4px}.fila_>li{flex:0 0 calc(172px*var(--c))}.volume .stato{margin-top:4px}
 .testata{display:grid;grid-template-columns:220px minmax(0,1fr);gap:48px;align-items:start;margin:6px 0 36px}.testata.grande{grid-template-columns:300px minmax(0,1fr)}.testata .figura .b{width:100%;margin-top:8px}.testata .fatti{margin-top:12px}.testata .testo{margin-top:18px;max-width:68ch;line-height:1.65}.testata :is(.azioni,.chips){margin:22px 0 0}
 .dire h1.lungo{font-size:calc(clamp(30px,3.4vw,46px)*var(--t));line-height:1.12}.dire>div>.azioni{margin-top:22px}.dire>div>:is(.azioni,.fatti,.chips)+section{margin-top:44px}.piccola{display:block;width:170px;margin-bottom:28px}
@@ -833,10 +833,10 @@ body.pieno .tab .mini{object-fit:contain;background-color:transparent}
 
 /* Use the same jacket, including its offline illustration, in the list. */
 .tab .cop-elenco{display:block;width:calc(52px*var(--t));text-decoration:none}
-.tab .cop-elenco .cop:has(>img){background:transparent;overflow:visible;box-shadow:none}
-.tab .cop-elenco .cop:has(>img)::after{display:none}
+.tab .cop-elenco .cop.con-foto{background:transparent;overflow:visible;box-shadow:none}
+.tab .cop-elenco .cop.con-foto::after{display:none}
 .tab .cop-elenco .cop>img{position:absolute;inset:0;object-fit:contain;object-position:center;filter:drop-shadow(0 2px 3px rgb(27 23 32/.17))}
-.tab .cop-elenco .cop:has(>img) .senza{display:none}
+.tab .cop-elenco .cop.con-foto .senza{display:none}
 .tab .cop-elenco .cop{border-radius:2px 4px 4px 2px}
 .filtrato .marchio-editore,.nomi .marchio-editore,.chi-e :is(.ritratto,.marchio-editore){width:64px;height:64px;object-fit:contain;border-radius:6px;flex:none}
 .filtrato .marchio-editore{width:min(120px,24vw);height:104px}
@@ -980,8 +980,8 @@ dialog progress[aria-labelledby=titolo-indici]{margin-block:18px 10px;width:100%
 .resoconto .frasi li{padding-block:20px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .resoconto blockquote{margin:0 0 16px;font:400 calc(24px*var(--t))/1.35 Fraunces,Georgia,serif;max-width:62ch}
 .resoconto .frasi button{margin-inline-start:16px}
-.resoconto .scaffale .cop:has(img){background:none;box-shadow:none}
-.resoconto .scaffale .cop:has(img)::after,.resoconto .scaffale .cop:has(img) .senza{display:none}
+.resoconto .scaffale .cop.con-foto{background:none;box-shadow:none}
+.resoconto .scaffale .cop.con-foto::after,.resoconto .scaffale .cop.con-foto .senza{display:none}
 .resoconto .scaffale .cop img{position:absolute;inset:0;object-fit:contain;object-position:bottom}
 
 .frase-catalogo{margin-block:18px 26px}
