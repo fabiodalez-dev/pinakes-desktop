@@ -98,6 +98,38 @@ fn the_diary_is_written_by_hand_and_the_item_follows() {
 }
 
 #[test]
+fn what_was_put_in_already_begun_goes_on_while_other_times_are_remembered() {
+    let l = lib();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    // nobody said when it was begun: the diary has nothing for the reading that goes on
+    let id = l.book(json!({ "titolo": "Già iniziato", "stato_lettura": "in_lettura" }));
+    let at_ = format!("/api/books/{id}/readings");
+    assert!(times(&l, id).is_empty());
+    l.post(&at_, json!({ "inizio": "2010-05-01", "fine": "2010-06-01", "voto": 4 }));
+    assert_eq!(at(&l, id)["stato_lettura"], "in_lettura", "what ended before it was put in is another time");
+    let left = l.post(&at_, json!({ "inizio": "2015-01-01", "abbandonata": 1 }))["id"].clone();
+    assert_eq!(at(&l, id)["stato_lettura"], "in_lettura");
+    l.del(&format!("/api/readings/{left}"));
+    assert_eq!(at(&l, id)["stato_lettura"], "in_lettura");
+    // finished today: one more time in the diary, and the old one as it was written
+    let b = l.put(&format!("/api/books/{id}"), json!({ "stato_lettura": "letto" }));
+    assert!(b["stato_lettura"] == "letto" && b["date_read"] == today, "{b}");
+    assert_eq!(times(&l, id), [pair("", &today), pair("2010-05-01", "2010-06-01")]);
+    // written by hand with a day from when it is here: it is the one that was going on, and it has ended
+    let id = l.book(json!({ "titolo": "Finito oggi", "stato_lettura": "in_lettura" }));
+    l.post(&format!("/api/books/{id}/readings"), json!({ "fine": today }));
+    assert_eq!(at(&l, id)["stato_lettura"], "letto");
+    // the other record of the same item brings its old time and ends nothing
+    let (a, b) = (l.book(json!({ "titolo": "Doppio", "stato_lettura": "in_lettura" })), l.book(json!({ "titolo": "Doppio", "stato_lettura": "letto", "date_started": "2012-03-01", "date_read": "2012-04-01" })));
+    l.post("/api/books/merge", json!({ "tieni": a, "altri": [b] }));
+    assert_eq!((at(&l, a)["stato_lettura"].clone(), times(&l, a)), (json!("in_lettura"), vec![pair("2012-03-01", "2012-04-01")]));
+    // one that is being read too says when this was begun
+    let (a, b) = (l.book(json!({ "titolo": "In corso", "stato_lettura": "in_lettura" })), l.book(json!({ "titolo": "In corso", "stato_lettura": "in_lettura", "date_started": "2025-02-01", "rating": 4 })));
+    l.post("/api/books/merge", json!({ "tieni": a, "altri": [b] }));
+    assert_eq!((at(&l, a)["date_started"].clone(), times(&l, a)), (json!("2025-02-01"), vec![pair("2025-02-01", "")]));
+}
+
+#[test]
 fn notes_and_quotations() {
     let l = lib();
     let id = l.book(json!({ "titolo": "Con appunti" }));

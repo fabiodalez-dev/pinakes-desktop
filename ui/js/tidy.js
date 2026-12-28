@@ -4,8 +4,10 @@ import { go, render } from './app.js';
 import { fillPanel } from './fill.js';
 import { complete } from './books.js';
 import { replaceDialog } from './changes.js';
+import { withUndo } from './story.js';
 import { worldcat } from './services.js';
 import { dropPhotos, inPhotos, waiting as seen } from './camera.js';
+import { already, editionTasks, wireEditionTasks } from './works.js';
 
 export async function tidy(el) {
   // the folders are of this computer: from the home network nobody sees them
@@ -24,16 +26,17 @@ export async function tidy(el) {
   ].filter(Boolean);
   put(el, h`<div class="testa"><div><h1>${t('Da sistemare')}</h1><p>${t('Doppioni, copertine e dati mancanti nella biblioteca.')}</p></div><div class="azioni"><button class="b" id="sost">${t('Trova e sostituisci')}</button></div></div>
     ${queue ? h`<section class="riquadro" data-recupero></section>` : ''}
-    ${list.length || o.doppioni ? h`<div class="compiti">${list}</div>` : h`<div class="vuoto"><h2>${t('È tutto in ordine')}</h2><p>${t('Nessun doppione, nessun dato mancante.')}</p><a class="b" href="#/catalogo">${t('Catalogo')}</a></div>`}
+    ${list.length || o.doppioni || o.edizioni ? h`<div class="compiti">${list}</div>` : h`<div class="vuoto"><h2>${t('È tutto in ordine')}</h2><p>${t('Nessun doppione, nessun dato mancante.')}</p><a class="b" href="#/catalogo">${t('Catalogo')}</a></div>`}
     ${o.doppioni ? h`<section class="sez" id="doppioni"><h2>${t('Doppioni probabili: {n}', { n: count(o.doppioni) })}</h2><p>${t('Stesso titolo e stesso autore. Unendoli, la scheda che tieni prende quello che le manca, i prestiti e le letture delle altre, che finiscono nel cestino.')}</p>
       ${o.gruppi.map((g, i) => h`<article class="doppi" data-g="${i}"><ul>${g.map(b => h`<li>${cover(b)}<div><a href="#/libro/${b.id}">${b.titolo}</a><p>${by(b)}</p><p>${[b.editori[0]?.nome, b.anno_pubblicazione, b.isbn13, b.posizione, b.is_desiderata ? t('Desiderato') : ''].filter(Boolean).join(' · ')}</p></div></li>`)}</ul>
-        <div class="azioni"><button class="b p" data-unisci>${t('Unisci')}</button><button class="b" data-diversi>${t('Sono diversi')}</button></div></article>`)}</section>` : ''}`);
+        <div class="azioni"><button class="b p" data-unisci>${t('Unisci')}</button><button class="b" data-diversi>${t('Sono diversi')}</button></div></article>`)}</section>` : ''}${editionTasks(o)}`);
   if (queue) fillPanel(el, queue, render);
-  $('#sost', el).onclick = async () => { const n = await replaceDialog(); if (n !== null) { await render(); toast(t('Libri modificati: {n}', { n })); } };
+  $('#sost', el).onclick = async () => { const r = await replaceDialog(); if (r) { await render(); withUndo(t('Libri modificati: {n}', { n: r.n }), r); } };
   const fill = async all => { try { await complete((await get('/books/incomplete', all ? { tutti: 1 } : {})).ids); } catch (e) { fail(e); } };
   $('#completa', el)?.addEventListener('click', () => fill());
   $('#ancora', el)?.addEventListener('click', () => fill(true));
-  $$('.doppi', el).forEach(d => {
+  wireEditionTasks(el, o);
+  $$('#doppioni .doppi', el).forEach(d => {
     const g = o.gruppi[d.dataset.g];
     $('[data-unisci]', d).onclick = async () => {
       // the record with more in it is proposed
@@ -93,7 +96,7 @@ function search(r, draw) {
       const x = await found;
       if (x.posseduto) Object.assign(r, { stato: 'avevi', id: x.posseduto.id, titolo: x.posseduto.titolo });
       else if (!x.libro.titolo) r.stato = 'ignoto';
-      else { const b = await api('POST', '/books', { ...x.libro, ...r.set }); Object.assign(r, { stato: 'ok', id: b.id, titolo: b.titolo, autore: by(b), libro: b }); }
+      else { const b = await api('POST', '/books', { ...x.libro, ...r.set }); Object.assign(r, { stato: 'ok', id: b.id, titolo: b.titolo, autore: by(b), libro: b, altre: b.altre_edizioni }); }
     } catch (e) { Object.assign(r, { stato: e.status === 404 ? 'ignoto' : 'errore', perche: e.message }); }
     r.done?.(r.id);
     soon(draw);
@@ -118,9 +121,14 @@ export async function batch(el) {
     const n = s => rows.filter(r => r.stato === s).length, lost = rows.filter(r => r.stato === 'ignoto');
     const target = box ?? list, told = sum ?? $('#conto', el);
     put(told, rows.length ? h`${t('Aggiunti: {n}', { n: n('ok') })}${n('cerco') ? h` · ${t('in arrivo: {n}', { n: n('cerco') })}` : ''}${lost.length ? h` · ${t('non trovati: {n}', { n: lost.length })} <button type="button" class="link" data-soli>${t('Aggiungili con il solo codice')}</button>` : ''}` : '');
-    put(target, rows.map((r, i) => h`<li class="${r.stato}">${r.libro ? cover(r.libro) : h`<div class="cop k${i % 5}"></div>`}<div><b>${r.id ? h`<a href="#/libro/${r.id}">${r.titolo}</a>` : r.code}</b><p>${r.autore || (r.id ? r.code : '')}</p></div><span>${SAY[r.stato]}${r.stato === 'ignoto' ? h`<br>${worldcat(r.code)}` : ''}${r.stato === 'errore' ? h`: ${r.perche} <button type="button" class="link" data-riprova="${i}">${t('Riprova')}</button>` : ''}</span></li>`));
+    put(target, rows.map((r, i) => h`<li class="${r.stato}">${r.libro ? cover(r.libro) : h`<div class="cop k${i % 5}"></div>`}<div><b>${r.id ? h`<a href="#/libro/${r.id}">${r.titolo}</a>` : r.code}</b><p>${r.autore || (r.id ? r.code : '')}</p>${already(r.altre)}</div><span>${SAY[r.stato]}${r.stato === 'ignoto' ? h`<br>${worldcat(r.code)}` : ''}${r.stato === 'errore' ? h`: ${r.perche} <button type="button" class="link" data-riprova="${i}">${t('Riprova')}</button>` : ''}</span></li>`));
     $('[data-soli]', told)?.addEventListener('click', async () => {
-      for (const r of lost) {
+      // taken at once out of those not found: a second press, here or on a page drawn again, finds none to add twice
+      const mine = lost.filter(r => r.stato === 'ignoto');
+      if (!mine.length) return;
+      for (const r of mine) r.stato = 'cerco';
+      draw();
+      for (const r of mine) {
         const c = r.plain, isbn = /^\d{9}[\dX]$/.test(c) ? { isbn10: c } : /^97[89]\d{10}$/.test(c) ? { isbn13: c } : { ean: c };
         try { const b = await api('POST', '/books', { titolo: c, ...isbn, ...r.set }); Object.assign(r, { stato: 'ok', id: b.id, titolo: b.titolo }); r.done?.(r.id); } catch (e) { Object.assign(r, { stato: 'errore', perche: e.message }); }
       }

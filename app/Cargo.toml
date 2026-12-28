@@ -13,13 +13,19 @@ tauri-build = { version = "2", features = [] }
 pinakes-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = [] }
+# tray-icon: the icon beside the clock of the system, with its menu (app/src/tray.rs)
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 # Windows receives the signed MSI or EXE directly. No legacy ZIP extraction.
 tauri-plugin-updater = { version = "2.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+# «Apri all'accesso»: a LaunchAgent on macOS, a value under Run in the registry of Windows, a file in autostart on Linux
+tauri-plugin-autostart = "2"
+# Notices of the operating system, without Tauri's plugin: that one needs a newer Rust than the one this is built
+# with, and on a computer it is this crate anyway. 4.18 and not later: 4.19 wants a second D-Bus beside the one of single-instance.
+notify-rust = "~4.18.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

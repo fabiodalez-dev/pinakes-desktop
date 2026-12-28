@@ -99,6 +99,7 @@ pub(super) fn fill(app: &App, id: i64, body: &Value) -> Res<Value> {
             }
         }
         if !keys.is_empty() {
+            crate::story::found(found.item["fonti"].as_array().into_iter().flatten().filter_map(Value::as_str));
             catalog::save(c, Some(id), &set)?;
         }
         Ok(json!({"completati":keys,"fonti":found.item["fonti"]}))

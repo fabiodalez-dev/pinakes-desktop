@@ -55,6 +55,18 @@ test('notes and quotations', async ({ app: page, lib }) => {
   await expect(notes).toContainText('non è mai solo');
 });
 
+test('stars, pencils and bins say what they do to who points at them', async ({ app: page, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Con suggerimenti', stato_lettura: 'letto', date_read: '2021-03-01' });
+  await lib.api('POST', `/books/${b.id}/notes`, { testo: 'Una nota' });
+  await page.open(`/libro/${b.id}`);
+  await expect(page.locator('#letture li .ico')).toHaveCount(2);
+  await expect(page.locator('#appunti li .ico')).toHaveCount(2);
+  for (const x of await page.locator('.stelle button, #letture li .ico, #appunti li .ico').all()) expect(await x.getAttribute('title'), await x.getAttribute('aria-label')).toBeTruthy();
+  await expect(page.locator('.stelle [data-voto="3"]')).toHaveAttribute('title', '3 su 5');
+  await expect(page.locator('#letture li').getByRole('button', { name: /^Modifica/ })).toHaveAttribute('title', 'Modifica');
+  await expect(page.locator('#appunti li').getByRole('button', { name: /^Elimina/ })).toHaveAttribute('title', 'Elimina');
+});
+
 test('photographs: added, looked at, named, made the cover, thrown away', async ({ app: page, lib }) => {
   const b = await lib.api('POST', '/books', { titolo: 'Con foto' });
   await page.open(`/libro/${b.id}`);
@@ -129,7 +141,8 @@ test('a loan from the day it leaves to the day it comes back', async ({ app: pag
   await page.open('/prestiti?stato=chiusi');
   await expect(row).toContainText('Rientrato: Costa piegata');
   // the closed one can still be annotated, not rewritten
-  await row.getByRole('button', { name: 'Modifica' }).click();
+  await row.getByRole('button', { name: /^Azioni per/ }).click();
+  await page.getByRole('button', { name: 'Modifica' }).click();
   await expect(sheet(page).getByLabel('A chi')).toHaveCount(0);
   await sheet(page).getByLabel('Nota al rientro').fill('chiarito');
   await sheet(page).getByRole('button', { name: 'Salva' }).click();
@@ -144,10 +157,12 @@ test('loans are searched, put off, and reminded of', async ({ app: page, lib, co
   await page.getByLabel('Cerca tra i prestiti').fill('ugo');
   await page.getByLabel('Cerca tra i prestiti').press('Enter');
   await expect(page.locator('tbody tr')).toHaveCount(1);
+  await page.getByRole('button', { name: /^Azioni per/ }).click();
   await page.getByRole('button', { name: 'Promemoria' }).click();
   await expect(sheet(page).getByLabel('Messaggio')).toHaveValue(/Ciao Ugo.*«In ritardo»/);
   await sheet(page).getByRole('button', { name: 'Copia' }).click();
   await page.toast('Messaggio copiato.');
+  await page.getByRole('button', { name: /^Azioni per/ }).click();
   await page.getByRole('button', { name: 'Modifica' }).click();
   await sheet(page).getByRole('button', { name: /^Altri \d+ giorni/ }).click();
   await sheet(page).getByRole('button', { name: 'Salva' }).click();

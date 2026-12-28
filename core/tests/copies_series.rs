@@ -163,6 +163,20 @@ fn series_stand_inside_one_another_and_say_what_is_missing() {
 }
 
 #[test]
+fn when_the_first_series_is_deleted_the_second_takes_its_place() {
+    let l = lib();
+    let one = l.book(json!({ "titolo": "La compagnia", "collana": "Il Signore degli Anelli", "numero_serie": "1", "altre_collane": [{ "nome": "Tascabili", "numero_serie": "77" }] }));
+    let alone = l.book(json!({ "titolo": "Le due torri", "collana": "Il Signore degli Anelli", "numero_serie": "2" }));
+    l.del(&format!("/api/series/{}", l.get(&format!("/api/books/{one}"))["collana_id"]));
+    let b = l.get(&format!("/api/books/{one}"));
+    assert_eq!((&b["collana"], &b["numero_serie"], b["altre_collane"].as_array().unwrap().len()), (&json!("Tascabili"), &json!("77"), 0));
+    assert_eq!(l.titles(&format!("/api/books?collana={}", b["collana_id"])), ["La compagnia"]);
+    // with no other series the number goes with the one it was of
+    let b = l.get(&format!("/api/books/{alone}"));
+    assert!(b["collana"].is_null() && b["numero_serie"].is_null(), "{b}");
+}
+
+#[test]
 fn each_copy_has_its_own_label() {
     let l = lib();
     let b = l.get(&format!("/api/books/{}", l.book(json!({ "titolo": "Etichette", "isbn13": "9788845292866", "copie_totali": 2 }))));
@@ -206,4 +220,131 @@ fn at_home_counts_titles_with_at_least_one_copy_left() {
     l.put(&format!("/api/exemplars/{}", k[1]["id"]), json!({ "stato": "persa" }));
     assert_eq!(l.get("/api/overview")["totali"]["disponibili"], 0);
     assert!(l.titles("/api/books?disponibili=1").is_empty());
+}
+
+// ---- dynamic collections -----------------------------------------------------
+
+/// Three items on one shelf, two of them still to read, and the collection of what is to read there.
+fn to_read() -> (Lib, i64, [i64; 3], i64) {
+    let l = lib();
+    let s = l.post("/api/shelves", json!({ "scaffale": "Grande" }))["id"].as_i64().unwrap();
+    let v = [("Beta", "da_leggere"), ("Alfa", "da_leggere"), ("Gamma", "letto")].map(|(t, st)| l.book(json!({ "titolo": t, "stato_lettura": st, "posizione_id": s, "editori": ["Adelphi"] })));
+    let r = l.post("/api/collections", json!({ "nome": "Da leggere in sala", "regole": format!("stato=da_leggere&posizione={s}&sort=titolo") }))["id"].as_i64().unwrap();
+    (l, s, v, r)
+}
+fn one(l: &Lib, r: i64) -> Value { l.get("/api/collections")["items"].as_array().unwrap().iter().find(|x| x["id"] == r).cloned().unwrap() }
+
+#[test]
+fn a_dynamic_collection_holds_what_answers_its_rules() {
+    let (l, s, [b, a, g], r) = to_read();
+    let q = format!("/api/books?raccolta={r}&sort=raccolta");
+    // the number next to its name is what opening it shows, in the order its rules ask for
+    assert_eq!((one(&l, r)["libri"].clone(), one(&l, r)["dinamica"].clone(), one(&l, r)["facce"].as_array().unwrap().len()), (json!(2), json!(true), 2));
+    assert_eq!(l.titles(&q), ["Alfa", "Beta"]);
+    assert_eq!(l.get(&format!("/api/collections/{r}"))["regole"], format!("posizione={s}&sort=titolo&stato=da_leggere"));
+    // nobody puts an item in or takes it out: reading it does
+    l.put(&format!("/api/books/{b}"), json!({ "stato_lettura": "letto" }));
+    l.put(&format!("/api/books/{g}"), json!({ "stato_lettura": "da_leggere" }));
+    assert_eq!((l.titles(&q), one(&l, r)["libri"].clone()), (vec!["Alfa".to_string(), "Gamma".into()], json!(2)));
+    for (m, p, body) in [("POST", format!("/api/collections/{r}/books"), json!({ "ids": [b] })), ("DELETE", format!("/api/collections/{r}/books/{a}"), Value::Null), ("PUT", format!("/api/collections/{r}/order"), json!({ "ids": [g, a] })),
+        ("PUT", format!("/api/collections/{r}/books/{a}"), json!({ "nota": "x" })), ("PUT", format!("/api/books/{b}/collections"), json!({ "ids": [r] }))] {
+        let (code, said) = l.no(m, &p, body);
+        assert_eq!((code, said.contains("dinamica")), (409, true), "{m} {p}: {said}");
+    }
+    // it is one more filter of the list: with the others, both hold
+    assert_eq!(l.titles(&format!("/api/books?raccolta={r}&q=gamma")), ["Gamma"]);
+    assert_eq!(l.get(&format!("/api/books?raccolta={r}&stato=letto"))["total"], 0);
+    assert_eq!(l.get(&format!("/api/books/ids?raccolta={r}"))["ids"], json!([a, g]));
+    // the filters of the area to look at things offer it with its number, and the record of an item names it
+    let f = l.get("/api/overview/raccolta");
+    assert_eq!((&f["items"][0]["id"], &f["items"][0]["n"], &f["total"]), (&json!(r), &json!(2), &json!(1)));
+    assert_eq!(l.get("/api/overview/raccolta?stato=letto")["total"], 0);
+    assert_eq!(l.get("/api/overview")["totali"]["in_raccolta"], 2);
+    assert_eq!(l.get(&format!("/api/books/{a}"))["raccolte"], json!([{ "id": r, "nome": "Da leggere in sala", "dinamica": true }]));
+    assert_eq!(l.get(&format!("/api/books/{b}"))["raccolte"], json!([]));
+    // what is in the bin is in no collection
+    l.del(&format!("/api/books/{a}"));
+    assert_eq!((l.titles(&q), one(&l, r)["libri"].clone()), (vec!["Gamma".to_string()], json!(1)));
+}
+
+#[test]
+fn the_rules_of_a_dynamic_collection_are_checked_when_they_are_saved() {
+    let (l, s, _, r) = to_read();
+    let hand = l.post("/api/collections", json!({ "nome": "A mano" }))["id"].as_i64().unwrap();
+    for (rule, field) in [("pagina=3", "pagina"), ("stato=letto&page=2", "page"), ("ids=1,2", "ids"), ("cestino=1", "cestino"), ("pubblici=1&stato=letto", "pubblici"), ("sort=titolo", ""), ("", ""), ("desiderata=0&dir=desc", ""),
+        ("anno_da=mille", "anno_da"), ("stato=letto&sort=raccolta", "sort"), ("preferiti=0", "preferiti"), ("entrati_da=ieri", "entrati_da"), (&format!("raccolta={r}"), "raccolta"), ("campo_x=1", "campo_x")] {
+        let (code, v) = l.call("POST", "/api/collections", json!({ "nome": "Sbagliata", "regole": rule }));
+        assert_eq!((code, &v["data"]["field"]), (422, &json!(if ["anno_da", "entrati_da"].contains(&field) { field } else { "regole" })), "{rule}: {v}");
+        if !field.is_empty() && v["data"]["field"] == "regole" { assert_eq!(v["data"]["filtro"], field, "{rule}"); }
+    }
+    assert_eq!(l.get("/api/collections")["items"].as_array().unwrap().len(), 2);
+    // a list by hand inside the rules of a dynamic one, yes; and the rules are always written the same way
+    let both = l.post("/api/collections", json!({ "nome": "Miste", "regole": format!("?voto=4&raccolta={hand}&q=il+nome&&dir=asc&stato=") }))["id"].as_i64().unwrap();
+    assert_eq!(l.get(&format!("/api/collections/{both}"))["regole"], format!("dir=asc&q=il+nome&raccolta={hand}&voto=4"));
+    // the rules of one that has them can be changed, itself never named; a list by hand has none to give
+    l.put(&format!("/api/collections/{r}"), json!({ "regole": format!("posto={s}&preferiti=1") }));
+    assert_eq!((l.get(&format!("/api/collections/{r}"))["regole"].clone(), one(&l, r)["libri"].clone()), (json!(format!("posto={s}&preferiti=1")), json!(0)));
+    assert_eq!(l.no("PUT", &format!("/api/collections/{r}"), json!({ "regole": format!("raccolta={r}") })).0, 422);
+    assert_eq!(l.no("PUT", &format!("/api/collections/{hand}"), json!({ "regole": "stato=letto" })).0, 409);
+    assert!(one(&l, hand).get("regole").is_none() && one(&l, hand).get("dinamica").is_none());
+    // its name and its note are changed like those of any other
+    l.put(&format!("/api/collections/{r}"), json!({ "nome": "In sala", "nota": "Preferiti" }));
+    assert_eq!((one(&l, r)["nome"].clone(), one(&l, r)["nota"].clone(), one(&l, r)["dinamica"].clone()), (json!("In sala"), json!("Preferiti"), json!(true)));
+}
+
+#[test]
+fn a_rule_that_names_something_gone_finds_nothing_and_says_which() {
+    let (l, s, _, _) = to_read();
+    let e = l.get("/api/publishers")["items"][0]["id"].as_i64().unwrap();
+    let f = l.post("/api/fields", json!({ "nome": "Colore", "tipo": "testo" }))["id"].as_i64().unwrap();
+    let r = l.post("/api/collections", json!({ "nome": "Adelphi in sala", "regole": format!("editore={e}&posizione={s}") }))["id"].as_i64().unwrap();
+    let own = l.post("/api/collections", json!({ "nome": "Blu", "regole": format!("campo_{f}=blu") }))["id"].as_i64().unwrap();
+    assert_eq!((one(&l, r)["libri"].clone(), l.get(&format!("/api/collections/{r}"))["rotte"].clone()), (json!(3), json!([])));
+    for b in l.get("/api/books")["items"].as_array().unwrap() { l.put(&format!("/api/books/{}", b["id"]), json!({ "editori": [], "posizione_id": null })); }
+    l.del(&format!("/api/publishers/{e}"));
+    l.del(&format!("/api/shelves/{s}"));
+    l.del(&format!("/api/fields/{f}"));
+    assert_eq!(l.get(&format!("/api/collections/{r}"))["rotte"], json!(["editore", "posizione"]));
+    assert_eq!(l.get(&format!("/api/collections/{own}"))["rotte"], json!([format!("campo_{f}")]));
+    // the page of the collection and the list of all of them still answer
+    assert_eq!((one(&l, r)["libri"].clone(), l.get(&format!("/api/books?raccolta={r}&sort=raccolta"))["total"].clone(), l.get(&format!("/api/books?raccolta={own}"))["total"].clone()), (json!(0), json!(0), json!(0)));
+    // and other rules put it right
+    l.put(&format!("/api/collections/{r}"), json!({ "regole": "stato=da_leggere" }));
+    assert_eq!((one(&l, r)["libri"].clone(), l.get(&format!("/api/collections/{r}"))["rotte"].clone()), (json!(2), json!([])));
+}
+
+#[test]
+fn a_dynamic_collection_becomes_a_list_by_hand_of_who_is_in_it() {
+    let (l, _, [b, a, g], r) = to_read();
+    assert_eq!(l.post(&format!("/api/collections/{r}/fix"), json!({}))["libri"], 2);
+    let now = one(&l, r);
+    assert!(now.get("regole").is_none() && now.get("dinamica").is_none() && now["libri"] == 2, "{now}");
+    // who was in it stays, in the order it showed them, whatever becomes of them; and the rest is done by hand again
+    l.put(&format!("/api/books/{a}"), json!({ "stato_lettura": "letto" }));
+    assert_eq!(l.titles(&format!("/api/books?raccolta={r}&sort=raccolta")), ["Alfa", "Beta"]);
+    assert_eq!(l.post(&format!("/api/collections/{r}/books"), json!({ "ids": [g] }))["aggiunti"], 1);
+    l.put(&format!("/api/collections/{r}/order"), json!({ "ids": [g, b] }));
+    assert_eq!(l.titles(&format!("/api/books?raccolta={r}&sort=raccolta")), ["Gamma", "Beta", "Alfa"]);
+    assert_eq!(l.no("POST", &format!("/api/collections/{r}/fix"), json!({})).0, 409);
+}
+
+#[test]
+fn what_is_written_for_other_programs_tells_who_is_in_a_dynamic_collection_now() {
+    let (l, _, [_, a, _], r) = to_read();
+    l.post("/api/collections", json!({ "nome": "A mano", "libri": [a] }));
+    // the spreadsheet of everything names it next to the lists by hand
+    let s = String::from_utf8(l.file("/api/export?formato=completo")).unwrap();
+    let row = |t: &str| s.lines().find(|x| x.contains(t)).unwrap().to_string();
+    assert!(row("Alfa").contains("A mano;Da leggere in sala") && row("Beta").contains(";Da leggere in sala;") && !row("Gamma").contains("Da leggere"), "{s}");
+    // the one for Pinakes web, the printed page and the labels take a collection as a filter: its items of now
+    let web = String::from_utf8(l.file(&format!("/api/export?raccolta={r}"))).unwrap();
+    assert!(web.contains("Alfa") && web.contains("Beta") && !web.contains("Gamma"), "{web}");
+    let page = String::from_utf8(l.file(&format!("/api/export/page?raccolta={r}&sort=raccolta"))).unwrap();
+    assert!(page.contains("Alfa") && page.contains("Beta") && !page.contains("Gamma") && page.find("Alfa") < page.find("Beta"));
+    // the whole library in one file keeps the rules: read back, the collection finds the same items
+    let whole: Value = serde_json::from_slice(&l.file("/api/export/json")).unwrap();
+    let other = lib();
+    assert_eq!(other.send("/api/import/json?esegui=1", whole.to_string().as_bytes()).0, 200);
+    let there = other.get("/api/collections")["items"].as_array().unwrap().iter().find(|x| x["nome"] == "Da leggere in sala").cloned().unwrap();
+    assert_eq!((&there["dinamica"], &there["libri"], other.titles(&format!("/api/books?raccolta={}&sort=raccolta", there["id"]))), (&json!(true), &json!(2), vec!["Alfa".to_string(), "Beta".into()]));
 }

@@ -59,3 +59,26 @@ test('a library that is off says so, and the others answer', async ({ app, lib }
   await expect(app.locator('#esito .blocco').nth(0)).toContainText('Titoli: 1.');
   await expect(app.locator('#esito .blocco').nth(1)).toContainText('La biblioteca non risponde');
 });
+
+test('the same words are searched again, the field keeps the focus, and a search that fails does not stay at work', async ({ app }) => {
+  let n = 0, broken = false;
+  await app.route('**/api/friends/search*', r => { n++; return broken ? r.fulfill({ status: 422, json: { error: 'Errore di prova.', data: { field: 'q' } } }) : r.continue(); });
+  await app.open('/amici?q=dune');
+  await expect(app.locator('#esito .blocco').nth(1)).toContainText('La biblioteca non risponde');
+  const q = app.locator('#cerco [name=q]');
+  // the page is drawn again each time: the one before is marked, and what follows waits for it to be gone
+  const enter = async () => { await app.locator('#cerco').evaluate(x => { x.dataset.prima = ''; }); await app.keyboard.press('Enter'); await expect(app.locator('#cerco[data-prima]')).toHaveCount(0); };
+  // the other library may have come back meanwhile: asking again asks again
+  await q.focus(); await enter();
+  await expect.poll(() => n).toBe(2);
+  await expect(app.locator('#esito .blocco')).toHaveCount(2);
+  await expect(q).toBeFocused();
+  await q.fill('herbert'); await enter();
+  await expect(app).toHaveURL(/q=herbert/);
+  await expect(app.locator('#esito .blocco').first()).toContainText('Titoli: 1.');
+  await expect(q).toBeFocused();
+  broken = true;
+  await app.keyboard.press('Enter');
+  await app.toast('Errore di prova.');
+  await expect(app.locator('#esito')).not.toContainText('Ricerca in corso');
+});

@@ -5,7 +5,9 @@ const el = $('#main');
 const pic = b => h`<div class="cop k${b.id % 5}">${b.copertina ? h`<img src="/api/borrower/covers/${b.id}?v=${b.copertina}" alt="">` : ''}</div>`;
 const words = b => h`<b>${b.titolo}</b><p>${[b.autori, b.anno_pubblicazione].filter(Boolean).join(', ')}</p>`;
 const SAID = () => ({ aperta: ['fuori', t('In attesa di risposta')], accolta: ['letto', t('Accettata')], rifiutata: ['scaduto', t('Rifiutata')] });
-const send = async body => { try { await api('POST', '/borrower/ask', body); toast(t('Richiesta inviata.')); await draw(); } catch (e) { fail(e); } };
+// one request a tap: the button waits for the answer, and a second tap meanwhile sends nothing
+let busy = false;
+const send = async (body, b) => { if (busy) return; busy = b.disabled = true; try { await api('POST', '/borrower/ask', body); toast(t('Richiesta inviata.')); await draw(); } catch (e) { fail(e); } finally { busy = b.disabled = false; } };
 
 function loan(l, waits) {
   const due = !l.data_scadenza ? t('Nessuna data di rientro.') : h`<span class="stato ${l.scaduto ? 'scaduto' : 'fuori'}">${l.scaduto ? t('Scaduto il {d}', { d: day(l.data_scadenza) }) : t('Da rendere entro il {d}', { d: day(l.data_scadenza) })}</span>`;
@@ -27,7 +29,7 @@ async function draw() {
     ${p.richieste.length ? h`<section class="blocco" id="richieste"><h2>${t('Richieste')}</h2><ul class="righe">${p.richieste.map(question)}</ul></section>` : ''}`);
   $$('[data-tempo]', el).forEach(b => b.onclick = () => more(p.prestiti.find(l => l.prestito == b.dataset.tempo)));
   $$('[data-via]', el).forEach(b => b.onclick = async () => { try { await api('DELETE', '/borrower/ask/' + b.dataset.via); toast(t('Richiesta ritirata.')); await draw(); } catch (e) { fail(e); } });
-  $('#scrivi', el).onsubmit = e => { e.preventDefault(); send({ testo: e.target.testo.value }); };
+  $('#scrivi', el).onsubmit = e => { e.preventDefault(); send({ testo: e.target.testo.value }, $('button', e.target)); };
   $('#cerca', el)?.addEventListener('submit', e => { e.preventDefault(); find(e.target.q.value.trim(), open).catch(fail); });
 }
 
@@ -46,7 +48,7 @@ async function find(q, open) {
   const r = await get('/borrower/books', { q }), asked = new Set(open.filter(x => x.tipo === 'prestito').map(x => x.titolo));
   const act = b => asked.has(b.titolo) ? h`<span class="stato fuori">${t('Già chiesto')}</span>` : b.disponibile ? h`<button type="button" class="b" data-chiedi="${b.id}">${t('Chiedi in prestito')}</button>` : h`<span class="stato">${t('Non disponibile')}</span>`;
   put($('#esito', el), r.items.length ? h`<ul class="letti">${r.items.map(b => h`<li>${pic(b)}<div>${words(b)}</div>${act(b)}</li>`)}</ul>${r.total > r.items.length ? h`<p>${t('Mostrati {a} di {n}. Aggiungi una parola alla ricerca.', { a: count(r.items.length), n: count(r.total) })}</p>` : ''}` : h`<p>${t('Nessun titolo trovato.')}</p>`);
-  $$('[data-chiedi]', el).forEach(b => b.onclick = () => send({ libro_id: +b.dataset.chiedi }));
+  $$('[data-chiedi]', el).forEach(b => b.onclick = () => send({ libro_id: +b.dataset.chiedi }, b));
 }
 
 async function start() {

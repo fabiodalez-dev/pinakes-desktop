@@ -270,6 +270,17 @@ fn year(s: &str) -> Option<i64> {
     re!(r"(?:^|[^0-9])(1[0-9]{3}|20[0-9]{2})(?:[^0-9]|$)").captures(s).and_then(|m| m[1].parse().ok())
 }
 
+/// False when a year and a date name two years: they are of two printings.
+pub(crate) fn same_year(y: &Value, date: &Value) -> bool {
+    y.as_i64().zip(date.as_str().and_then(year)).is_none_or(|(y, d)| y == d)
+}
+
+/// "Oscar" and "OSCAR." are one series.
+pub(crate) fn same_series(a: &Value, b: &Value) -> bool {
+    let name = |v: &Value| text::fold(v.as_str().unwrap_or("")).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    !name(a).is_empty() && name(a) == name(b)
+}
+
 fn pages(s: &str) -> Option<i64> {
     re!(r"(?i)(\d+)\]?\s*(?:p\b|p\.|pages?|pag|s\b|s\.|seiten|sider)").captures(s).and_then(|m| m[1].parse().ok()).filter(|n| (1..20000).contains(n))
 }
@@ -780,6 +791,8 @@ pub struct Keys {
     pub bgg: Option<String>,
     /// Language of the interface: films have a title in each.
     pub lingua: String,
+    /// Languages of the edition that is asked about, as its record names them ("Italiano, English"): empty when there is no record yet.
+    pub edizione: String,
     pub google: Option<String>,
     pub tmdb: Option<String>,
     pub omdb: Option<String>,
@@ -930,6 +943,11 @@ pub fn sources(i13: &str) -> Vec<&'static str> {
 pub(crate) const CUSTOM: &str = "Fonte personale";
 const EUROPEANA: &str = "Europeana";
 
+/// The language a national library writes its subjects in.
+fn house(name: &str) -> Option<&'static str> {
+    match name { "SBN" => Some("it"), "BnF" => Some("fr"), "DNB" | "K10plus" => Some("de"), "Library of Congress" => Some("en"), _ => None }
+}
+
 /// Every catalogue of books, by name: the weekly check asks each one.
 pub fn catalogues() -> Vec<&'static str> { ["SBN", "Open Library"].into_iter().chain(SRU.iter().map(|c| c.name)).collect() }
 
@@ -950,6 +968,7 @@ pub fn ask(web: &dyn Fetch, name: &str, i13: &str, k: &Keys) -> Result<Option<Bo
 
 /// Looks a book up everywhere at once. The first source to know a field wins; people are taken
 /// from one source only for each role, or the same author would appear under two spellings.
+/// Description and subjects are taken from who wrote them in the language of the edition, when somebody did.
 pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     let i = isbn::typed(input).ok_or_else(|| Error::new(422, "Formato ISBN non valido."))?;
     let (ten, thirteen) = isbn::variants(&i);
@@ -988,10 +1007,26 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
     let failed: Vec<Value> = found.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| json!({ "nome": n, "errore": e }))).collect();
     let (mut out, mut used, mut covers, mut own) = (Book::new(), vec![], vec![], None);
     let mut description_source=None;
+    // what each catalogue wrote in words: which one is kept is known when the language of the edition is
+    let mut written: Vec<(&str, &str, String)> = vec![];
     for (n, r) in found {
-        let Ok(Some(b)) = r else { continue };
+        let Ok(Some(mut b)) = r else { continue };
         if b.contains_key("descrizione") && description_source.is_none() { description_source=Some(n); }
         used.push(n);
+        for k in ["descrizione", "parole_chiave"] {
+            if let Some(t) = b.get(k).and_then(Value::as_str) { written.push((k, n, t.into())); }
+        }
+        if let Some(t) = b.get("extra").and_then(|e| e["soggetti"].as_str()) { written.push(("soggetti", n, t.into())); }
+        // a year and a date are of one printing: beside the year of another one the date is left out, and a date that comes alone brings its year
+        if let Some(d) = b.get("extra").and_then(|e| e["data_pubblicazione"].as_str()).and_then(year) {
+            match out.get("anno_pubblicazione").or(b.get("anno_pubblicazione")) {
+                None => { b.insert("anno_pubblicazione".into(), json!(d)); }
+                Some(y) if !same_year(y, &b["extra"]["data_pubblicazione"]) => { b["extra"].as_object_mut().unwrap().shift_remove("data_pubblicazione"); }
+                Some(_) => {}
+            }
+        }
+        // the number is a place in one series: it comes with the name, or from who names the same series
+        let numbered = out.get("collana").is_none_or(|c| b.get("collana").is_some_and(|mine| same_series(c, mine)));
         for (k, v) in b {
             if k == "copertina_url" {
                 // Open Library covers are larger than Google's thumbnails
@@ -1003,10 +1038,24 @@ pub fn by_isbn(web: &dyn Fetch, input: &str, keys: &Keys) -> Res<Value> {
                 let roles: Vec<Value> = have.iter().map(|a| a["ruolo"].clone()).collect();
                 let new: Vec<Value> = v.as_array().unwrap().iter().filter(|a| !roles.contains(&a["ruolo"])).cloned().collect();
                 have.extend(new);
-            } else {
+            } else if k != "numero_serie" || numbered {
                 out.entry(k).or_insert(v);
             }
         }
+    }
+    // an Italian edition told in English reads as two books: the words in the language of the edition, or else of who reads, come before
+    // those of the first that answered. A text that does not say its language stays where it was, and so does everything when none is wanted
+    let wanted: Vec<String> = lang::codes(&keys.edizione).into_iter().chain(lang::codes(out.get("lingua").and_then(Value::as_str).unwrap_or(""))).chain([keys.lingua.clone()]).collect();
+    let told = |n: &str| written.iter().find(|w| w.0 == "descrizione" && w.1 == n).and_then(|w| lang::guess(&w.2));
+    for key in ["descrizione", "parole_chiave", "soggetti"] {
+        // subjects are a few nouns: where they say nothing the library that wrote them does, or the description beside them
+        let tongue = |w: &(&str, &str, String)| lang::guess(&w.2).or_else(|| if key == "descrizione" { None } else { house(w.1).or_else(|| told(w.1)) });
+        let Some(w) = wanted.iter().find_map(|l| written.iter().filter(|w| w.0 == key).find(|w| tongue(w) == Some(l.as_str()))) else { continue };
+        match key {
+            "soggetti" => out["extra"]["soggetti"] = json!(w.2),
+            _ => { out.insert(key.into(), json!(w.2)); }
+        }
+        if key == "descrizione" { description_source = Some(w.1); }
     }
     if used.is_empty() {
         let (st, msg) = if failed.len() == names.len() { (502, "I cataloghi non rispondono: controlla la connessione e riprova.") } else { (404, "Nessun catalogo conosce questo ISBN. Puoi inserire i dati a mano.") };

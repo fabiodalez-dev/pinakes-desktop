@@ -56,7 +56,7 @@ fn clean(s: &str) -> String {
 
 fn rows(c: &Connection, sql: &str) -> Res<Vec<Row>> {
     let mut st = c.prepare(sql)?;
-    let names: Vec<String> = st.column_names().iter().map(|n| n.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
     let all = st.query_map([], |r| {
         let mut row = Row::new();
         for (i, n) in names.iter().enumerate().filter(|(_, n)| !n.starts_with("cerca")) {

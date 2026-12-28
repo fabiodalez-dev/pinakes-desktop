@@ -185,6 +185,119 @@ test('a language written from right to left turns the page, its arrows and its k
   } finally { await lib.api('PUT', '/settings', { lingua: 'it' }); }
 });
 
+/** The covers of a page in the order they are read: the title on each, the drawing it took, how far down it is. */
+const drawn = page => page.locator('#main .cop .senza').evaluateAll(l => l.map(x => [x.querySelector('span').textContent.toLowerCase().replace(/\s+/g, ' ').trim(), x.className, Math.round(x.getBoundingClientRect().top)]));
+test('a title without a picture has a drawn cover of its own, the same wherever it is shown', async ({ app, lib }) => {
+  const titles = ['Il barone rampante', 'La luna e i falò', 'Menzogna e sortilegio', 'Il male oscuro', 'Canne al vento', 'Lessico famigliare', 'Una questione privata', 'Fontamara', 'I Malavoglia', 'Palomar', 'Sostiene Pereira', 'Cuore'];
+  let last;
+  for (const titolo of titles) last = await lib.api('POST', '/books', { titolo });
+  // written by another hand it is still the same title
+  await lib.api('POST', '/books', { titolo: 'il  barone RAMPANTE' });
+  await app.setViewportSize({ width: 1280, height: 860 });
+  const seen = {};
+  for (const to of ['/catalogo', '/catalogo?sort=titolo', '/libri', '/', `/scheda/${last.id}`, `/libro/${last.id}`]) {
+    await app.open(to);
+    await expect(app.locator('#main .cop .senza').first()).toBeAttached();
+    const covers = await drawn(app);
+    for (const [title, look] of covers) (seen[title] ??= new Set()).add(look);
+    // on a shelf a cover is not drawn as the one above it, as when the drawings came in turn
+    if (to === '/catalogo') {
+      const across = covers.filter(c => c[2] === covers[0][2]).length;
+      expect(across).toBeGreaterThan(3);
+      expect(covers.some((c, i) => i >= across && c[1] !== covers[i - across][1])).toBe(true);
+    }
+  }
+  expect(Object.entries(seen).filter(([, looks]) => looks.size > 1).map(([title]) => title)).toEqual([]);
+  expect(new Set(titles.map(x => [...seen[x.toLowerCase()]][0])).size, 'several drawings among a dozen titles').toBeGreaterThan(5);
+});
+
+test('a record stands on the same line as the books beside it, its cover and its words', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Prima del disco' });
+  await lib.api('POST', '/books', { titolo: 'Kind of Blue', tipo_media: 'disco' });
+  await lib.api('POST', '/books', { titolo: 'Dopo il disco' });
+  await app.setViewportSize({ width: 1280, height: 860 });
+  for (const to of ['/', '/libri']) {
+    await app.open(to);
+    const shelf = to === '/' ? app.locator('section', { has: app.getByRole('heading', { name: 'Ultimi arrivi' }) }).locator('.scaffale') : app.locator('#main .scaffale').first();
+    const row = await shelf.locator('.volume').evaluateAll(l => l.map(v => { const c = v.querySelector('.cop'); return { top: Math.round(v.getBoundingClientRect().top), square: c.matches('.quadra'), foot: c.getBoundingClientRect().bottom, words: v.querySelector('b').getBoundingClientRect().top }; }));
+    const first = row.filter(v => v.top === row[0].top);
+    expect(first.map(v => v.square), to).toEqual(expect.arrayContaining([true, false]));
+    for (const k of ['foot', 'words']) expect(Math.max(...first.map(v => v[k])) - Math.min(...first.map(v => v[k])), `${to}: ${k}`).toBeLessThan(1);
+  }
+});
+
+test('a star not given is seen in both themes, and a mark on a cover says what it means', async ({ app, lib }) => {
+  const b = await lib.api('POST', '/books', { titolo: 'Con tre stelle', rating: 3, stato_lettura: 'letto' }), d = await lib.api('POST', '/books', { titolo: 'Sentito', tipo_media: 'disco', stato_lettura: 'letto' });
+  await app.open(`/libro/${b.id}`);
+  for (const colorScheme of ['light', 'dark']) {
+    await app.emulateMedia({ colorScheme });
+    const line = await app.locator('.stelle [data-voto="5"] svg').evaluate(x => getComputedStyle(x).stroke);
+    expect(contrast(line, await ground(app)), `${colorScheme}: ${line}`).toBeGreaterThanOrEqual(3);
+  }
+  await app.emulateMedia({ colorScheme: 'light' });
+  const { vista } = await lib.api('GET', '/settings');
+  try {
+    await lib.api('PUT', '/settings', { vista: 'scaffale' });
+    await app.open('/catalogo');
+    for (const [id, words] of [[b.id, 'Letto'], [d.id, 'Ascoltato']]) {
+      const mark = app.locator(`.parete a[data-libro="${id}"] .segno`);
+      await expect(mark).toHaveAttribute('title', words);
+      await expect(mark).toHaveAttribute('aria-label', words);
+    }
+  } finally { await lib.api('PUT', '/settings', { vista: vista ?? '' }); }
+});
+
+/** What in a page answers a finger for less than 24px one way or the other: its own box, the label around it, or the area about it that is still it. */
+const small = () => {
+  const mine = (e, x) => !!x && (x === e || e.contains(x) || !!x.closest('label')?.contains(e));
+  const reach = (e, r, dx, dy) => { let n = 0; for (let d = -20; d <= 20; d += 0.5) if (mine(e, document.elementFromPoint(r.x + r.width / 2 + d * dx, r.y + r.height / 2 + d * dy))) n += 0.5; return n; };
+  const out = new Set();
+  for (const e of document.querySelectorAll('main a[href], main button, main input:not([type=hidden]), main select, main summary')) {
+    if (!e.getClientRects().length || e.closest('.sr, details:not([open]) > :not(summary)') || getComputedStyle(e).visibility === 'hidden') continue;
+    // a link in a sentence is as tall as its line
+    if (e.tagName === 'A' && [e.previousSibling, e.nextSibling].some(n => n?.nodeType === 3 && n.textContent.trim().length > 1)) continue;
+    let r = e.getBoundingClientRect();
+    if (r.width >= 24 && r.height >= 24) continue;
+    e.scrollIntoView({ block: 'center', inline: 'center' });
+    r = e.getBoundingClientRect();
+    const w = Math.max(r.width, reach(e, r, 1, 0)), h = Math.max(r.height, reach(e, r, 0, 1));
+    if (w < 23.5 || h < 23.5) out.add(`${Math.round(w)}×${Math.round(h)} ${e.outerHTML.slice(0, 70)}`);
+  }
+  return [...out].slice(0, 12);
+};
+test('what is touched answers a finger for at least 24px each way', async ({ app, lib }) => {
+  await lib.api('POST', '/shelves', { stanza: 'Sala', scaffale: 'Bassa', mensola: '2' });
+  const place = (await lib.api('GET', '/shelves')).items.find(x => x.percorso.startsWith('Sala') && x.tipo === 'mensola');
+  const b = await lib.api('POST', '/books', { titolo: 'Da toccare', isbn13: '9788806219352', autori: [{ nome: 'Primo Levi' }], editori: ['Einaudi'], genere_id: 1, posizione_id: place.id, rating: 3 });
+  for (const width of [1280, 390]) {
+    await app.setViewportSize({ width, height: 860 });
+    for (const to of ['/', '/libri', '/archivio/generi', '/archivio/autori', `/scheda/${b.id}`, `/libro/${b.id}`]) {
+      await app.open(to);
+      expect(await app.evaluate(small), `${to} at ${width}`).toEqual([]);
+      if (to !== '/libri') continue;
+      await app.getByRole('button', { name: 'Mostra elenco' }).click();
+      await expect(app.locator('main .tab tbody tr').first()).toBeVisible();
+      expect(await app.evaluate(small), `the list of ${to} at ${width}`).toEqual([]);
+    }
+  }
+});
+
+test('where one reads from the right a chart is still read from the left', async ({ app, lib }) => {
+  await lib.api('POST', '/books', { titolo: 'Con il suo anno', anno_pubblicazione: 1957 });
+  try {
+    await lib.api('PUT', '/settings', { lingua: 'ar' });
+    await app.setViewportSize({ width: 1280, height: 860 });
+    await app.open('/statistiche');
+    await expect(app.locator('html')).toHaveAttribute('dir', 'rtl');
+    const chart = app.locator('.grafico svg').first();
+    await expect(chart).toHaveCSS('direction', 'ltr');
+    // the numbers of the scale end where the lines begin
+    const [numbers, lines] = await chart.evaluate(x => [[...x.querySelectorAll('text[text-anchor=end]')].map(n => n.getBoundingClientRect().right), [...x.querySelectorAll('line')].map(n => n.getBoundingClientRect().left)]);
+    expect(numbers.length).toBeGreaterThan(1);
+    expect(Math.max(...numbers)).toBeLessThanOrEqual(Math.min(...lines));
+  } finally { await lib.api('PUT', '/settings', { lingua: 'it' }); }
+});
+
 test('one title has one cover, preserving the picture in the catalogue and on its page', async ({ app, lib }) => {
   const b = await lib.api('POST', '/books', { titolo: 'Un unico titolo' });
   expect((await fetch(lib.url + 'api/books/' + b.id + '/cover', { method: 'POST', body: png(72, 131, 146) })).ok).toBe(true);

@@ -1,5 +1,5 @@
 // The shelf uses the catalogue page itself, including its filters and its lazy pages.
-import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, place, put, rating, state, t, toast } from './lib.js';
+import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, place, put, rating, state, statesOf, t, toast } from './lib.js';
 
 import { libraryThing, wireLibraryThing } from './services.js';
 
@@ -95,7 +95,7 @@ export function desktop(front, wall) {
 export const jackets = books => h`<ul class="parete">${books.map(b => h`<li>
   <a href="#/scheda/${b.id}" data-libro="${b.id}" title="${[b.titolo, by(b)].filter(Boolean).join(' · ')}">
     <span>${cover(b)}</span>
-    ${b.stato_lettura === 'letto' || b.stato_lettura === 'in_lettura' ? h`<span class="segno ${b.stato_lettura}" role="img" aria-label="${b.stato_lettura === 'letto' ? t('Letto') : t('In lettura')}">${icon(b.stato_lettura === 'letto' ? 'spunta' : 'segnalibro')}</span>` : ''}
+    ${b.stato_lettura === 'letto' || b.stato_lettura === 'in_lettura' ? h`<span class="segno ${b.stato_lettura}" role="img" aria-label="${t(statesOf(b.tipo_media)[b.stato_lettura])}" title="${t(statesOf(b.tipo_media)[b.stato_lettura])}">${icon(b.stato_lettura === 'letto' ? 'spunta' : 'segnalibro')}</span>` : ''}
   </a></li>`)}</ul>`;
 
 export const saveButton = () => personal() ? button('salva', t('Salva ricerca'), 'segnalibro') : '';
@@ -262,7 +262,7 @@ export async function personalPage(el, m, q) {
     ${quotes ? h`<form class="barra"><label class="cerca">${icon('cerca')}<input type="search" aria-label="${t('Cerca')}" placeholder="${t('Cerca')}" name="q" value="${page}"></label>
       ${filter('anno', t('Anno'), [...new Set(data.items.map(b => b.quando.slice(0, 4)).concat(q.get('anno') || []).filter(Boolean))].sort().reverse().map(y => [y, y]))}
       ${filter('fonte', t('Origine'), [['0', t('Nota')], ['1', t('eBook')]])}
-      <button class="b">${t('Cerca')}</button></form>` : ''}
+      <button class="b">${t('Cerca')}</button></form>${inside.is ? '' : h`<p><a class="link" href="#/aggiungi/evidenziazioni">${t('Importa le evidenziazioni da Kindle o Kobo')}</a></p>`}` : ''}
     ${list.length ? h`<ol>${list.map(b => entry(b))}</ol>` : h`<p class="vuoto">${empty}</p>`}
     ${data.hidden?.length ? h`<details><summary>${t('Suggerimenti nascosti')} · ${count(data.hidden.length)}</summary><ol>${data.hidden.map(b => entry(b, true))}</ol></details>` : ''}
   </div>`);

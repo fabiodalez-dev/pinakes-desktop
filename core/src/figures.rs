@@ -17,8 +17,8 @@ pub const GAPS: &[(&str, &str)] = &[
     ("senza_dewey", "coalesce(l.classificazione_dewey, '') = ''"),
     ("senza_descrizione", "coalesce(l.descrizione, '') = ''"),
 ];
-/// The day an item came into the house.
-pub const CAME: &str = "coalesce(nullif(l.data_acquisizione, ''), substr(l.created_at, 1, 10))";
+/// The day an item came into the house. `created_at` is the time of Greenwich: the day is the one of this house.
+pub const CAME: &str = "coalesce(nullif(l.data_acquisizione, ''), date(l.created_at, 'localtime'))";
 /// What was paid for an item: its first copy, and the others that say their price.
 pub const PAID: &str = "(coalesce((SELECT k.prezzo FROM copie k WHERE k.libro_id = l.id ORDER BY k.numero LIMIT 1), l.prezzo, 0) + coalesce((SELECT sum(k.prezzo) FROM copie k WHERE k.libro_id = l.id AND k.numero > (SELECT min(numero) FROM copie WHERE libro_id = l.id)), 0))";
 const WORTH: &str = "(SELECT sum(coalesce(k.prezzo, l.value, l.prezzo)) FROM copie k WHERE k.libro_id = l.id AND k.stato <> 'persa')";
@@ -44,13 +44,16 @@ fn top(mut v: Vec<Value>, n: usize) -> Value {
 /// The collection, or what came in between two days, or one kind of things.
 pub fn collection(c: &Connection, r: &Req) -> Res<Value> {
     let r = asked(r, &["entrati_da", "entrati_a", "media"], &[("desiderata", "0")]);
-    let (w, p) = catalog::filter(&r)?;
+    let (w, p) = catalog::filter(c, &r)?;
     // the items a filter finds, on top of the period
-    let with = |k: &str| -> Res<i64> { let (w, p) = catalog::filter(&asked(&r, &["entrati_da", "entrati_a", "media", "desiderata"], &[(k, "1")]))?; Ok(c.query_row(&format!("SELECT count(*) FROM libri l {w}"), params_from_iter(&p), |x| x.get(0))?) };
+    let with = |k: &str| -> Res<i64> { let (w, p) = catalog::filter(c, &asked(&r, &["entrati_da", "entrati_a", "media", "desiderata"], &[(k, "1")]))?; Ok(c.query_row(&format!("SELECT count(*) FROM libri l {w}"), params_from_iter(&p), |x| x.get(0))?) };
     let group = |what: &str, join: &str, more: &str| rows(c, &format!("SELECT {what}, count(DISTINCT l.id) AS n FROM libri l {join} {w} GROUP BY 1 {more}"), &p);
     let ask = |mut l: Vec<Value>, k: &str| { for x in &mut l { x["q"] = json!({ k: x["id"] }); } l };
+    // what the records do not say, each counted once: the ones the filter of the lists words with GAPS in one reading
+    let mut silent: HashMap<&str, i64> = GAPS.iter().map(|g| g.0).zip(c.query_row(&format!("SELECT {} FROM libri l {w}", GAPS.iter().map(|g| format!("coalesce(sum({}), 0)", g.1)).collect::<Vec<_>>().join(", ")), params_from_iter(&p), |x| (0..GAPS.len()).map(|i| x.get(i)).collect::<Result<Vec<i64>, _>>())?).collect();
+    for k in ["senza_copertina", "senza_posizione", "da_ricontrollare"] { silent.insert(k, with(k)?); }
     // the ones that do not say it close the list, so that the rows make the whole
-    let rest = |mut l: Value, k: &str| -> Res<Value> { let n = with(k)?; if n > 0 { l["senza"] = json!({ "n": n, "q": { k: 1 } }); } Ok(l) };
+    let rest = |mut l: Value, k: &str| { if silent[k] > 0 { l["senza"] = json!({ "n": silent[k], "q": { k: 1 } }); } l };
 
     let locale = crate::db::setting(c, "lingua")?.unwrap_or_default();
     let mut dewey = group("substr(l.classificazione_dewey, 1, 1) AS classe", "", "HAVING classe GLOB '[0-9]' ORDER BY 1")?;
@@ -61,28 +64,29 @@ pub fn collection(c: &Connection, r: &Req) -> Res<Value> {
     tongues.sort_by_key(|x| -x["n"].as_i64().unwrap_or(0));
     let mut decades = group("l.anno_pubblicazione / 10 * 10 AS decennio", "", "HAVING decennio >= 0 ORDER BY 1")?;
     for x in &mut decades { let y = x["decennio"].as_i64().unwrap_or(0); x["nome"] = json!(format!("{y}–{}", y + 9)); x["q"] = json!({ "anno_da": y, "anno_a": y + 9 }); }
-    let when = |len: usize| -> Res<Vec<Value>> {
-        let mut v = rows(c, &format!("SELECT substr({CAME}, 1, {len}) AS nome, count(*) AS n, round(sum({PAID}), 2) AS speso, sum({PAID} > 0) AS con_prezzo FROM libri l {w} GROUP BY 1 ORDER BY 1"), &p)?;
-        for x in &mut v { let (a, z) = span(x["nome"].as_str().unwrap_or("")); x["q"] = json!({ "entrati_da": a, "entrati_a": z }); }
-        Ok(v)
-    };
-    let mut gaps = vec![];
-    for k in ["senza_copertina", "senza_posizione", "da_ricontrollare"].into_iter().chain(GAPS.iter().map(|g| g.0)) { gaps.push(json!({ "id": k, "n": with(k)?, "q": { k: 1 } })); }
+    // what an item cost, what it is worth and the day it came are worked out once for each, then counted in three ways
+    let money = rows(c, &format!("WITH t AS MATERIALIZED (SELECT {CAME} AS giorno, {PAID} AS pagato, {WORTH} AS valore, (SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato <> 'persa') AS copie, l.numero_pagine AS pagine, l.rating AS voto FROM libri l {w}) \
+        SELECT 0 AS parte, NULL AS nome, count(*) AS n, round(coalesce(sum(pagato), 0), 2) AS speso, coalesce(sum(pagato > 0), 0) AS con_prezzo, coalesce(sum(copie), 0) AS copie, coalesce(sum(pagine), 0) AS pagine, round(coalesce(sum(valore), 0), 2) AS valore, round(avg(voto), 2) AS voto, count(voto) AS votati FROM t \
+        UNION ALL SELECT 4, substr(giorno, 1, 4), count(*), round(sum(pagato), 2), sum(pagato > 0), NULL, NULL, NULL, NULL, NULL FROM t GROUP BY 2 \
+        UNION ALL SELECT 7, substr(giorno, 1, 7), count(*), round(sum(pagato), 2), sum(pagato > 0), NULL, NULL, NULL, NULL, NULL FROM t GROUP BY 2 ORDER BY 1, 2"), &p)?;
+    let when = |len: i64| -> Vec<Value> { money.iter().filter(|x| x["parte"] == len).map(|x| { let (a, z) = span(x["nome"].as_str().unwrap_or("")); json!({ "nome": x["nome"], "n": x["n"], "speso": x["speso"], "con_prezzo": x["con_prezzo"], "q": { "entrati_da": a, "entrati_a": z } }) }).collect() };
+    let all = &money[0];
+    let mut gaps: Vec<Value> = ["senza_copertina", "senza_posizione", "da_ricontrollare"].into_iter().chain(GAPS.iter().map(|g| g.0)).map(|k| json!({ "id": k, "n": silent[k], "q": { k: 1 } })).collect();
     gaps.sort_by_key(|x| -x["n"].as_i64().unwrap_or(0));
     Ok(json!({
-        "totali": c.query_row(&format!("SELECT count(*) AS titoli, coalesce(sum((SELECT count(*) FROM copie k WHERE k.libro_id = l.id AND k.stato <> 'persa')), 0) AS copie, coalesce(sum(l.numero_pagine), 0) AS pagine, round(coalesce(sum({WORTH}), 0), 2) AS valore, round(coalesce(sum({PAID}), 0), 2) AS speso, coalesce(sum({PAID} > 0), 0) AS con_prezzo, round(avg(l.rating), 2) AS voto, count(l.rating) AS votati FROM libri l {w}"), params_from_iter(&p), catalog::row_json)?,
+        "totali": json!({ "titoli": all["n"], "copie": all["copie"], "pagine": all["pagine"], "valore": all["valore"], "speso": all["speso"], "con_prezzo": all["con_prezzo"], "voto": all["voto"], "votati": all["votati"] }),
         "tipi": top(ask(group("l.tipo_media AS id, l.tipo_media AS nome", "", "ORDER BY n DESC, 1")?, "media"), 40),
         "stati": top(ask(group("l.stato_lettura AS id, l.stato_lettura AS nome", "", "ORDER BY n DESC, 1")?, "stato"), 9),
-        "generi": rest(top(ask(group("t.root AS id, t.nome AS nome", "JOIN (WITH RECURSIVE t(id, root, nome) AS (SELECT id, id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root, t.nome FROM generi g JOIN t ON g.parent_id = t.id) SELECT * FROM t) t ON t.id = l.genere_id", "ORDER BY n DESC, in_ordine(t.nome)")?, "genere"), 12), "senza_genere")?,
-        "dewey": rest(top(dewey, 10), "senza_dewey")?,
-        "lingue": rest(top(tongues, 10), "senza_lingua")?,
-        "decenni": rest(top(decades, 400), "senza_anno")?,
-        "editori": rest(top(ask(group("e.id AS id, e.nome AS nome", "JOIN libri_editori j ON j.libro_id = l.id JOIN editori e ON e.id = j.editore_id", "ORDER BY n DESC, in_ordine(e.nome)")?, "editore"), 10), "senza_editore")?,
+        "generi": rest(top(ask(group("t.root AS id, t.nome AS nome", "JOIN (WITH RECURSIVE t(id, root, nome) AS (SELECT id, id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root, t.nome FROM generi g JOIN t ON g.parent_id = t.id) SELECT * FROM t) t ON t.id = l.genere_id", "ORDER BY n DESC, in_ordine(t.nome)")?, "genere"), 12), "senza_genere"),
+        "dewey": rest(top(dewey, 10), "senza_dewey"),
+        "lingue": rest(top(tongues, 10), "senza_lingua"),
+        "decenni": rest(top(decades, 400), "senza_anno"),
+        "editori": rest(top(ask(group("e.id AS id, e.nome AS nome", "JOIN libri_editori j ON j.libro_id = l.id JOIN editori e ON e.id = j.editore_id", "ORDER BY n DESC, in_ordine(e.nome)")?, "editore"), 10), "senza_editore"),
         // a translator is not among the authors; of an author all the items count, as in the list
-        "autori": rest(top(ask(group("a.id AS id, coalesce(nullif(a.pseudonimo, ''), a.nome) AS nome", "JOIN libri_autori j ON j.libro_id = l.id JOIN autori a ON a.id = j.autore_id", "HAVING max(j.ruolo IN ('principale', 'co-autore')) ORDER BY n DESC, in_ordine(a.nome)")?, "autore"), 10), "senza_autore")?,
+        "autori": rest(top(ask(group("a.id AS id, coalesce(nullif(a.pseudonimo, ''), a.nome) AS nome", "JOIN libri_autori j ON j.libro_id = l.id JOIN autori a ON a.id = j.autore_id", "HAVING max(j.ruolo IN ('principale', 'co-autore')) ORDER BY n DESC, in_ordine(a.nome)")?, "autore"), 10), "senza_autore"),
         // where things lie, not the rooms around
-        "scaffali": rest(top(ask(group("s.id AS id, s.percorso AS nome", "JOIN (SELECT id AS libro_id, posizione_id AS p FROM libri WHERE posizione_id IS NOT NULL UNION SELECT libro_id, posizione_id FROM copie WHERE posizione_id IS NOT NULL) j ON j.libro_id = l.id JOIN posizioni s ON s.id = j.p", "ORDER BY n DESC, in_ordine(s.percorso)")?, "posto"), 12), "senza_posizione")?,
-        "arrivi_anno": when(4)?, "arrivi_mese": when(7)?,
+        "scaffali": rest(top(ask(group("s.id AS id, s.percorso AS nome", "JOIN (SELECT id AS libro_id, posizione_id AS p FROM libri WHERE posizione_id IS NOT NULL UNION SELECT libro_id, posizione_id FROM copie WHERE posizione_id IS NOT NULL) j ON j.libro_id = l.id JOIN posizioni s ON s.id = j.p", "ORDER BY n DESC, in_ordine(s.percorso)")?, "posto"), 12), "senza_posizione"),
+        "arrivi_anno": when(4), "arrivi_mese": when(7),
         "schede": gaps,
         "collane": collections::every_series(c)?.into_iter().filter(|x| x["libri"] != 0).map(|x| json!({ "id": x["id"], "nome": x["nome"], "in_casa": x["in_casa"], "finiti": x["finiti"], "presenti": x["presenti"], "numeri": x["numeri"], "stima_fino_a": x["stima_fino_a"], "numeri_stimati": x["numeri_stimati"], "parziale": x["parziale"], "mancano": x["mancano_n"], "conclusa": x["conclusa"] })).collect::<Vec<_>>(),
     }))

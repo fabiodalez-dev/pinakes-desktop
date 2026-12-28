@@ -97,3 +97,19 @@ test('a small cover without a picture does not cut its words in half', async ({ 
     expect(await clash(), p).toBe(0);
   }
 });
+
+test('codes nobody knows are added once, however many times the button is pressed', async ({ app: page, lib }) => {
+  const before = (await lib.api('GET', '/books')).total;
+  await page.open('/aggiungi/raffica');
+  const box = page.getByLabel('Codice', { exact: true });
+  for (const c of ['9780262033848', '9780131103627']) { await box.fill(c); await box.press('Enter'); await expect(box).toHaveValue(''); }
+  await expect(page.locator('.letti .ignoto')).toHaveCount(2);
+  let free; const held = new Promise(ok => { free = ok; });
+  await page.route('**/api/books', async r => { if (r.request().method() === 'POST') await held; await r.continue(); });
+  await page.getByRole('button', { name: 'Aggiungili con il solo codice' }).evaluate(b => { b.click(); b.click(); });
+  // while they are being added there is nothing left to press
+  await expect(page.getByRole('button', { name: 'Aggiungili con il solo codice' })).toHaveCount(0);
+  free();
+  await expect(page.locator('.letti .ok')).toHaveCount(2);
+  expect((await lib.api('GET', '/books')).total).toBe(before + 2);
+});

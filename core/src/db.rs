@@ -3,7 +3,7 @@ use crate::{Error, Res};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 
-pub const VERSION: i64 = 9;
+pub const VERSION: i64 = 10;
 
 pub fn open(path: &Path) -> Res<Connection> {
     let broken = |d: String| Error::new(500, "La biblioteca è danneggiata.").with(serde_json::json!({ "danneggiata": true, "detail": d }));
@@ -55,7 +55,7 @@ pub fn open_existing(path: &Path) -> Res<Connection> {
 }
 
 /// The tables of each version before this one, kept to recognise its files.
-const OLD: [&str; VERSION as usize - 1] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"), include_str!("../data/schema-5.sql"), include_str!("../data/schema-6.sql"), include_str!("../data/schema-7.sql"), include_str!("../data/schema-8.sql")];
+const OLD: [&str; VERSION as usize - 1] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"), include_str!("../data/schema-5.sql"), include_str!("../data/schema-6.sql"), include_str!("../data/schema-7.sql"), include_str!("../data/schema-8.sql"), include_str!("../data/schema-9.sql")];
 
 /// Brings a library of an older version to this one, all or nothing: every table is made again as in a new
 /// library and takes the rows of the old one, so that an updated file and a new one cannot be told apart.
@@ -100,6 +100,8 @@ fn update(c: &Connection, from: i64) -> Res<()> {
         tx.execute_batch("UPDATE prestiti SET created_at = NULL")?;
         crate::people::convert(&tx)?;
     }
+    // which work each record is was never worked out
+    if from < 10 { crate::works::fill(&tx)?; }
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.commit()?;
     c.execute_batch("PRAGMA legacy_alter_table = OFF;")?;

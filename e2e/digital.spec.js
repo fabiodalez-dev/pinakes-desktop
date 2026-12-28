@@ -111,6 +111,42 @@ test('what is ignored or cannot be read leaves nothing behind', async ({ app, li
   expect((await lib.api('GET', '/books')).total).toBe(books);
 });
 
+test('what was read from the files is still there after looking at an item', async ({ app, lib }) => {
+  const before = kept(lib).length;
+  await app.open('/aggiungi/file');
+  await app.locator('#porta input').setInputFiles([sheet('canne.fb2'), sheet('fumetto.cbz')]);
+  await expect(app.locator('#proposte li')).toHaveCount(2);
+  await app.locator('#proposte li').filter({ hasText: 'Canne al vento' }).getByRole('link', { name: 'Canne al vento' }).click();
+  await expect(app.locator('#digitali li')).toContainText('canne.fb2');
+  await app.goBack();
+  await expect(app.locator('main h1')).toHaveText('Aggiungi da file digitali');
+  await expect(app.locator('#proposte li')).toHaveCount(2);
+  await expect(app.locator('#proposte h2')).toHaveText('File letti: 2');
+  for (const n of [2, 1]) { await expect(app.locator('#proposte li')).toHaveCount(n); await app.getByRole('button', { name: /^Ignora/ }).first().click(); }
+  await expect(app.locator('#proposte')).toBeHidden();
+  await expect.poll(() => kept(lib).length).toBe(before);
+});
+
+test('a file that could not be added stays in the list with the reason, and focus follows what was added', async ({ app, lib }) => {
+  const before = kept(lib).length;
+  let n = 0;
+  await app.route('**/api/digital/new', r => ++n === 1 ? r.fulfill({ status: 502, json: { error: 'Errore di prova.' } }) : r.continue());
+  await app.open('/aggiungi/file');
+  await app.locator('#porta input').setInputFiles([sheet('zeno.m4b'), sheet('zeno.mp3')]);
+  await expect(app.locator('#proposte li')).toHaveCount(2);
+  await app.getByLabel('Completa i dati mancanti dai cataloghi').uncheck();
+  await app.getByRole('button', { name: 'Aggiungi le nuove schede: 2' }).click();
+  await app.toast('Schede aggiunte: 1');
+  // the one refused is still a file that was read: it says why, and can be tried again or ignored
+  await expect(app.locator('#proposte li')).toHaveCount(1);
+  await expect(app.locator('#proposte li')).toContainText('Errore di prova.');
+  await expect(app.locator('#errori')).not.toContainText('File non letti');
+  await expect(app.locator('#aggiunte a').last()).toBeFocused();
+  await app.getByRole('button', { name: /^Ignora/ }).click();
+  await expect(app.locator('#proposte')).toBeHidden();
+  await expect.poll(() => kept(lib).length).toBe(before + 1);
+});
+
 test('a file dropped on the files of an item goes with that item', async ({ app, lib }) => {
   const id = await book(lib, { titolo: 'Con il file' });
   await app.open(`/libro/${id}`);

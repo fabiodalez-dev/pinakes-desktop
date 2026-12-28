@@ -10,9 +10,10 @@ fn tables(l: &Lib) -> Vec<String> {
     let v = catalog::rows(&c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", &[]).unwrap();
     v.iter().map(|x| x["name"].as_str().unwrap().to_string()).collect()
 }
-/// Every row of every table, as it is in the file of the library.
+/// Every row of every table, as it is in the file of the library. What the program notes of the copies it makes by
+/// itself is not of the library: each copy made before an import adds its outcome there.
 fn all(l: &Lib) -> BTreeMap<String, Vec<String>> {
-    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM main.\"{t}\""), &[]).unwrap().iter().map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
+    tables(l).into_iter().map(|t| { let mut v: Vec<String> = catalog::rows(&l.0.db(), &format!("SELECT * FROM main.\"{t}\""), &[]).unwrap().iter().filter(|r| r["chiave"] != "copie_verifica").map(Value::to_string).collect(); v.sort(); (t, v) }).collect()
 }
 /// Says which row is not the same, not all of them.
 fn same(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>) {
@@ -84,6 +85,8 @@ fn rich() -> Lib {
     l.put(&format!("/api/books/{b}/hidden"), json!({ "lettori": [anna] }));
     l.put("/api/readers/now", json!({ "id": anna }));
     l.put(&format!("/api/books/{a}"), json!({ "rating": 2, "private_comment": "Di Anna" }));
+    // and a line in the history of an item, with her name on it
+    l.put(&format!("/api/books/{a}"), json!({ "edizione": "Seconda" }));
     l.post(&format!("/api/books/{a}/readings"), json!({ "inizio": "2021-01-01", "fine": "2021-02-01", "voto": 1.5 }));
     l.put("/api/readers/now", json!({ "id": null }));
     // two magazines, one after the other, with an issue, a subscription and an article
@@ -98,7 +101,25 @@ fn rich() -> Lib {
     let essay = l.post("/api/periodicals/articles", json!({ "titolo": "Il guardiano", "fascicolo_id": issue, "autori": [{ "nome": "Umberto Eco" }] }))["id"].clone();
     assert!(l.send(&format!("/api/periodicals/articles/{essay}/pdf"), b"%PDF-1.4 articolo").0 < 300);
     l.post("/api/news/sources", json!({ "indirizzo": "https://notizie.example/feed.xml", "nome": "Il giornale del molo" }));
+    // a move going on, with a box and something in it
+    let moving = l.post("/api/moving", json!({ "nome": "Casa nuova", "nota": "Fragile" }))["id"].clone();
+    let carton = l.post(&format!("/api/moving/{moving}/boxes"), json!({ "destinazione": "Studio" }))["id"].clone();
+    assert_eq!(l.post(&format!("/api/moving/boxes/{carton}/pack"), json!({ "codice": format!("LIB-{b:06}") }))["tipo"], "messo");
+    // an author one waits for, and a title of theirs the catalogues spoke of
+    let waited = l.post("/api/releases/follow", json!({ "autore_id": who, "dal": "2024-01-01", "lingue": "Italiano" }))["id"].clone();
+    l.0.db().execute("INSERT INTO novita (osservato_id, opera, titolo, autori, data, isbn, numero, lingua, fonte, indirizzo, stato) VALUES (?, 'isola del giorno prima|eco umberto|libro', 'L’isola del giorno prima', 'Umberto Eco', '2025', '9788845200000', '1', 'Italiano', 'Open Library', 'https://openlibrary.org/works/OL1W', 'vista')", [waited.as_i64()]).unwrap();
+    l.0.db().execute("UPDATE osservati SET controllato_il = '2025-01-01 10:00:00', provato_il = '2025-01-01 10:00:00', esito = '{\"fonti\":[]}', noti = '[1]'", []).unwrap();
     l.put("/api/settings", json!({ "nome": "Casa mia", "giorni_prestito": "20", "discogs_token": "SEGRETO1", "europeana_key": "SEGRETO2", "custom_url": "https://segreto3.example.org" }));
+    // something sold for good, one copy of three given away, and a wish that is on its way
+    let sold = l.book(json!({ "titolo": "Venduto", "prezzo": 9 }));
+    l.post(&format!("/api/books/{sold}/leave"), json!({ "motivo": "venduto", "giorno": "2025-03-03", "a_chi": "Marta", "prezzo": "5,50", "nota": "Al mercatino" }));
+    let three = l.book(json!({ "titolo": "Tre copie", "copie_totali": 3, "prezzo": 4 }));
+    let last = l.get(&format!("/api/books/{three}"))["esemplari"][2]["id"].clone();
+    l.put(&format!("/api/exemplars/{last}"), json!({ "prezzo": "2,50", "nota": "Macchiata" }));
+    l.post(&format!("/api/books/{three}/leave"), json!({ "motivo": "regalato", "giorno": "2025-04-04", "a_chi": "Un vicino", "copia_id": last }));
+    let wish = l.get("/api/books?desiderata=1")["items"][0]["id"].clone();
+    l.put(&format!("/api/books/{wish}/order"), json!({ "acquisto": "in_arrivo", "from_where": "Libreria Centrale", "prezzo": 15, "ordinato_il": "2025-05-01", "atteso_il": "2025-05-09", "nota_ordine": "N. 77" }));
+    l.put("/api/settings", json!({ "budget_mese": "100", "budget_anno": "900" }));
     l
 }
 
@@ -133,7 +154,7 @@ fn an_empty_library_becomes_the_same() {
     new.put("/api/settings", json!({ "vista": "elenco", "discogs_token": "IL MIO" }));
     let before = all(&new);
     let r = take(&new, &v, false);
-    assert!(r["vuota"] == true && r["aggiunti"]["libri"] == 5 && r["senza_immagine"] == 0, "{r}");
+    assert!(r["vuota"] == true && r["aggiunti"]["libri"] == 7 && r["aggiunti"]["uscite"] == 2 && r["senza_immagine"] == 0, "{r}");
     same(&before, &all(&new));
     take(&new, &v, true);
     let (mut a, mut b) = (all(&l), all(&new));
@@ -165,7 +186,8 @@ fn a_library_with_something_in_it_keeps_what_it_has_and_takes_the_rest() {
     for i in 0..3 { new.post("/api/archives/units", json!({ "level": "fonds", "reference_code": format!("X{i}"), "constructed_title": "Mie carte" })); }
     let before = all(&new);
     let r = take(&new, &v, false);
-    assert!(r["vuota"] == false && r["gia"] == 1 && r["aggiunti"]["libri"] == 3, "{r}");
+    // what is in the bin stays out, and so does what left for good: the copy that left alone comes with its record
+    assert!(r["vuota"] == false && r["gia"] == 1 && r["aggiunti"]["libri"] == 4 && r["aggiunti"]["uscite"] == 1, "{r}");
     same(&before, &all(&new));
     let copies = new.get("/api/copies")["items"].as_array().unwrap().len();
     assert_eq!(take(&new, &v, true)["aggiunti"], r["aggiunti"]);
@@ -200,7 +222,7 @@ fn a_library_with_something_in_it_keeps_what_it_has_and_takes_the_rest() {
     // the same file once more adds nothing
     let now = all(&new);
     let r = take(&new, &v, true);
-    assert_eq!((&r["gia"], &r["aggiunti"]), (&json!(4), &json!({})), "{r}");
+    assert_eq!((&r["gia"], &r["aggiunti"]), (&json!(5), &json!({})), "{r}");
     same(&now, &all(&new));
 }
 

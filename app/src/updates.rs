@@ -2,7 +2,7 @@
 use super::{copies, Lib};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{ipc::Channel, AppHandle};
+use tauri::{ipc::Channel, AppHandle, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const RELEASES: &str = "https://github.com/fabiodalez-dev/pinakes-desktop/releases/download/";
@@ -21,7 +21,7 @@ fn trusted_asset(version: &str, url: &str) -> bool {
     })
 }
 
-async fn available(app: &AppHandle) -> Result<Option<Update>, &'static str> {
+async fn available<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Update>, &'static str> {
     let updater = app.updater_builder().timeout(Duration::from_secs(20)).build().map_err(|_| "check")?;
     let update = updater.check().await.map_err(|_| "check")?;
     if let Some(u) = &update {
@@ -33,12 +33,12 @@ async fn available(app: &AppHandle) -> Result<Option<Update>, &'static str> {
 }
 
 #[tauri::command]
-pub async fn check_update(app: AppHandle) -> Result<Option<String>, &'static str> {
+pub async fn check_update<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, &'static str> {
     Ok(available(&app).await?.map(|u| u.version))
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle, lib: Lib<'_>, version: String, progress: Channel<u8>) -> Result<(), &'static str> {
+pub async fn install_update<R: Runtime>(app: AppHandle<R>, lib: Lib<'_>, version: String, progress: Channel<u8>) -> Result<(), &'static str> {
     if INSTALLING.swap(true, Ordering::AcqRel) {
         return Err("busy");
     }

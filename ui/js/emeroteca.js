@@ -1,7 +1,8 @@
 // Periodicals: mastheads with their years and issues, what is missing, the subscriptions, and the articles one by one.
 // One area keeps them in order; the other is for leafing through them.
-import { $, $$, api, ask, checkbox, count, day, fail, field, genreSearch, get, h, icon, issueUrl, locale, money, names, native, openPdf, pager, put, ROLES, save, scanButton, shelf, showError, shown, suggest, sure, t, toast, today, upload, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, checkbox, count, day, fail, field, genreSearch, get, h, icon, issueUrl, locale, money, names, native, openPdf, pager, plural, put, ROLES, save, scanButton, shelf, showError, shown, suggest, sure, t, toast, today, undoable, upload, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
+import { saved, unsaved } from './books.js';
 import { deweyFields, wireDewey } from './classify.js';
 import { outside } from './services.js';
 
@@ -131,8 +132,7 @@ async function setState(l, to, focus) {
   try {
     await api('PUT', '/periodicals/issues/state', { ids: l.map(f => f.id), stato: to });
     // each goes back to what it was
-    const undo = async () => { try { for (const f of l) await api('PUT', '/periodicals/issues/state', { ids: [f.id], stato: f.stato, annulla: 1 }); render(); } catch (e) { fail(e); } };
-    toast(to === 'posseduto' ? l.length === 1 ? t('{t}: segnato arrivato.', { t: title_(l[0]) }) : t('Segnati arrivati: {n}', { n: count(l.length) }) : t('Salvato.'), false, [t('Annulla'), undo]);
+    undoable(to === 'posseduto' ? l.length === 1 ? t('{t}: segnato arrivato.', { t: title_(l[0]) }) : t('Segnati arrivati: {n}', { n: count(l.length) }) : t('Salvato.'), l.map(f => ['PUT', '/periodicals/issues/state', { ids: [f.id], stato: f.stato, annulla: 1 }]));
     if (focus) waitFocus(focus);
     render();
   } catch (e) { fail(e); }
@@ -181,7 +181,7 @@ export async function masthead(el, m, q) {
   $('#genera', el).onclick = () => generateDialog(x);
   $('#nannata', el).onclick = () => yearDialog(id);
   $('#mannata', el)?.addEventListener('click', () => yearDialog(id, y));
-  $('#vannata', el)?.addEventListener('click', async () => { if (await sure(t('Eliminare «{t}»?', { t: yearName(y) }), t('Vengono eliminati anche {n} fascicoli, con copertine e PDF. Gli articoli restano, con l’indicazione della pubblicazione.', { n: count(y.tutti) }), t('Elimina'))) api('DELETE', `/periodicals/years/${y.id}`).then(() => { toast(t('Eliminato.')); go(`/emeroteca/${id}`); }, fail); });
+  $('#vannata', el)?.addEventListener('click', async () => { if (await sure(t('Eliminare «{t}»?', { t: yearName(y) }), plural(y.tutti, 'Viene eliminato anche {n} fascicolo, con copertina e PDF. Gli articoli restano, con l’indicazione della pubblicazione.', 'Vengono eliminati anche {n} fascicoli, con copertine e PDF. Gli articoli restano, con l’indicazione della pubblicazione.'), t('Elimina'))) api('DELETE', `/periodicals/years/${y.id}`).then(() => { toast(t('Eliminato.')); go(`/emeroteca/${id}`); }, fail); });
   $('#logo', el).onchange = async e => { try { await upload(`/periodicals/${id}/logo`, e.target.files[0]); render(); } catch (z) { fail(z); } };
   $('#senzalogo', el)?.addEventListener('click', () => api('DELETE', `/periodicals/${id}/logo`).then(render, fail));
   $('#nabb', el).onclick = () => subDialog({ testata_id: id });
@@ -190,7 +190,8 @@ export async function masthead(el, m, q) {
     const r = await ask({ title: t('Unisci'), ok: t('Unisci'), body: h`<p>${t('Annate, fascicoli, articoli e abbonamenti dell’altra testata passano a «{t}»; l’altra testata viene eliminata.', { t: x.titolo })}</p>${pickField('altra', t('L’altra testata'))}`, ready: d => pickWire($('form', d), 'altra', id), submit: async (_v, f) => { const v = chosen(f); if (!v.altra) throw new Error(t('Scegli dall’elenco che si apre mentre scrivi.')); return api('POST', `/periodicals/${id}/merge`, { ids: [v.altra] }); } });
     if (r) { toast(t('Voci unite.')); render(); }
   };
-  $('#via', el).onclick = async () => { if (await sure(t('Eliminare «{t}»?', { t: x.titolo }), t('Vengono eliminati anche {n} fascicoli, con copertine e PDF. Gli articoli restano, con l’indicazione della pubblicazione.', { n: count(x.tutti) }), t('Elimina'))) api('DELETE', `/periodicals/${id}`).then(() => { toast(t('Eliminato.')); go('/emeroteca'); }, fail); };
+  // the library makes its copy first: meanwhile the button does not start a second deletion
+  $('#via', el).onclick = async () => { const b = $('#via', el); if (await sure(t('Eliminare «{t}»?', { t: x.titolo }), plural(x.tutti, 'Viene eliminato anche {n} fascicolo, con copertina e PDF. Gli articoli restano, con l’indicazione della pubblicazione.', 'Vengono eliminati anche {n} fascicoli, con copertine e PDF. Gli articoli restano, con l’indicazione della pubblicazione.'), t('Elimina'))) { b.disabled = true; api('DELETE', `/periodicals/${id}`).then(() => { toast(t('Eliminato.')); go('/emeroteca'); }, e => { b.disabled = false; fail(e); }); } };
 }
 
 /** The issues of a year, made from how often it comes out: the numbers are said before anything is written. */
@@ -270,7 +271,8 @@ const subRow = (s, named) => h`<li><div>${named ? h`<a href="#/emeroteca/${s.tes
   <div class="azioni">${s.attivo && s.scadenza ? h`<button type="button" class="b" data-rinnova="${s.id}" aria-label="${t('Rinnova')}: ${s.testata}, ${s.fornitore}">${t('Rinnova')}</button>` : ''}<button type="button" class="b ico" data-abb="${s.id}" aria-label="${t('Modifica')}: ${s.testata}, ${s.fornitore}">${icon('matita')}</button><button type="button" class="b ico" data-viabb="${s.id}" aria-label="${t('Elimina')}: ${s.testata}, ${s.fornitore}">${icon('cestino')}</button></div></li>`;
 function wireSubs(el, l) {
   const of = id => l.find(s => s.id === +id);
-  $$('[data-rinnova]', el).forEach(b => { b.onclick = () => api('POST', `/periodicals/subscriptions/${b.dataset.rinnova}/renew`).then(() => { toast(t('Rinnovato: controlla date e costo.')); render(); }, fail); });
+  // one renewal a click: the button waits for the answer, and comes back if it is a refusal
+  $$('[data-rinnova]', el).forEach(b => { b.onclick = () => { b.disabled = true; api('POST', `/periodicals/subscriptions/${b.dataset.rinnova}/renew`).then(() => { toast(t('Rinnovato: controlla date e costo.')); render(); }, e => { b.disabled = false; fail(e); }); }; });
   $$('[data-abb]', el).forEach(b => { b.onclick = () => subDialog(of(b.dataset.abb)); });
   $$('[data-viabb]', el).forEach(b => { b.onclick = async () => { if (await sure(t('Eliminare «{t}»?', { t: of(b.dataset.viabb).fornitore }), t('I fascicoli arrivati restano.'), t('Elimina'))) api('DELETE', `/periodicals/subscriptions/${b.dataset.viabb}`).then(render, fail); }; });
 }
@@ -356,10 +358,13 @@ const wireLanguage = async input => { const { lingue } = await get('/options'); 
 /** Saves a form of its own page; an error opens the part of the form it is in. */
 function wireForm(el, send) {
   const form = $('#scheda', el);
+  // what is written here is asked about before the page is left, as for a book
+  const touch = () => unsaved(form);
+  form.addEventListener('input', touch); form.addEventListener('change', touch);
   form.onsubmit = async e => {
     e.preventDefault();
     const b = $('.azioni .b.p', form); b.disabled = true;
-    try { const to = await send(form); toast(t('Salvato.')); go(to); }
+    try { const to = await send(form); saved(); toast(t('Salvato.')); go(to); }
     catch (x) { const bad = x.data?.field && form.elements[x.data.field]?.closest?.('details'); if (bad) bad.open = true; showError(form, x); b.disabled = false; }
   };
   return form;
@@ -435,7 +440,7 @@ export async function editArticle(el, m, q) {
     const name = $('input', r);
     name.addEventListener('input', () => { delete r.dataset.id; });
     suggest(name, names('authors'), z => { r.dataset.id = z.id; });
-    $('button', r).onclick = () => r.remove();
+    $('button', r).onclick = () => { r.remove(); unsaved(form); };
     return name;
   };
   x.autori.forEach(line); if (!x.autori.length) line();

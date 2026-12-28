@@ -372,6 +372,8 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             if came { let _ = std::fs::remove_file(&p); }
             Ok(Reply::Json(201, done))
         }
+        // the words inside the files: looked for, and read a little at a time
+        (_, ["search"] | ["index", ..]) => ok(crate::fulltext::route(app, m, p, r)?),
         ("GET", [id]) => { let c = app.db(); let mut f = one(&c, num(id)?)?; f["titolo"] = catalog::get(&c, f["libro_id"].as_i64().unwrap_or(0))?["titolo"].clone(); ok(told(f)) }
         ("PUT", [id]) => {
             let (c, b) = (app.db(), r.json()?);
@@ -382,7 +384,7 @@ pub fn route(app: &App, m: &str, p: &[&str], r: &Req) -> Res<Reply> {
             ok(json!({}))
         }
         // a linked one is only let go of; one of ours stays until no copy of the library names it
-        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM main.digitali WHERE id = ?", [f["id"].as_i64()])?; tidy(app, &c); ok(json!({})) }
+        ("DELETE", [id]) => { let c = app.db(); let f = one(&c, num(id)?)?; copies::make(app, &c, "eliminazione")?; c.execute("DELETE FROM main.digitali WHERE id = ?", [f["id"].as_i64()])?; tidy(app, &c); drop(c); crate::fulltext::left(app, f["id"].as_i64().unwrap_or(0)); ok(json!({})) }
         // a linked file that is elsewhere now, or was of another computer: where the reading got to stays
         ("POST", [id, "link"]) => {
             let (p, name, came) = source(app, &r.json()?)?;

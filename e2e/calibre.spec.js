@@ -50,3 +50,31 @@ test('once more it adds nothing, and a folder without a library is said', async 
   await expect(app.locator('#esito')).toContainText('Nuovi: 0');
   await expect(app.locator('#esito')).toContainText('file aggiunti: 0');
 });
+
+test('an import goes on while another page is looked at, and says how it ended', async ({ app, lib }) => {
+  // two answers that are not the end, the second kept waiting: the page is left in the middle of the work
+  let n = 0, free; const held = new Promise(ok => { free = ok; }), part = { da: 0, letti: 0, finito: false, nuovi: 0, completati: 0, uguali: 0, file: 0, ids: [], errori: [] };
+  await app.route('**/api/import/calibre', async r => { if (++n > 2) return r.continue(); if (n === 2) await held; await r.fulfill({ json: part }); });
+  await app.open('/aggiungi/calibre');
+  const folder = app.getByLabel('Cartella della biblioteca di Calibre');
+  await folder.fill(shelf(lib));
+  await folder.press('Enter');
+  await app.getByRole('radio', { name: /Lascia i file/ }).check();
+  await app.getByRole('button', { name: 'Importa', exact: true }).click();
+  await expect(app.locator('#esito progress')).toBeVisible();
+  await app.locator('#side a[href="#/libri"]').click();
+  await expect(app.locator('#dove')).toHaveCount(0);
+  // coming back meanwhile finds it at work, not the empty form
+  await app.evaluate(() => { location.hash = '/aggiungi/calibre'; });
+  await expect(app.locator('#esito progress')).toBeVisible();
+  await expect(app.locator('#dove')).toBeHidden();
+  await app.locator('#side a[href="#/libri"]').click();
+  await expect(app.locator('#dove')).toHaveCount(0);
+  free();
+  await app.toast('Importazione finita.');
+  expect(n).toBe(3);
+  await app.locator('#toasts').getByRole('button', { name: 'Apri la pagina' }).click();
+  await expect(app.locator('#esito')).toContainText('Importazione finita. Nuovi: 0');
+  await expect(app.locator('#esito')).toContainText('già a posto: 3');
+  await expect(app.locator('#dove')).toBeVisible();
+});

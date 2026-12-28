@@ -1,0 +1,6 @@
+{
+  "identifier": "rapida",
+  "description": "The small window of the icon may only call the library itself; unlike the main window, it prints nothing",
+  "windows": ["rapida"],
+  "permissions": ["core:default"]
+}

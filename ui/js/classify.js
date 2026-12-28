@@ -13,7 +13,7 @@ const DETAILS = () => [
 export const detailNames = () => Object.fromEntries(DETAILS().map(([k, label]) => [k, label]));
 export const detailFields = b => {
   const x = b.extra || {}, l = DETAILS();
-  return h`<fieldset><details id="dettagli" ${b.peso || l.some(([k]) => x[k]) ? h`open` : ''}><summary>${t('Altri dati di catalogo')}</summary><div class="griglia">${field('peso', t('Peso (kg)'), b.peso, { attrs: 'inputmode="decimal"' })}${l.map(([k, name, o]) => field('extra_' + k, name, x[k], o))}</div></details></fieldset>`;
+  return h`<fieldset id="altri-dati" class="piega"><details id="dettagli" ${b.peso || l.some(([k]) => x[k]) ? h`open` : ''}><summary><span>${t('Altri dati di catalogo')}</span>${icon('sotto')}</summary><div class="griglia">${field('peso', t('Peso (kg)'), b.peso, { attrs: 'inputmode="decimal"' })}${l.map(([k, name, o]) => field('extra_' + k, name, x[k], o))}</div></details></fieldset>`;
 };
 /** Takes them out of the values of the form. */
 export function takeDetails(v, b) {

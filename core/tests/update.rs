@@ -12,7 +12,7 @@ fn all(f: &Path) -> BTreeMap<String, Vec<BTreeMap<String, String>>> {
     let names: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
     names.into_iter().map(|t| {
         let mut st = c.prepare(&format!("SELECT * FROM {t} ORDER BY 1")).unwrap();
-        let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+        let cols: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
         let rows = st.query_map([], |r| Ok(cols.iter().enumerate().map(|(i, n)| (n.clone(), format!("{:?}", r.get::<_, Sql>(i).unwrap()))).collect())).unwrap().map(|x| x.unwrap()).collect();
         (t, rows)
     }).collect()
@@ -226,7 +226,7 @@ fn a_library_of_0_4_0_has_the_kinds_and_the_roles_of_today() {
 }
 #[test]
 fn a_backup_of_every_version_is_restored() {
-    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db", "library-0.4.1.db", "library-0.5.0.db", "library-schema-8.db"].iter().enumerate() {
+    for (n, old) in ["library-0.1.7.db", "library-0.1.8.db", "library-0.2.0.db", "library-0.3.0.db", "library-0.4.0.db", "library-0.4.1.db", "library-0.5.0.db", "library-schema-8.db", "library-schema-9.db"].iter().enumerate() {
         let f = fixtures().join(old);
         let v: i64 = Connection::open_with_flags(&f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, n as i64 + 1, "one library for each version of the file");
@@ -237,8 +237,47 @@ fn a_backup_of_every_version_is_restored() {
         let (s, x) = l.send("/api/restore", &z.finish().unwrap().into_inner());
         assert_eq!(s, 200, "{old}: {x}");
         assert_eq!(shape(&l.1.join("biblioteca.db")), shape(&lib().1.join("biblioteca.db")), "{old}");
-        if n == 7 { assert_eq!(l.get("/api/series/1")["indice_volumi"], "2 Secondo"); assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
+        if n == 7 { assert_eq!(l.get("/api/series/1")["indice_volumi"], "2 Secondo"); }
+        if n == 8 { assert_eq!(l.get("/api/series/1/inside")["online"]["codice"], "Q3791080"); assert_eq!(v + 1, pinakes_core::db::VERSION, "add here the library of the version before this one"); }
     }
+}
+
+/// Version 10 only has indexes more: every row is where it was, and the lists are read in the order of the new indexes.
+#[test]
+fn a_library_of_version_9_keeps_every_row_and_has_the_indexes_of_today() {
+    let f = fixtures().join("library-schema-9.db");
+    let (l, new) = (opened_from(&f), lib());
+    let live = l.1.join("biblioteca.db");
+    assert_eq!(shape(&live), shape(&new.1.join("biblioteca.db")));
+    let (was, is) = (all(&f), all(&live));
+    let is = kept(&was, is);
+    assert!(["libri", "copie", "collane", "libri_collane", "posizioni", "prestiti", "rinnovi", "prenotazioni", "presi", "persone", "letture", "sedute", "appunti", "tag", "libri_tag", "raccolte_libri", "campi_valori", "identificatori"].iter().all(|t| !was[*t].is_empty()), "the file has a row of each thing");
+    for (t, rows) in &was {
+        assert_eq!(rows.len(), is[t].len(), "{t}");
+        for (a, b) in rows.iter().zip(&is[t]) { for (k, v) in a { assert_eq!(Some(v), b.get(k), "{t}.{k}"); } }
+    }
+    let c = Connection::open(&live).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    let before = Connection::open_with_flags(&f, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let index = |c: &Connection, n: &str| c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?", [n], |r| r.get::<_, i64>(0)).unwrap();
+    for n in ["libri_ordine_titolo", "libri_ordine_autore"] { assert_eq!((index(&before, n), index(&c, n)), (0, 1), "{n}"); }
+    // the order by title and by author comes from the index: nothing is sorted
+    let select = "SELECT l.id FROM libri l WHERE l.deleted_at IS NULL AND l.is_desiderata = 0 ORDER BY";
+    for (order, by) in [("l.ordine_titolo ASC, l.id ASC", "libri_ordine_titolo"), ("l.ordine_titolo DESC, l.id DESC", "libri_ordine_titolo"), ("l.ordine_autore = '', l.ordine_autore ASC, l.ordine_titolo, l.id", "libri_ordine_autore")] {
+        let plan: Vec<String> = c.prepare(&format!("EXPLAIN QUERY PLAN {select} {order} LIMIT 48")).unwrap().query_map([], |r| r.get(3)).unwrap().map(|x| x.unwrap()).collect();
+        assert!(plan.iter().any(|p| p.contains(by)) && !plan.iter().any(|p| p.contains("TEMP B-TREE")), "{order}: {plan:?}");
+    }
+    // the library as it was stays among the copies, of its own version; what it held answers as before
+    let k = l.get("/api/copies")["items"].clone();
+    assert_eq!((k.as_array().unwrap().len(), &k[0]["motivo"]), (1, &json!("aggiornamento")));
+    assert_eq!(shape(&l.1.join("copie").join(k[0]["nome"].as_str().unwrap())), shape(&f));
+    assert_eq!(l.titles("/api/books?desiderata=0&sort=titolo&per=3"), ["Il barone rampante", "Le città invisibili", "La coscienza di Zeno"]);
+    assert_eq!(l.titles("/api/books?desiderata=0&sort=autore&per=3"), ["Il deserto dei Tartari", "Il barone rampante", "Le città invisibili"]);
+    let loans = l.get("/api/loans")["items"].clone();
+    assert_eq!((loans.as_array().unwrap().len(), &loans[0]["titolo"], &loans[0]["data_scadenza"], &loans[0]["rinnovi"]), (2, &json!("Il nome della rosa"), &json!("2027-01-10"), &json!(1)));
+    let inside = l.get("/api/series/2/inside");
+    assert_eq!((&inside["dentro"][0]["nome"], &inside["dentro"][0]["libri"], &inside["libri"]), (&json!("Gli struzzi"), &json!(1), &json!(5)));
+    assert_eq!(l.get("/api/shelves/4")["libri"], 3);
 }
 
 #[test]

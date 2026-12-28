@@ -94,7 +94,7 @@ test('24.26 completing a book leaves the note as it was typed', async ({ app, li
   await box(app, 'Titolo').fill('Il mio Pascal'); await box(app, 'ISBN-13').fill('9788807900389'); await box(app, 'Note').fill(note);
   await add(app);
   await expect(app.locator('main h1')).toHaveText('Il mio Pascal');
-  await app.locator('#compl').click();
+  await app.locator('#altro').click(); await app.locator('#compl').click();
   await app.toast('Campi completati');
   const b = await only(lib, 'Il mio Pascal');
   expect([b.private_comment, b.titolo, b.luogo_pubblicazione, b.autori.find(a => a.ruolo === 'curatore')?.nome]).toEqual([note, 'Il mio Pascal', 'Milano', 'Antonio Gagliardi']);
@@ -368,8 +368,8 @@ test('the due date of a loan: refused before the start, kept when good', async (
   await lib.api('POST', '/loans', { libro_id: id, persona: 'Anna', contatto: '333 1', note: 'fragile', data_prestito: '2026-01-10', data_scadenza: '2026-01-20' });
   await app.open('/libro/' + id);
   await expect(app.locator('main tbody')).toContainText('Scaduto');
-  const mod = app.locator('main tbody').getByRole('button', { name: /Modifica/ });
-  await mod.click();
+  await app.locator('main tbody').getByRole('button', { name: /^Azioni per/ }).click();
+  await app.getByRole('group', { name: /^Azioni per/ }).getByRole('button', { name: 'Modifica' }).click();
   await box(dlg(app), 'Rientro previsto').fill('2026-01-09'); await btn(dlg(app), 'Salva').click();
   await expect(dlg(app).getByRole('alert')).toHaveText('La data di rientro precede quella del prestito.');
   await box(dlg(app), 'Rientro previsto').fill('2099-01-31'); await btn(dlg(app), 'Salva').click();
@@ -505,11 +505,11 @@ test('19.4 a deleted book is gone from search and from its page', async ({ app, 
   noNative(app);
   const { id } = await lib.api('POST', '/books', { titolo: 'SoftDelTest' });
   await app.open('/libro/' + id);
-  await app.locator('#canc').click();
+  await app.locator('#altro').click(); await app.locator('#canc').click();
   await expect(btn(dlg(app), 'Annulla')).toBeFocused();
   await btn(dlg(app), 'Annulla').click();
   expect((await lib.api('GET', '/books/' + id)).titolo).toBe('SoftDelTest');
-  await app.locator('#canc').click(); await btn(dlg(app), 'Elimina').click();
+  await app.locator('#altro').click(); await app.locator('#canc').click(); await btn(dlg(app), 'Elimina').click();
   await app.toast('Libro nel cestino.');
   await expect(app.locator('main h1')).toHaveText('Collezione'); // leaving while the list loads is an aborted request, not a defect
   await app.goto('about:blank'); await app.goto(lib.url + '#/libro/' + id);
@@ -599,6 +599,7 @@ test('a narrow window: a word without end wraps, nothing is lost', async ({ app,
   const cut = await app.locator('main h1').evaluate(e => e.scrollWidth - e.clientWidth);
   expect(cut).toBeLessThanOrEqual(0);
   await expect(app.locator('main tbody')).toContainText('1 feb 2026');
+  await app.locator('#altro').click();
   await expect(app.locator('#canc')).toBeVisible();
 });
 
@@ -610,7 +611,7 @@ test('21.1-21.4 every language, none mixed', async ({ app, lib }) => {
   const LABEL = { en: ['Language', 'Condition'], fr: ['Langue', 'État'], de: ['Sprache', 'Zustand'], da: ['Sprog', 'Stand'], es: ['Idioma', 'Estado'], ca: ['Llengua', 'Estat'], ar: ['اللغة', 'الحالة'], zh: ['语言', '品相'] };
   for (const l of Object.keys(LABEL)) {
     await app.open('/impostazioni');
-    await app.locator('[name=lingua]').selectOption(l); await app.locator('main form button.p').click();
+    await app.locator('[name=lingua]').selectOption(l);
     await expect(app.locator('html')).toHaveAttribute('lang', l);
     const words = await (await fetch(`${lib.url}i18n/${l}.json`)).json(), foreign = Object.keys(words).filter(k => words[k] !== k && k.length > 3), own = new Set(Object.values(words));
     for (const p of ['/', '/libri', '/libro/' + id, `/libro/${id}/modifica`, '/nuovo', '/aggiungi', '/prestiti', '/archivio/autori', '/scaffali', '/statistiche', '/scambio', '/impostazioni', '/cestino']) {
@@ -622,20 +623,25 @@ test('21.1-21.4 every language, none mixed', async ({ app, lib }) => {
     for (const w of LABEL[l]) expect((await app.locator('main label').allTextContents()).some(x => x.startsWith(w)), `${l}: ${w}`).toBe(true);
   }
   await app.open('/impostazioni');
-  await app.locator('[name=lingua]').selectOption('it'); await app.locator('main form button.p').click();
+  await app.locator('[name=lingua]').selectOption('it');
   await expect(app.locator('main h1')).toHaveText('Impostazioni');
   expect((await lib.api('GET', '/settings')).lingua).toBe('it');
 });
 // swal-settings-admin-tools, settings-themes-hardening: a key is kept, a bad address is refused beside its field
 test('11.1 settings are kept, or refused where they are wrong', async ({ app, lib }) => {
-  await app.open('/impostazioni');
-  await box(app, 'Chiave Google Books').fill('AIza-prova'); await box(app, 'Indirizzo del server').fill('http://example.org');
-  await btn(app, 'Salva').click();
-  await expect(box(app, 'Indirizzo del server')).toHaveAttribute('aria-invalid', 'true');
+  await app.open('/impostazioni?s=servizi');
+  const save = id => app.locator(`[data-prova=${id}]`).click(), kept = id => expect(app.locator(`[data-fonte=${id}] .azioni .accanto`)).toHaveText('Salvato');
+  // by its role: the name of a field does not take in the word that says it waits to be saved
+  const url = app.getByRole('textbox', { name: 'Indirizzo del server', exact: true });
+  await box(app, 'Chiave Google Books').fill('AIza-prova'); await url.fill('http://example.org');
+  await save('custom');
+  await expect(url).toHaveAttribute('aria-invalid', 'true');
+  await expect(app.locator('[data-fonte=custom] .err')).toBeVisible();
+  // each service is kept by its own button: the key written beside still waits for its own
   expect((await lib.api('GET', '/settings')).google_key ?? '').toBe('');
-  await box(app, 'Indirizzo del server').fill('https://example.org/{isbn}'); await btn(app, 'Salva').click();
-  await app.toast('Salvato.');
-  await app.open('/impostazioni');
+  await url.fill('https://example.org/{isbn}'); await save('custom'); await kept('custom');
+  await save('google'); await kept('google');
+  await app.open('/impostazioni?s=servizi');
   await expect(box(app, 'Chiave Google Books')).toHaveValue('AIza-prova');
   await expect(box(app, 'Indirizzo del server')).toHaveValue('https://example.org/{isbn}');
   await lib.api('PUT', '/settings', { google_key: '', custom_url: '' });

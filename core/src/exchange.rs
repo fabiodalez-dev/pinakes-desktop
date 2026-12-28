@@ -1,5 +1,5 @@
 //! Files in and out: the CSV that Pinakes on the web imports, LibraryThing, full backups.
-use crate::{digital, archives, attachments, catalog, fields, tags, types, copies::{self, Temp}, db, isbn, lang, media, names, text, App, Error, Reply, Req, Res};
+use crate::{digital, archives, attachments, catalog, fields, tags, types, copies::{self, Temp}, db, isbn, lang, media, names, sealed, text, App, Error, Reply, Req, Res};
 use rusqlite::{OptionalExtension, params, Connection};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, io::{Cursor, Read, Seek, Write}, path::Path};
@@ -646,7 +646,8 @@ pub fn import_as(c: &Connection, bytes: &[u8], fam: &Families, run: bool, way: &
             if hit.is_some() && !fam.update() { skip += 1; return Ok(()); }
             let whole = |i: i64| -> Res<Value> { let mut v = catalog::get_any(c, i)?; v["tag"] = json!(tags::of(c, i)?); v["campi"] = fields::of(c, i)?; Ok(v) };
             let was = hit.filter(|_| !run).map(whole).transpose()?;
-            let id = apply(c, &row, hit, fam)?;
+            // an item that was already here has a history: the row of the file is one more line of it
+            let id = match hit { Some(i) => crate::story::around(c, i, || apply(c, &row, hit, fam))?, None => apply(c, &row, hit, fam)? };
             if let Some(w) = was { for f in differing(&w, &whole(id)?) { *changes.entry(f).or_default() += 1; } }
             if sample.len() < 30 {
                 let b = catalog::get_any(c, id)?;
@@ -718,6 +719,10 @@ pub fn export(app: &App, c: &Connection, r: &Req) -> Res<Reply> {
             let s = of.entry(x["libro_id"].as_i64().unwrap_or(0)).or_default();
             if !s.is_empty() { s.push(';'); }
             s.push_str(x["nome"].as_str().unwrap_or(""));
+        }
+        // another program knows no rules: a dynamic collection is told by who is in it now
+        for (r, name, _) in crate::collections::dynamic(c)? {
+            for b in crate::collections::members(c, r)? { let s = of.entry(b).or_default(); if !s.is_empty() { s.push(';'); } s.push_str(&name); }
         }
     }
     let mut rows = vec![];
@@ -849,30 +854,71 @@ fn lt_out(c: &Connection, b: &Value) -> Res<Vec<String>> {
 
 // ---- backup ----------------------------------------------------------------
 
-const DB_NAME: &str = "biblioteca.db";
-const LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const DB_NAME: &str = "biblioteca.db";
+pub(crate) const LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 /// No picture of the library is larger.
 pub(crate) const COVER: u64 = 10 * 1024 * 1024;
 
 fn unsaved(e: zip::result::ZipError) -> Error {
     Error::new(500, "Errore di lettura o scrittura su disco.").with(json!({ "detail": e.to_string() }))
 }
+fn unread(d: impl std::fmt::Display) -> Error { Error::new(500, "La copia non si rilegge: riprova, o scegli un altro disco.").with(json!({ "detail": d.to_string() })) }
 
 /// The whole library in one file, one picture at a time, read again before it takes its name.
 pub fn backup_to(app: &App, dest: &Path) -> Res<()> { let all = digital::in_copies(&app.db())?; backup_with(app, dest, all) }
 
 /// `files`: the digital files go in too, as they are.
-pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> {
+pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> { backup_sealed(app, dest, files, None).map(drop) }
+
+/// `word`: only who knows it opens the copy (sealed.rs). Gives what was found in the copy when it was read again:
+/// a file that takes its name here has been read to its end, and the library in it has been opened.
+pub fn backup_sealed(app: &App, dest: &Path, files: bool, word: Option<&str>) -> Res<Value> {
+    let word = word.filter(|w| !w.is_empty());
+    if let Some(w) = word { sealed::good(w)?; }
     let _one = app.files();
     let mut part = dest.as_os_str().to_owned();
     part.push(".parte");
     let part = Temp(part.into());
+    let Some(word) = word else {
+        let found = pack(app, &part.0, files)?;
+        std::fs::rename(&part.0, dest)?;
+        return Ok(found);
+    };
+    // in clear it exists only beside the library, for as long as this lasts, and never where the copy goes
+    let plain = Temp(app.dir.join("copia-in-chiaro.tmp"));
+    let mut found = pack(app, &plain.0, files)?;
+    let weighs = std::fs::metadata(&plain.0)?.len();
+    let out = sealed::seal(&mut std::fs::File::open(&plain.0)?, std::io::BufWriter::new(crate::anew(&part.0)?), word)?;
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    // what was sealed is opened again with the same passphrase, from the disk: it gives back the same bytes, to the last
+    let mut same = Same { with: std::io::BufReader::new(std::fs::File::open(&plain.0)?), is: true };
+    let n = sealed::open(std::io::BufReader::new(std::fs::File::open(&part.0)?), &mut same, word).map_err(|e| unread(e.msg))?;
+    if !same.is || n != weighs { return Err(unread("sealed")); }
+    found["cifrata"] = json!(true);
+    found["byte"] = json!(std::fs::metadata(&part.0)?.len());
+    std::fs::rename(&part.0, dest)?;
+    Ok(found)
+}
+
+/// Compares what is written to it with a file, a piece at a time.
+struct Same<R> { with: R, is: bool }
+impl<R: Read> std::io::Write for Same<R> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let mut mine = vec![0; b.len()];
+        if self.with.read_exact(&mut mine).is_err() || mine != b { self.is = false; }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+/// Writes the copy in `to` and reads it again from the disk. What it gives is the outcome of that reading (verify.rs).
+fn pack(app: &App, to: &Path, files: bool) -> Res<Value> {
     let db = Temp(app.dir.join("copia.tmp"));
     let _ = std::fs::remove_file(&db.0);
     copies::clean(&app.db(), &db.0)?;
     let names: Vec<String> = copies::covers_of(&rusqlite::Connection::open(&db.0)?)?.into_iter().filter(|n| safe_name(n) || archives::is_file(n) || attachments::is_file(n) || crate::emeroteca::is_file(n)).collect();
     let own = if files { own_files(&rusqlite::Connection::open(&db.0)?)? } else { vec![] };
-    let mut z = zip::ZipWriter::new(crate::anew(&part.0)?);
+    let mut z = zip::ZipWriter::new(crate::anew(to)?);
     let pack = zip::write::SimpleFileOptions::default().large_file(true);
     let plain = pack.compression_method(zip::CompressionMethod::Stored);
     z.start_file(DB_NAME, pack).map_err(unsaved)?;
@@ -889,12 +935,13 @@ pub fn backup_with(app: &App, dest: &Path, files: bool) -> Res<()> {
         std::io::copy(&mut f, &mut z)?;
     }
     z.finish().map_err(unsaved)?.sync_all()?;
-    verify(app, &part.0)?;
-    std::fs::rename(&part.0, dest)?;
-    Ok(())
+    let found = crate::verify::file(app, to, None)?;
+    // a copy that lacks a picture which could not be read is still a copy, and says what it lacks; one that does not read back is none
+    if found["ok"] == false && found["mancanti"].is_null() { return Err(unread(format!("{} {}", found["errore"].as_str().unwrap_or(""), found["dettaglio"].as_str().unwrap_or("")))); }
+    Ok(found)
 }
 
-fn own_files(c: &rusqlite::Connection) -> Res<Vec<String>> {
+pub(crate) fn own_files(c: &rusqlite::Connection) -> Res<Vec<String>> {
     let mut v = std::collections::HashSet::new();
     digital::names(c, &mut v)?;
     Ok(v.into_iter().filter(|n| digital::is_file(n)).collect())
@@ -915,29 +962,18 @@ pub fn mirror(app: &App, to: &Path) -> Res<()> {
 
 /// Reads a copy again from the disk: every file in it, and the library itself.
 pub fn verify(app: &App, file: &Path) -> Res<()> {
-    let bad = |d: String| Error::new(500, "La copia non si rilegge: riprova, o scegli un altro disco.").with(json!({ "detail": d }));
-    let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(file)?)).map_err(|e| bad(e.to_string()))?;
-    let db = Temp(app.dir.join("copia-riletta.tmp"));
-    let mut found = false;
-    for i in 0..z.len() {
-        // the end of each file checks its sum
-        let mut f = z.by_index(i).map_err(|e| bad(e.to_string()))?;
-        if f.name().is_ok_and(|n| n == DB_NAME) {
-            found = true;
-            std::io::copy(&mut f, &mut std::fs::File::create(&db.0)?).map_err(|e| bad(e.to_string()))?;
-        } else {
-            std::io::copy(&mut f, &mut std::io::sink()).map_err(|e| bad(e.to_string()))?;
-        }
-    }
-    if !found { return Err(bad(DB_NAME.into())); }
-    db::open_existing(&db.0).map(drop).map_err(|e| bad(e.msg))
+    let found = crate::verify::file(app, file, None)?;
+    if found["ok"] == true { Ok(()) } else { Err(unread(format!("{} {}", found["errore"].as_str().unwrap_or(""), found["dettaglio"].as_str().unwrap_or("")))) }
 }
 
 /// Replaces the whole library with a backup. A copy of what is here now is made first.
 pub fn restore(app: &App, from: impl Read + Seek) -> Res<Value> { restore_within(app, from, LIMIT) }
 /// The same from a file on the disk: the digital files that are not in it may be in the folder beside it.
-pub fn restore_file(app: &App, from: &Path) -> Res<Value> {
-    let mut v = restore(app, std::io::BufReader::new(std::fs::File::open(from)?))?;
+pub fn restore_file(app: &App, from: &Path) -> Res<Value> { restore_file_with(app, from, None) }
+/// `word`: the passphrase of a sealed copy. Without it such a copy is refused, and the answer says that it is asked for.
+pub fn restore_file_with(app: &App, from: &Path, word: Option<&str>) -> Res<Value> {
+    let plain = opened(app, from, word)?;
+    let mut v = restore(app, std::io::BufReader::new(std::fs::File::open(plain.as_ref().map_or(from, |t| t.0.as_path()))?))?;
     let beside = from.parent().map(|p| p.join(digital::DIR));
     let mut lost = 0;
     for n in own_files(&app.db())? {
@@ -948,6 +984,39 @@ pub fn restore_file(app: &App, from: &Path) -> Res<Value> {
     }
     v["digitali_mancanti"] = json!(lost);
     Ok(v)
+}
+
+/// A sealed copy taken out of its seal, whole, into a file of its own beside the library; None for one that is not sealed.
+/// A wrong passphrase, or a file cut short, stops here: nothing of it is believed before its last piece, and the
+/// library in use has not been touched.
+pub(crate) fn opened(app: &App, from: &Path, word: Option<&str>) -> Res<Option<Temp>> {
+    if !sealed::is_file(from)? { return Ok(None); }
+    let word = word.filter(|w| !w.is_empty()).ok_or_else(sealed::missing)?;
+    digital::room(&app.dir, std::fs::metadata(from)?.len())?;
+    let plain = crate::verify::temp(&app.dir, "copia-aperta");
+    let mut to = std::io::BufWriter::new(crate::anew(&plain.0)?);
+    sealed::open(std::io::BufReader::new(std::fs::File::open(from)?), &mut to, word)?;
+    std::io::Write::flush(&mut to)?;
+    Ok(Some(plain))
+}
+
+/// What the page sends, as it arrives: a copy in clear, or a sealed one with its passphrase.
+/// `trial`: nothing is replaced. The copy is opened as a restore opens it, and what was found is said.
+pub fn restore_sent(app: &App, body: &[u8], word: Option<&str>, trial: bool) -> Res<Value> {
+    if !sealed::is(body) && !trial { return restore(app, std::io::Cursor::new(body)); }
+    // on the disk, for whoever reads files: out of its seal if it has one
+    let file = crate::verify::temp(&app.dir, "copia-aperta");
+    if sealed::is(body) {
+        let word = word.filter(|w| !w.is_empty()).ok_or_else(sealed::missing)?;
+        digital::room(&app.dir, body.len() as u64)?;
+        let mut to = std::io::BufWriter::new(crate::anew(&file.0)?);
+        sealed::open(body, &mut to, word)?;
+        std::io::Write::flush(&mut to)?;
+    } else { std::fs::write(&file.0, body)?; }
+    if !trial { return restore(app, std::io::BufReader::new(std::fs::File::open(&file.0)?)); }
+    let mut found = crate::verify::file(app, &file.0, None)?;
+    if sealed::is(body) { found["cifrata"] = json!(true); found["byte"] = json!(body.len()); }
+    Ok(found)
 }
 
 /// `limit`: how much the whole file may become once unpacked, library and covers together.
@@ -1028,22 +1097,29 @@ pub(crate) fn tidy_up(c: &Connection) -> Res<()> {
 }
 
 /// Puts `src` in place of the library in use, which is copied first. What belongs to this computer stays.
+/// `src` is written: it is a copy made for this, never the file somebody keeps.
 pub fn replace(app: &App, src: &rusqlite::Connection) -> Res<Value> {
     let _all = crate::readers::As::new(crate::readers::ALL);
     let mut c = app.db();
     let before = copies::make(app, &c, "ripristino")?;
+    // the keys of this computer go into the library that arrives, and only then it takes the place of the one in use:
+    // that is one step, taken whole or not at all, and there is no moment in which the keys here are those of the file
     let keys = catalog::rows(&c, &format!("SELECT chiave, valore FROM impostazioni WHERE {}", of_here()), &[])?;
+    let t = src.unchecked_transaction()?;
+    t.execute(&format!("DELETE FROM main.impostazioni WHERE {}", of_here()), [])?;
+    for k in keys { db::set_setting(&t, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
+    crate::readers::orphans(&t)?;
+    let n: i64 = t.query_row("SELECT count(*) FROM main.libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
+    t.commit()?;
     rusqlite::backup::Backup::new(src, &mut c)?.run_to_completion(500, std::time::Duration::ZERO, None)?;
-    c.execute(&format!("DELETE FROM impostazioni WHERE {}", of_here()), [])?;
-    for k in keys { db::set_setting(&c, k["chiave"].as_str().unwrap(), k["valore"].as_str().unwrap_or(""))?; }
-    crate::readers::orphans(&c)?;
-    let n: i64 = c.query_row("SELECT count(*) FROM libri WHERE deleted_at IS NULL", [], |r| r.get(0))?;
+    // the words read in the files were of the library that has just left
+    crate::fulltext::forget(&app.dir);
     Ok(json!({ "libri": n, "copia_precedente": before }))
 }
 
 /// They belong to this computer: never in a copy, never from one. The address goes with its key, or a copy
 /// prepared by somebody else could choose where mine is sent.
-pub const KEYS: &str = "'estensioni', 'cartelle_seguite', 'calibre_programma', 'lettori_cartella', 'lettori_posta', 'lettori_accessi', 'posta_server', 'posta_porta', 'posta_utente', 'posta_password', 'posta_mittente', 'cartelle_lette', 'rete_file', 'librarything_key', 'bgg_token', 'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi', 'jellyfin', 'mastodon'";
+pub const KEYS: &str = "'estensioni', 'cartelle_seguite', 'calibre_programma', 'lettori_cartella', 'lettori_posta', 'lettori_accessi', 'posta_server', 'posta_porta', 'posta_utente', 'posta_password', 'posta_mittente', 'cartelle_lette', 'rete_file', 'librarything_key', 'bgg_token', 'discogs_token', 'google_key', 'tmdb_key', 'omdb_key', 'comicvine_key', 'europeana_key', 'custom_key', 'custom_url', 'cartella_copie', 'cartella_note', 'pagina_cartella', 'ultima_copia_esterna', 'ultimo_backup', 'copie_verifica', 'copie_cifrate', 'copie_parola', 'servizi_spenti', 'rete_accesa', 'api_accesa', 'api_chiavi', 'rete_porta', 'rete_password', 'rete_dispositivi', 'cronometro', 'lettore_ora', 'prestiti_collegamenti', 'amici_chiavi', 'jellyfin', 'mastodon', 'avvisi', 'blocco', 'blocco_dopo', 'blocco_nascosta', 'icona_barra', 'resta_aperto'";
 /// The same as a condition on the settings: the timer of each person is of this computer like the one of who keeps it.
 pub fn of_here() -> String { format!("(chiave IN ({KEYS}) OR chiave LIKE 'cronometro@%' OR chiave LIKE 'mastodon@%')") }
 

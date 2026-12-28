@@ -1,6 +1,6 @@
 // The people who borrow: the directory, the page of each one, and the desk where things go out and come back.
 import { linkDialog } from './requests.js';
-import { $, $$, api, ask, count, day, fail, faceUrl, field, get, h, icon, inside, put, suggest, sure, t, toast, upload } from './lib.js';
+import { $, $$, api, ask, count, day, fail, faceUrl, field, get, h, icon, inside, put, suggest, sure, t, toast, undoWord, upload } from './lib.js';
 import { go, render } from './app.js';
 import { labelDialog } from './books.js';
 import { backDialog, historyDialog, LATER, loanDays, loanTable, wireLoans } from './rest.js';
@@ -78,7 +78,7 @@ export async function desk(el, _m, q) {
     done.push(li); $('#fatti', el).prepend(li); say(`${x.copia.titolo}: ${text}`);
   };
   const recount = async () => { if (who) { who = await get(`/people/${who.id}`); see(); } };
-  const undone = f => [t('Annulla'), async li => { await f(); li.remove(); say(t('Annullato.')); await recount(); }];
+  const undone = f => [undoWord(), async li => { await f(); li.remove(); say(t('Annullato.')); await recount(); }];
   const take = async (codice, copia_id) => {
     const r = await api('POST', '/desk', { codice, copia_id, persona_id: who?.id, data_scadenza: who ? $('[name=scadenza]', box).value : '' });
     if (r.tipo === 'persona') return set(r.persona);

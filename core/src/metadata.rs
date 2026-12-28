@@ -4,13 +4,24 @@ use crate::{catalog, text};
 use serde_json::{json, Map, Value};
 type Book = Map<String, Value>;
 
+/// As much of a text as there is room for, ending where an entry of a list ends, or at least a word: half a word reads as another one.
+fn fit(v: &str, max: usize) -> &str {
+    let Some((end, _)) = v.char_indices().nth(max) else { return v };
+    let (head, rest) = v.split_at(end);
+    const ENTRY: [char; 4] = [',', ';', '\n', '·'];
+    // an entry far back would take most of the text away with it: there the words are the measure
+    let at = if rest.starts_with(ENTRY) { Some(end) } else { head.rfind(ENTRY).filter(|i| i * 2 > end) }
+        .or_else(|| if rest.starts_with(char::is_whitespace) { Some(end) } else { head.rfind(char::is_whitespace) });
+    at.map_or(head, |i| head[..i].trim_end_matches(|c: char| c.is_whitespace() || ENTRY.contains(&c)))
+}
+
 pub fn add(b: &mut Book, key: &str, value: &str) {
     let v = text::trim(value);
     if v.is_empty() || !catalog::DETAILS.contains(&key) {
         return;
     }
     let max = if key == "indice" { 20000 } else { 500 };
-    let value: String = v.chars().take(max).collect();
+    let value = fit(v, max).to_string();
     if let Some(fields) = b
         .entry("extra")
         .or_insert_with(|| json!({}))

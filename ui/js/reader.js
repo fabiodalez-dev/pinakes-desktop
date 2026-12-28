@@ -263,7 +263,7 @@ export async function reader(el, m, q) {
     <div class="pagina-libro" data-zoom="${look.zoom}"></div><aside hidden></aside><div class="scelta" role="toolbar" aria-label="${t('Testo selezionato')}" hidden></div>
     <footer><button type="button" class="b q ico" data-l="prima" aria-label="${t('Pagina precedente')}">${icon('su')}</button><div><input type="range" min="0" max="1000" value="0" aria-label="${t('Posizione nel libro')}"><p><span data-dove></span><span data-quanto></span></p></div><button type="button" class="b q ico" data-l="dopo" aria-label="${t('Pagina successiva')}">${icon('giu')}</button></footer>`);
   const box = $('.pagina-libro', el), side = $('aside', el), pick = $('.scelta', el), bar = $('input[type=range]', el), button = k => $(`[data-l=${k}]`, el);
-  let marks = S.segni, open = '', secs = 0, busy = Date.now(), sent = '', due = 0, found = '', started = false, sending = Promise.resolve();
+  let marks = S.segni, open = '', secs = 0, busy = Date.now(), sent = '', due = 0, found = '', aim = null, started = false, sending = Promise.resolve();
   const alive = () => { busy = Date.now(); };
 
   // a page taken out of the window measures nothing any more: what counts is the last place seen in it
@@ -303,6 +303,8 @@ export async function reader(el, m, q) {
     $$('header [aria-expanded]', el).forEach(b => b.setAttribute('aria-expanded', String(b.dataset.l === k)));
     side.hidden = !k;
     if (!k) return void button(was)?.focus();
+    // the same panel drawn again takes away the control that was used: what it was is remembered, to give the focus to the one in its place
+    const held = was === k && side.contains(document.activeElement) && [...document.activeElement.attributes].find(a => a.name.startsWith('data-'));
     const seg = (name, now, list) => h`<fieldset class="gamma" data-k="${name}"><legend>${list[0]}</legend><div>${list[1].map(([v, l]) => h`<button type="button" class="chip" data-v="${v}" aria-pressed="${String(String(now) === String(v))}">${l}</button>`)}</div></fieldset>`;
     const title = { indice: t('Indice'), cerca: t('Cerca nel libro'), segni: t('Segnalibri ed evidenziazioni'), voce: t('Leggi ad alta voce'), aspetto: t('Aspetto') }[k];
     const body = {
@@ -337,10 +339,13 @@ export async function reader(el, m, q) {
         const r = await get(`/digital/${id}/find`, { q: found });
         out.textContent = r.altri ? t('Primi risultati: {n}', { n: count(r.items.length) }) : t('Risultati: {n}', { n: count(r.items.length) });
         put($('#trovati', side), h`${r.items.map((x, i) => h`<li><button type="button" class="link" data-hit="${i}">…${x.prima}<b>${x.trovato}</b>${x.dopo}…</button></li>`)}`);
+        const hit = aim != null && r.items.find(x => x.parte === aim); aim = null;
+        if (hit) to(hit, true);
         $$('[data-hit]', side).forEach(b => b.onclick = () => jump(r.items[b.dataset.hit], true));
       } catch (x) { out.textContent = x.message; }
     };
-    if (was !== k) (form?.q ?? $('[data-chiudi]', side)).focus();
+    if (was !== k || form) (form?.q ?? $('[data-chiudi]', side)).focus();
+    else if (held) ($(`[${held.name}="${held.value}"]`, side) ?? $$(`[${held.name}]`, side).at(-1) ?? $('[data-chiudi]', side)).focus();
   }
   const dress = () => { el.dataset.tema = look.tema; stored(KEEP, look); view.look(); tell(); };
   const size = n => { look.corpo = Math.max(60, Math.min(240, look.corpo + n)); dress(); const o = $('output', side); if (o) o.textContent = `${look.corpo}%`; };
@@ -401,7 +406,15 @@ export async function reader(el, m, q) {
   }, 200);
   async function begin() {
     const wanted = marks.find(x => x.id === +q.get('segno'));
-    await view.show(wanted?.punto ?? S.punto ?? {}, !!wanted && wanted.tipo === 'evidenza');
+    // from the search inside the books (fulltext.js): the chapter or page of the passage, then its words, lit where the find of the reader has them
+    const part = /^\d+$/.test(q.get('parte') ?? '') ? +q.get('parte') : null, words = !comic && part != null ? (q.get('cerca') ?? '').trim() : '';
+    await view.show(part != null ? { parte: part } : wanted?.punto ?? S.punto ?? {}, !!wanted && wanted.tipo === 'evidenza');
     view.paint(marks); view.moved(); tell(); started = true;
+    if (words.length < 2) return;
+    found = words; aim = part;
+    if (!matchMedia('(max-width:900px)').matches) { panel('cerca'); return $('form', side).requestSubmit(); }
+    // on a narrow window the panel would cover the page: only the words are lit
+    const hit = (await get(`/digital/${id}/find`, { q: words }).catch(() => null))?.items.find(x => x.parte === part); aim = null;
+    if (hit) to(hit, true);
   }
 }

@@ -1,7 +1,7 @@
 const { test, expect } = require('./lib.js');
 
 test('a source is followed, an issue is made, read where it was left, and thrown away', async ({ app, lib }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=strumenti');
   await app.getByRole('link', { name: 'Apri le notizie' }).click();
   await expect(app.locator('main h1')).toHaveText('Notizie');
   await expect(app.getByRole('button', { name: 'Crea un numero' })).toHaveCount(0);

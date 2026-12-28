@@ -5,7 +5,7 @@ resolver = "3"
 
 [workspace.package]
 rust-version = "1.89"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -23,6 +23,15 @@ opt-level = 1
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.pbkdf2]
+opt-level = 3
+# the same for the passphrase of a sealed copy, and for what seals each of its pieces
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
 opt-level = 3
 
 # GTK 3 requires the 0.18 ABI. Backport gtk-rs-core#1343 until Tauri can move on.

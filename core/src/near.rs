@@ -63,14 +63,15 @@ pub fn near(c: &Connection, r: &Req) -> Res<Value> {
     let folded: Vec<String> = terms.iter().map(|t| text::fold(&t.term)).collect();
     let mut q: Vec<Word> = folded.iter().flat_map(|t| words(t)).filter(|w| w.chars().count() <= LONGEST).map(Word::new).collect();
     if !q.iter().any(|w| w.letters.len() > SMALL) { return none(); }
-    let (w, p) = catalog::filter(r)?;
-    if c.query_row(&format!("SELECT count(*) FROM libri l {w}"), params_from_iter(&p), |x| x.get::<_, i64>(0))? > FEW { return none(); }
-    let found = catalog::ids(c, r)?;
+    let (w, p) = catalog::filter(c, r)?;
+    // one reading says whether the found ones are few and which they are, and stops at the first too many
+    let found: Vec<i64> = c.prepare(&format!("SELECT l.id FROM libri l {w} LIMIT {}", FEW + 1))?.query_map(params_from_iter(&p), |x| x.get(0))?.collect::<Result<_, _>>()?;
+    if found.len() as i64 > FEW { return none(); }
 
     let mut open = Req::new("GET", &r.path, vec![]);
     open.query = r.query.clone();
     open.query.remove("q");
-    let (w, p) = catalog::filter(&open)?;
+    let (w, p) = catalog::filter(c, &open)?;
     let mut by: HashMap<i64, Vec<usize>> = HashMap::new();
     // of each author: the number, the name folded, how many items
     let mut who: Vec<(i64, String, i64)> = vec![];

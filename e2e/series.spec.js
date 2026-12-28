@@ -123,8 +123,7 @@ test('bulk lookup fills only series with reliable matches and respects settings'
   await app.locator('[data-sezione=fonti]').click();
   const toggle = app.locator('[name=indici_automatici]');
   await toggle.uncheck();
-  await app.locator('.salva-preferenze button').click();
-  await app.toast('Salvato.');
+  await expect(app.locator('label:has([name=indici_automatici]) .accanto')).toHaveText('Salvato');
   expect((await lib.api('GET', '/settings')).indici_automatici).toBe('0');
   await app.open('/serie/' + b.collana_id);
   await expect(app.locator('[data-indice]')).toBeEnabled();
@@ -151,7 +150,7 @@ test('an online description is previewed before replacing the current text', asy
   await app.locator('#cerca-descrizione').click();
   const text = await description.inputValue();
   await save(app);
-  await app.toast('Salvato.');
+  await app.toast('Modifiche salvate');
   const saved = await lib.api('GET', '/books/' + b.id);
   expect(saved.descrizione).toBe(text);
   expect(saved.titolo).toBe('Il mio libro');
@@ -170,6 +169,6 @@ test('without an ISBN, switching description sources preserves a draft until con
   await source.selectOption('0');
   await expect(text).toHaveValue('Il mio riassunto.');
   await save(app);
-  await app.toast('Salvato.');
+  await app.toast('Modifiche salvate');
   expect((await lib.api('GET', '/books/' + b.id)).descrizione).toBe('Il mio riassunto.');
 });

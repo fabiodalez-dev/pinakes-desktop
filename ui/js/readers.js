@@ -1,9 +1,10 @@
 // The people of the house: who they are and what they may do, chosen at the computer; and what each writes of their own.
-import { $, $$, api, ask, checkbox, count, fail, field, get, h, icon, inside, put, statesOf, stars, sure, t, toast, wireStars } from './lib.js';
+import { $, $$, api, ask, checkbox, count, fail, field, get, h, icon, inside, put, statesOf, stars, sure, t, toast, waitFocus, wireStars } from './lib.js';
 import { render, restart } from './app.js';
 import { inviteTo } from './home.js';
 import { shelfGrid } from './books.js';
 import { resetFill } from './fill.js';
+import { hush } from './player.js';
 import { endBatch } from './tidy.js';
 
 const MAY = () => ({ guarda: t('Guarda soltanto'), presta: t('Presta e riprende'), gestisce: t('Modifica tutto') });
@@ -55,7 +56,9 @@ export async function chooser(el) {
   $('select', el).onchange = async e => {
     const id = +e.target.value || null;
     e.target.disabled = true;
-    try { await endBatch(); resetFill(); await api('PUT', '/readers/now', { id }); await restart(); $('#lettore select')?.focus(); } catch (x) { fail(x); render(); }
+    // what plays is of who was here: it stops, and its place is saved, before the name changes
+    // the names are drawn again apart from the page, and may come after it: then the focus waits for them
+    try { await endBatch(); resetFill(); await hush(); await api('PUT', '/readers/now', { id }); await restart(); const now = $('#lettore select'); now ? now.focus() : waitFocus('#lettore select'); } catch (x) { fail(x); render(); }
   };
 }
 
@@ -72,13 +75,15 @@ export async function whoSees(b) {
 
 /** On the phone of somebody invited by name: their own reading, on the page to look at an item. */
 export const mineBox = b => !inside.name || !inside.looks ? '' : b.is_desiderata ? h`<section id="mia"><button type="button" class="b" data-voglio>${icon('cuore')}${b.desidera ? t('Togli dai miei desideri') : t('Aggiungi ai miei desideri')}</button></section>`
-  : h`<section id="mia"><h2>${t('La mia lettura')}</h2><div class="griglia">${field('stato_lettura', t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(b.tipo_media)).map(([k, l]) => [k, t(l)]) })}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>${field('private_comment', t('Nota personale'), b.private_comment, { area: 1, help: t('Non è visibile dagli altri telefoni.') })}</section>`;
+  : h`<section id="mia"><h2>${t('Lettura')}</h2><div class="griglia">${field('stato_lettura', t('Stato'), b.stato_lettura, { options: Object.entries(statesOf(b.tipo_media)).map(([k, l]) => [k, t(l)]) })}<div class="f">${t('Voto')}<br>${stars(b.rating)}</div></div>${field('private_comment', t('Nota personale'), b.private_comment, { area: 1, help: t('Non è visibile dagli altri telefoni.') })}</section>`;
 export function wireMine(el, b) {
   const box = $('#mia', el); if (!box) return;
-  const send = async v => { try { await api('PUT', `/books/${b.id}`, v); toast(t('Salvato.')); render(); } catch (e) { fail(e); } };
-  $$('[name]', box).forEach(i => i.onchange = () => send({ [i.name]: i.value }));
-  if (!b.is_desiderata) wireStars(box, b.rating, rating => send({ rating }));
-  $('[data-voglio]', box)?.addEventListener('click', async () => { try { await api('PUT', `/books/${b.id}/wish`, { desidera: !b.desidera }); render(); } catch (e) { fail(e); } });
+  // after a choice the page is drawn again, and focus goes back to the control that made it; a note changes nothing else on the page, and is saved on the way to another control, which keeps the focus
+  const send = async (v, used) => { try { await api('PUT', `/books/${b.id}`, v); toast(t('Salvato.')); if (!used) return; waitFocus(used); render(); } catch (e) { fail(e); } };
+  const star = () => { const a = document.activeElement; return !box.contains(a) ? '#mia .stelle' : a.dataset.voto ? `#mia [data-voto="${a.dataset.voto}"]` : '#mia [data-mezza]'; };
+  $$('[name]', box).forEach(i => i.onchange = () => send({ [i.name]: i.value }, i.matches('select') && `#mia [name=${i.name}]`));
+  if (!b.is_desiderata) wireStars(box, b.rating, rating => send({ rating }, star()));
+  $('[data-voglio]', box)?.addEventListener('click', async () => { try { await api('PUT', `/books/${b.id}/wish`, { desidera: !b.desidera }); waitFocus('#mia [data-voglio]'); render(); } catch (e) { fail(e); } });
 }
 
 /** The wishes of who holds the phone, and the ones of the others to agree with. */

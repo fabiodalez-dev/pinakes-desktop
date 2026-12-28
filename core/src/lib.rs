@@ -10,6 +10,7 @@ mod browse;
 mod series_index;
 pub mod archive_xml;
 pub mod calibre;
+mod clippings;
 pub mod catalog;
 mod metadata;
 mod bgg;
@@ -33,9 +34,15 @@ pub mod labels;
 pub mod lang;
 mod librarything;
 pub mod loans;
+pub mod lock;
 pub mod figures;
+pub mod leave;
+pub mod orders;
+pub mod budget;
 pub mod media;
+mod moving;
 pub mod names;
+pub mod notices;
 pub mod people;
 mod pictures;
 mod pocket;
@@ -47,10 +54,14 @@ mod rewrite;
 mod routes;
 pub mod scan;
 pub mod scrape;
+pub mod sealed;
+pub mod verify;
+pub mod works;
 pub mod search;
 pub mod services;
 mod discogs;
 pub mod tmdb;
+pub mod story;
 pub mod tidy;
 pub mod types;
 pub mod fields;
@@ -59,6 +70,7 @@ mod doors;
 mod kobo;
 mod opds;
 pub mod followed;
+mod fulltext;
 pub mod friends;
 pub mod outside;
 mod jellyfin;
@@ -76,6 +88,8 @@ mod mail;
 pub mod markdown;
 pub mod diary;
 pub mod reading;
+pub mod releases;
+pub mod today;
 pub mod readers;
 mod near;
 mod news;
@@ -187,6 +201,8 @@ pub struct App {
     pub(crate) work: std::sync::Arc<program::Work>,
     /// One issue of the news at a time.
     pub(crate) news: Mutex<()>,
+    /// Whether the window is shut: see lock.rs.
+    pub(crate) lock: lock::Lock,
 }
 
 impl App {
@@ -206,7 +222,9 @@ impl App {
         std::fs::create_dir_all(dir.join("copertine"))?;
         std::fs::create_dir_all(dir.join(digital::DIR))?;
         let db = db::open(&dir.join("biblioteca.db"))?;
-        Ok(App { dir: dir.into(), db: Mutex::new(db), eyes: Mutex::new(readers::ALL), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default(), work: Default::default(), news: Default::default() })
+        // a library with a lock opens shut, whoever starts the program
+        let lock = lock::Lock::starting(&db)?;
+        Ok(App { dir: dir.into(), db: Mutex::new(db), eyes: Mutex::new(readers::ALL), files: Mutex::new(()), day: Mutex::new(None), web: web.into(), home: home::Home::default(), work: Default::default(), news: Default::default(), lock })
     }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> {
         let c = self.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -239,8 +257,16 @@ impl App {
             self.log(&format!("no copy of the day: {} {}", e.msg, e.data));
         }
     }
-    /// What is asked at the computer of the library, by whoever said they are sitting there.
+    /// What is asked at the computer of the library, by whoever said they are sitting there. It is the door of the
+    /// window, and of the pages the tests open: while the lock is shut it answers the lock alone (lock.rs).
     pub fn handle(&self, r: Req) -> Reply {
+        if let Some(shut) = lock::gate(self, &r) { return shut; }
+        self.own(r)
+    }
+    /// The same, for what the program does by itself: its rounds behind the window (copies, followed folders, the
+    /// index, the news, the notices) and the commands of a terminal. No page reaches this, so the lock of the window
+    /// does not stand before it. Never hand it what a page asked.
+    pub fn own(&self, r: Req) -> Reply {
         // a picture is the same for everybody, and does not wait for whoever is using the library
         let who = if r.path.contains("/covers/") { readers::OWNER } else { readers::here(self) };
         self.handle_as(who, r)
@@ -248,7 +274,7 @@ impl App {
     pub(crate) fn handle_as(&self, who: readers::Who, r: Req) -> Reply {
         let _eyes = readers::As::new(who);
         let run = || {
-            if r.method != "GET" && r.path != "/api/scan" && r.path != "/api/folders/scan" && r.path != "/api/news/due" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
+            if r.method != "GET" && r.path != "/api/scan" && r.path != "/api/folders/scan" && r.path != "/api/digital/index/step" && r.path != "/api/news/due" && r.path != "/api/releases/due" && r.path != "/api/notices/due" && r.path != "/api/notices/sent" && !r.path.starts_with("/api/net") { self.first_of_the_day(); }
             routes::route(self, &r)
         };
         let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
@@ -261,7 +287,8 @@ impl App {
         };
         // the address without its question: a key or a title may be in it
         if e.status == 500 { self.log(&format!("{} {}: {} {}", r.method, r.path, e.msg, e.data["detail"])); }
-        Reply::Json(e.status, json!({ "error": e.msg, "data": e.data }))
+        // what broke names tables, columns and folders: that is for the log, and for who sits at this computer
+        Reply::Json(e.status, json!({ "error": e.msg, "data": if e.status >= 500 && who.away { Value::Null } else { e.data } }))
     }
 }
 

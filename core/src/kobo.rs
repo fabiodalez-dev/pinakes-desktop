@@ -29,7 +29,9 @@ fn among(l: &[i64]) -> String { l.iter().map(i64::to_string).collect::<Vec<_>>()
 /// The EPUBs of a reader, one for each item: (file, item).
 fn wanted(c: &Connection, a: &Value) -> Res<Vec<(i64, i64)>> {
     let l = chosen(a);
-    let only = if l.is_empty() { String::new() } else { format!("AND l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id IN ({}))", among(&l)) };
+    // a dynamic collection gives who is in it now
+    let ruled: Vec<i64> = crate::collections::dynamic(c)?.into_iter().filter(|x| l.contains(&x.0)).map(|x| crate::collections::members(c, x.0)).collect::<Res<Vec<_>>>()?.concat();
+    let only = if l.is_empty() { String::new() } else { format!("AND (l.id IN (SELECT libro_id FROM raccolte_libri WHERE raccolta_id IN ({})) OR l.id IN ({}))", among(&l), among(&ruled)) };
     Ok(c.prepare(&format!("SELECT min(d.id), l.id FROM digitali d JOIN libri l ON l.id = d.libro_id WHERE l.deleted_at IS NULL AND d.formato = 'epub' AND d.protetto = 0 AND d.collegato < 2 {only} GROUP BY l.id ORDER BY 1"))?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
@@ -126,7 +128,8 @@ fn sync(c: &Connection, a: &Value, base: &str, token: &str) -> Res<(Value, Strin
         let l = chosen(a);
         for r in rows(c, &format!("SELECT id, nome, created_at FROM raccolte {} ORDER BY ordine, id", if l.is_empty() { String::new() } else { format!("WHERE id IN ({})", among(&l)) }), &[])? {
             let n = r["id"].as_i64().unwrap_or(0);
-            let inside: Vec<i64> = c.prepare_cached("SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ? ORDER BY ordine, libro_id")?.query_map([n], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let mut inside: Vec<i64> = c.prepare_cached("SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ? ORDER BY ordine, libro_id")?.query_map([n], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            if inside.is_empty() { inside = crate::collections::members(c, n)?; }
             let items: Vec<Value> = inside.iter().filter_map(|b| there.get(b)).map(|f| json!({ "RevisionId": uuid(who, "libro", *f), "Type": "ProductRevisionTagItem" })).collect();
             // one with nothing for a reader stays here
             if items.is_empty() { continue; }

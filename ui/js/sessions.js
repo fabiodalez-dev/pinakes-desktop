@@ -1,5 +1,5 @@
 // Reading by sittings: how many pages and minutes a day, written by hand or counted by the timer, and how long is left.
-import { $, $$, api, ask, count, day, fail, field, get, h, icon, inside, put, sure, t, toast, today } from './lib.js';
+import { $, $$, api, ask, count, day, fail, field, get, h, icon, inside, locale, pager, plural, put, sure, t, toast, today, waitFocus } from './lib.js';
 import { render } from './app.js';
 import { length } from './books.js';
 import { bars, wireCharts } from './charts.js';
@@ -53,6 +53,22 @@ export function wireSittings(el, b, d) {
     if (!await sure(t('Eliminare questa sessione?'), t('L’operazione non si può annullare.'), t('Elimina'))) return;
     try { await api('DELETE', `/sessions/${x.dataset.delSeduta}`); render(); } catch (e) { fail(e); }
   });
+}
+
+/** The sittings behind a number of the habit: of a day, of a period, of one day of the week in it, the newest first, with their sums. */
+export async function sittingList(el, q, tabs) {
+  const p = Object.fromEntries([['dal', q.get('dal') || q.get('giorno')], ['al', q.get('al') || q.get('giorno')], ['feriale', q.get('feriale')], ['libro', q.get('libro')], ['page', q.get('page')]].filter(x => x[1]));
+  const s = await get('/sessions', p), names = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i, 12).toLocaleDateString(locale, { weekday: 'long' }));
+  const to = n => '/statistiche?' + new URLSearchParams(Object.entries({ sedute: 1, ...p, page: '', ...n }).filter(x => x[1]));
+  put(el, h`<div class="testa"><div><h1>${t('Sessioni di lettura')}</h1><p>${t('Quelle scritte a mano, quelle del cronometro e quelle segnate leggendo o ascoltando un file.')}</p></div></div>${tabs}
+    <form class="barra" id="periodo"><span class="barra" id="date"><label>${t('Dal')} <input type="date" name="dal" value="${p.dal}"></label><label>${t('Al')} <input type="date" name="al" value="${p.al}"></label></span><label><span class="sr">${t('Giorno della settimana')}</span><select name="feriale"><option value="">${t('Ogni giorno della settimana')}</option>${names.map((n, i) => h`<option value="${i + 1}" ${String(i + 1) === p.feriale ? h`selected` : ''}>${n}</option>`)}</select></label>${p.dal || p.al || p.feriale || p.libro ? h`<a class="link" href="#/statistiche?sedute=1">${t('Tutte le sessioni')}</a>` : ''}</form>
+    <ul class="cifre"><li><b>${count(s.total)}</b>${plural(s.total, 'sessione', 'sessioni')}</li><li><b>${count(s.giorni)}</b>${plural(s.giorni, 'giorno', 'giorni')}</li>${s.pagine ? h`<li><b>${count(s.pagine)}</b>${plural(s.pagine, 'pagina', 'pagine')}</li>` : ''}${s.minuti ? h`<li><b>${length(s.minuti)}</b>${t('di lettura')}</li>` : ''}</ul>
+    ${s.items.length ? h`<div class="tabw"><table class="tab schede"><thead><tr><th>${t('Data')}</th><th>${t('Titolo')}</th><th class="num">${t('Pagine')}</th><th class="num">${t('Tempo')}</th><th>${t('Nota')}</th></tr></thead><tbody>${s.items.map(x => h`<tr><td data-nome="${t('Data')}">${day(x.giorno)}</td><td data-nome="${t('Titolo')}"><a href="#/libro/${x.libro_id}">${x.titolo}</a></td><td class="num" data-nome="${t('Pagine')}">${x.pagine ? count(x.pagine) : ''}</td><td class="num" data-nome="${t('Tempo')}">${x.minuti ? length(x.minuti) : ''}</td><td data-nome="${t('Nota')}">${x.nota}</td></tr>`)}</tbody></table></div>${pager(s)}`
+    : h`<div class="vuoto"><h2>${t('Nessuna sessione')}</h2><p>${t('Prova con un altro periodo.')}</p></div>`}`);
+  const f = $('#periodo', el);
+  // a choice draws the list again, and the keyboard stays on what was chosen
+  $$('input, select', f).forEach(x => x.onchange = () => { location.hash = to({ dal: f.dal.value, al: f.al.value, feriale: f.feriale.value }); waitFocus(`#periodo [name=${x.name}]`); });
+  $$('.pagine [data-p]', el).forEach(b => b.onclick = () => { location.hash = to({ page: b.dataset.p }); });
 }
 
 // ---- the timer: the library counts, this bar shows it on every page ----

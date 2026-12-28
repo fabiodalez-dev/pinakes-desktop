@@ -13,7 +13,7 @@ test.afterAll(async ({ lib }) => { await phone.context().close(); await lib.api(
 
 test('it is shut until somebody turns it on, and says where to go', async ({ app }) => {
   await expect(phone.goto(door)).rejects.toThrow();
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=rete');
   await app.getByRole('button', { name: 'Accendi' }).click();
   await expect(app.locator('#rete .stato')).toHaveText('Accesa');
   await expect(app.locator('#rete')).toContainText('Finché non scegli una password');
@@ -23,7 +23,7 @@ test('it is shut until somebody turns it on, and says where to go', async ({ app
 });
 
 test('a phone reads the code, comes in and only looks', async ({ app, lib }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=rete');
   await app.getByRole('button', { name: 'Fai entrare un dispositivo' }).click();
   await expect(app.locator('.qr svg')).toBeVisible();
   await expect(app.locator('dialog .indirizzo')).toHaveText(new RegExp(`^http://[\\d.]+:${at}/#/entra/\\w{32}$`));
@@ -77,8 +77,9 @@ test('the square codes of the labels open the item and the shelf, never the card
 });
 
 test('from the computer it is allowed to change things, then taken off', async ({ app, lib }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=rete');
   await app.getByLabel('iPhone può modificare').check();
+  await expect(app.locator('#dispositivi .accanto')).toHaveText('Salvato');
   await expect.poll(async () => (await lib.api('GET', '/net')).dispositivi[0].gestisce).toBe(true);
   await phone.goto('about:blank');
   await phone.goto(door + '#/aggiungi');
@@ -97,7 +98,7 @@ test('from the computer it is allowed to change things, then taken off', async (
 });
 
 test('with a password one types it, and gives a name to the device', async ({ app }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=rete');
   await app.getByRole('button', { name: 'Scegli una password' }).click();
   await app.locator('dialog').getByLabel('Password').fill('corta');
   await app.locator('dialog').getByRole('button', { name: 'Salva' }).click();
@@ -121,9 +122,28 @@ test('with a password one types it, and gives a name to the device', async ({ ap
 });
 
 test('turned off, it is shut', async ({ app }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=rete');
   await app.getByRole('button', { name: 'Spegni' }).click();
   await expect(app.getByRole('button', { name: 'Accendi' })).toBeVisible();
   await phone.goto('about:blank');
   await expect(phone.goto(door)).rejects.toThrow();
+});
+
+test('a switch of the network that is refused goes back, and says so beside it', async ({ app, lib }) => {
+  await lib.api('PUT', '/net', { accesa: true, file: false });
+  await app.open('/impostazioni?s=rete');
+  const files = app.locator('#rete [name=file]'), said = app.locator('#rete label:has([name=file]) .accanto');
+  let once = true;
+  await app.route('**/api/net', r => once && r.request().method() === 'PUT' ? (once = false, r.fulfill({ status: 500, json: { error: 'Operazione non riuscita.' } })) : r.fallback());
+  await files.click();
+  await expect(said).toHaveText('Non salvato: Operazione non riuscita.');
+  await expect(files).not.toBeChecked();
+  expect((await lib.api('GET', '/net')).file).toBe(false);
+  // from the keyboard, as Safari does not move it to a box that is clicked
+  await files.focus();
+  await app.keyboard.press('Space');
+  await expect(said).toHaveText('Salvato');
+  await expect(files).toBeFocused();
+  expect((await lib.api('GET', '/net')).file).toBe(true);
+  await lib.api('PUT', '/net', { accesa: false, file: false });
 });

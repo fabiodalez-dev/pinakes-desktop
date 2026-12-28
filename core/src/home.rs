@@ -50,14 +50,16 @@ pub(crate) fn digest(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
 pub(crate) fn same(a: &str, b: &str) -> bool { a.as_bytes().ct_eq(b.as_bytes()).into() }
 pub(crate) fn now() -> String { chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string() }
 
-fn seal(password: &str) -> Res<String> {
+/// A password as it is kept: stretched with a salt of its own, so that the file of the library does not hold it.
+/// The lock of the window keeps its own the same way (lock.rs).
+pub(crate) fn seal(password: &str) -> Res<String> {
     let salt = hex(&random::<16>()?);
     Ok(format!("{ROUNDS}${salt}${}", stretched(password, &salt, ROUNDS)))
 }
 fn stretched(password: &str, salt: &str, rounds: u32) -> String {
     hex(&pbkdf2::pbkdf2_hmac_array::<Sha512, 64>(password.as_bytes(), salt.as_bytes(), rounds))
 }
-fn opens(password: &str, sealed: &str) -> bool {
+pub(crate) fn opens(password: &str, sealed: &str) -> bool {
     let p: Vec<&str> = sealed.split('$').collect();
     let [rounds, salt, want] = p[..] else { return false };
     rounds.parse().is_ok_and(|n| same(&stretched(password, salt, n), want))
@@ -311,11 +313,22 @@ fn known(app: &App, cookie: &str, from: IpAddr) -> Option<Guest> {
 fn kind_of(agent: &str) -> &'static str {
     ["iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"].into_iter().find(|k| agent.contains(k)).map_or("Browser", |k| if k == "Macintosh" { "Mac" } else { k })
 }
-fn waits(app: &App, from: IpAddr) -> Res<()> {
-    if lock(&app.home.wrong).get(&from).is_some_and(|w| w.0 >= 5 && w.1 > Instant::now()) { return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto.")); }
+/// The wrong attempts are counted by where they come from, and after five there is a wait that grows: a minute, two,
+/// up to sixteen. The lock of the window counts its own here too, under an address no device has (lock.rs).
+pub(crate) fn waits(app: &App, from: IpAddr) -> Res<()> {
+    if wait(app, from) > 0 { return Err(Error::new(429, "Troppi tentativi: riprova tra qualche minuto.")); }
     Ok(())
 }
-fn missed(app: &App, from: IpAddr) {
+/// The seconds still to wait, for who shows them.
+pub(crate) fn wait(app: &App, from: IpAddr) -> u64 {
+    lock(&app.home.wrong).get(&from).filter(|w| w.0 >= 5).map_or(0, |w| w.1.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64)
+}
+/// For the tests: the wait after these attempts is over.
+#[cfg(test)]
+pub(crate) fn rewind(app: &App, from: IpAddr) { if let Some(w) = lock(&app.home.wrong).get_mut(&from) { w.1 = Instant::now(); } }
+/// The right word forgets the wrong ones.
+pub(crate) fn right(app: &App, from: IpAddr) { lock(&app.home.wrong).remove(&from); }
+pub(crate) fn missed(app: &App, from: IpAddr) {
     let mut all = lock(&app.home.wrong);
     all.retain(|_, w| w.1 + Duration::from_secs(3600) > Instant::now());
     let w = all.entry(from).or_insert((0, Instant::now()));
@@ -358,7 +371,7 @@ fn admit(app: &App, from: IpAddr, agent: &str, old: Option<Guest>, b: &Value) ->
         missed(app, from);
         return Err(Error::new(403, if code.is_empty() { "Password sbagliata." } else { "Questo codice non vale più: fanne un altro dal computer della biblioteca." }));
     };
-    lock(&app.home.wrong).remove(&from);
+    right(app, from);
     let (key, id) = (hex(&random::<32>()?), hex(&random::<6>()?));
     let called = b["nome"].as_str().map(name).filter(|n| !n.is_empty()).unwrap_or_else(|| kind_of(agent).into());
     change(app, |l| {
@@ -384,8 +397,12 @@ fn hush(v: &mut Value, mine: bool) {
     match v {
         Value::Object(o) => {
             if !mine { o.remove("private_comment"); }
-            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file", "non_pubblicare",
-                "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami"] { o.remove(k); }
+            for k in ["prezzo", "value", "from_where", "tipo_acquisizione", "proprietario", "persona", "persona_id", "contatto", "contatti", "extra", "detail", "acquisition_source", "tag", "campi", "documenti", "digitali", "invii", "percorso", "segno_id", "digitale_id", "da_file", "origine", "non_pubblicare",
+                "note_private", "costo", "fornitore", "abbonamenti", "prestato_a", "prezzo_copertina", "acquisizione", "inventario", "reclamato_il", "reclami",
+                // how a dynamic collection chooses its items, how wide a shelf is, and when what stands on it was last checked and what was missing
+                "regole", "rotte", "larghezza_cm", "riscontro_il", "riscontro_esito",
+                // to whom something went when it left, and what was written of an order
+                "a_chi", "nota_ordine"] { o.remove(k); }
             if let Some(Value::Array(l)) = o.get_mut("esemplari") { for k in l { k.as_object_mut().map(|k| k.remove("nota")); } }
             o.values_mut().for_each(|v| hush(v, mine));
         }
@@ -447,17 +464,23 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         // how the pages look is a choice of who sits at the computer: a phone changes it for itself only
         ("PUT", ["settings"]) => return Reply::Json(200, settings(app, g)),
         ("POST", ["scan"]) => { let _one = lock(&app.home.reading); return app.handle_as(g.who(), r); }
-        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "program" | "ereaders" | "folders" | "news" | "site" | "update", ..]) => return no(),
+        (_, ["net" | "api" | "settings" | "services" | "backup" | "restore" | "copies" | "import" | "export" | "program" | "ereaders" | "folders" | "news" | "site" | "update" | "notices" | "lock", ..]) => return no(),
         // whom the computer calls, with the keys it was given
         (_, ["librarything" | "friends" | "jellyfin" | "mastodon", ..]) => return no(),
+        // whom the catalogues are asked about, and when, is chosen at the computer
+        (_, ["releases", ..]) => return no(),
         // what is added to the program, and what it may do
         (_, ["extensions", ..]) => return no(),
         // whole archives, those kept back too; and what cannot be taken back
-        (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash", ..]) => return no(),
+        (_, ["archives" | "periodicals", "import" | "export", ..]) | ("DELETE", ["trash" | "left", ..]) => return no(),
         // an issue of the news, which the reader opens as a file; and the programs of this computer, started only from it
         (_, ["digital", id, ..]) if id.starts_with('-') => return no(),
+        // the words inside the files are looked for at the computer only
+        (_, ["digital", "search" | "index", ..]) => return no(),
         (_, ["digital", _, "convert" | "editor", ..] | ["books", _, "send", ..]) => return no(),
         // who lives here, and what is kept from whom, is decided at the computer
+        // how an item was before, and by whose hand it changed, is for who keeps the library and sits at its computer
+        (_, ["books", _, "history", ..] | ["books", "history", ..]) => return no(),
         (_, ["books", "missing-media"] | ["books", _, "fill-media"] | ["series", _, "index"] | ["scan", "queue"] | ["readers", ..] | ["books", _, "hidden", ..] | ["people", _, "link", ..]) => return no(),
         // so is a tag that keeps something from somebody
         ("DELETE", ["tags", id]) if app.db().query_row("SELECT EXISTS (SELECT 1 FROM main.nascosti_tag WHERE tag_id = CAST(? AS INTEGER))", [id], |r| r.get(0)).unwrap_or(true) => return no(),
@@ -488,7 +511,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
         ["books", "near"] | ["pocket"] | ["words"] => true,
         ["covers", id] => *id != "remote",
         ["books" | "collections" | "authors" | "publishers" | "series" | "shelves" | "genres", id] => id.parse::<i64>().is_ok(),
-        ["books", _, "diary"] | ["series", _, "inside"] | ["codes"] => true,
+        ["books", _, "diary"] | ["books", _, "editions"] | ["series", _, "inside"] | ["codes"] => true,
         ["overview"] => true,
         ["digital", id, what] | ["digital", id, what, _] => id.parse::<i64>().is_ok() && crate::digital::GUESTS.contains(what) && get(app, "rete_file") == "1",
         ["overview", what] => *what != "tag",
@@ -531,7 +554,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     if p[0] == "loans" { r.query.retain(|k, _| k == "libro"); }
     // how fast somebody reads is theirs to know
     if g.reader.is_none() { r.query.remove("ore"); }
-    if ["archives", "books", "overview"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
+    if ["archives", "books", "overview", "collections"].contains(&p[0]) { r.query.insert("pubblici".into(), "1".into()); }
     match app.handle_as(g.who(), r) {
         // nor is it said that a card is of somebody
         Reply::Json(_, v) if p[0] == "codes" && v["tipo"] == "persona" && !g.lends() => Reply::Json(404, json!({ "error": "Nessuna scheda ha questo codice." })),
@@ -549,6 +572,13 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
                 ["publishers"] => for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { contacts(x); },
                 ["publishers" | "collections", _] => { v.as_object_mut().map(contacts); }
                 ["stats"] => { v["totali"].as_object_mut().map(|o| o.remove("valore")); }
+                // a dynamic collection may choose by what is not told here: a record names the lists by hand only
+                ["books", _] => if let Some(l) = v["raccolte"].as_array_mut() { l.retain(|x| x["dinamica"] != true); },
+                // which edition somebody read, and when, is not for who has no name here
+                ["books", _, "editions"] if g.reader.is_none() => {
+                    if !v["letta"].is_null() { v["letta"] = Value::Null; }
+                    for x in v["items"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) { x.remove("letto"); x.remove("letto_il"); }
+                }
                 ["books", _, "diary"] if s == 200 && g.reader.is_some() => if let Some(l) = v["foto"].as_array_mut() { l.retain(|x| x["prestito_id"].is_null()); },
                 ["books", _, "diary"] if s == 200 => {
                     v["letture"] = json!([]);
@@ -747,6 +777,77 @@ fn page(app: &App, url: &str) -> Out {
 mod tests {
     use super::*;
     #[test]
+    fn who_only_looks_is_not_told_how_a_collection_chooses_nor_how_a_shelf_was_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!("a file") };
+        let shelf = own("POST", "/api/shelves", json!({ "nome": "Sala", "tipo": "mensola", "larghezza_cm": 80 }))["id"].clone();
+        let book = own("POST", "/api/books", json!({ "titolo": "Dono", "stato_lettura": "da_leggere", "posizione_id": shelf, "tag": ["regalo"] }))["id"].clone();
+        let tag = own("GET", &format!("/api/books/{book}"), Value::Null)["tag"][0]["id"].clone();
+        own("PUT", &format!("/api/shelves/{shelf}/check"), json!({ "codici": [] }));
+        let [by_state, by_tag] = [format!("stato=da_leggere&posizione={shelf}"), format!("tag={tag}")].map(|r| own("POST", "/api/collections", json!({ "nome": r, "regole": r }))["id"].clone());
+        let by_hand = own("POST", "/api/collections", json!({ "nome": "A mano", "libri": [book] }))["id"].clone();
+        let seen = |g: &Guest, m: &str, p: &str| match answer(&app, g, Req::new(m, p, b"{}".to_vec())) { Reply::Json(s, v) => (s, v), _ => panic!("a file") };
+        let (looks, manages) = (Guest { id: String::new(), manages: false, reader: None }, Guest { id: String::new(), manages: true, reader: None });
+        // the place is there, not its width nor the day and the outcome of its check
+        let (s, v) = seen(&looks, "GET", &format!("/api/shelves/{shelf}"));
+        assert!(s == 200 && v["nome"] == "Sala" && ["larghezza_cm", "riscontro_il", "riscontro_esito"].iter().all(|k| v.get(*k).is_none()), "{v}");
+        assert!(seen(&manages, "GET", &format!("/api/shelves/{shelf}")).1["larghezza_cm"] == 80.0);
+        for (m, p) in [("GET", "/api/shelves/fit?cm=2".to_string()), ("GET", format!("/api/shelves/{shelf}/room")), ("POST", format!("/api/shelves/{shelf}/check")), ("PUT", format!("/api/shelves/{shelf}/check")), ("PUT", format!("/api/shelves/{shelf}/width")), ("POST", format!("/api/collections/{by_state}/fix"))] {
+            assert_eq!(seen(&looks, m, &p).0, 403, "{m} {p}");
+        }
+        assert_eq!(seen(&manages, "GET", "/api/shelves/fit?cm=2").1["items"][0]["id"], shelf);
+        // a dynamic collection holds what its rules find among what is shown; one that chooses by a tag, which is not told, holds nothing
+        let (_, all) = seen(&looks, "GET", "/api/collections");
+        let n = |id: &Value| all["items"].as_array().unwrap().iter().find(|x| x["id"] == *id).map(|x| (x["libri"].clone(), x.get("regole").is_none())).unwrap();
+        assert_eq!([n(&by_state), n(&by_tag), n(&by_hand)], [(json!(1), true), (json!(0), true), (json!(1), true)], "{all}");
+        let total = |g: &Guest, id: &Value| seen(g, "GET", &format!("/api/books?raccolta={id}")).1["total"].clone();
+        assert_eq!([total(&looks, &by_state), total(&looks, &by_tag), total(&looks, &by_hand), total(&manages, &by_tag)], [json!(1), json!(0), json!(1), json!(1)]);
+        let (s, v) = seen(&looks, "GET", &format!("/api/collections/{by_tag}"));
+        assert!(s == 200 && v["dinamica"] == true && v.get("regole").is_none() && v.get("rotte").is_none(), "{v}");
+        assert!(seen(&manages, "GET", &format!("/api/collections/{by_tag}")).1["regole"] == format!("tag={tag}"));
+        // and a record names only the lists somebody made by hand
+        let (_, v) = seen(&looks, "GET", &format!("/api/books/{book}"));
+        assert_eq!(v["raccolte"], json!([{ "id": by_hand, "nome": "A mano" }]));
+        assert_eq!(seen(&manages, "GET", &format!("/api/books/{book}")).1["raccolte"].as_array().map(Vec::len), Some(3));
+    }
+    #[test]
+    fn who_only_looks_is_told_nothing_of_what_left_of_the_orders_and_of_what_was_spent() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!("a file") };
+        let sold = own("POST", "/api/books", json!({ "titolo": "Venduto", "prezzo": 9, "data_acquisizione": "2025-01-01", "from_where": "Mercatino" }))["id"].clone();
+        let out = own("POST", &format!("/api/books/{sold}/leave"), json!({ "motivo": "venduto", "giorno": "2025-02-02", "a_chi": "Marta", "prezzo": 5 }))["id"].clone();
+        let here = own("POST", "/api/books", json!({ "titolo": "In casa", "prezzo": 3, "from_where": "Mercatino" }))["id"].clone();
+        let wish = own("POST", "/api/books", json!({ "titolo": "Atteso", "is_desiderata": 1 }))["id"].clone();
+        own("POST", "/api/books", json!({ "titolo": "Solo desiderato", "is_desiderata": 1 }));
+        own("PUT", &format!("/api/books/{wish}/order"), json!({ "acquisto": "ordinato", "from_where": "Mercatino", "prezzo": 7, "nota_ordine": "N. 1" }));
+        own("PUT", "/api/settings", json!({ "budget_mese": "100" }));
+        let anna = own("POST", "/api/readers", json!({ "nome": "Anna", "livello": "presta" }));
+        let seen = |g: &Guest, m: &str, p: &str| match answer(&app, g, Req::new(m, p, b"{}".to_vec())) { Reply::Json(s, v) => (s, v), _ => panic!("a file") };
+        let guest = |manages: bool, reader: Option<Value>| Guest { id: String::new(), manages, reader };
+        let (looks, lends, manages) = (guest(false, None), guest(false, Some(anna)), guest(true, None));
+        let shut = [("GET", "/api/left".to_string()), ("GET", format!("/api/left/{out}")), ("GET", "/api/left/had?titolo=Venduto".into()), ("GET", "/api/stats/left".into()), ("GET", "/api/stats/budget".into()), ("GET", "/api/orders".into()),
+            ("GET", format!("/api/books/{wish}/order")), ("PUT", format!("/api/books/{wish}/order")), ("POST", format!("/api/books/{here}/leave")), ("DELETE", format!("/api/books/{sold}/leave")), ("DELETE", format!("/api/left/{out}"))];
+        for g in [&looks, &lends] { for (m, p) in &shut { assert_eq!(seen(g, m, p).0, 403, "{m} {p}"); } }
+        // asking the lists by the state of an order or by the shop tells nothing: all the wishes, all the items
+        let total = |g: &Guest, q: &str| seen(g, "GET", &format!("/api/books?{q}")).1["total"].clone();
+        for g in [&looks, &lends] {
+            assert_eq!([total(g, "desiderata=casa&acquisto=ordinato"), total(g, "desiderata=casa&acquisto=nessuno"), total(g, "desiderata=0&negozio=Mercatino"), total(g, "desiderata=0&senza_negozio=1")], [json!(2), json!(2), json!(1), json!(1)]);
+            let (s, v) = seen(g, "GET", &format!("/api/books/{wish}"));
+            assert!(s == 200 && ["acquisto", "nota_ordine", "ordinato_il", "atteso_il", "from_where", "prezzo"].iter().all(|k| v.get(*k).is_none()), "{v}");
+            assert!(seen(g, "GET", "/api/settings").1.get("budget_mese").is_none());
+            assert_eq!(seen(g, "GET", &format!("/api/books/{sold}")).0, 404, "what left is not in the collection");
+        }
+        // who manages the library from a telephone sees it all, and takes nothing away for good
+        assert_eq!([total(&manages, "desiderata=casa&acquisto=ordinato"), total(&manages, "desiderata=0&negozio=Mercatino"), total(&manages, "desiderata=0&senza_negozio=1")], [json!(1), json!(1), json!(0)]);
+        let (s, v) = seen(&manages, "GET", "/api/left");
+        assert!(s == 200 && v["total"] == 1 && v["items"][0]["a_chi"] == "Marta" && v["totali"]["ricavato"] == 5.0, "{v}");
+        assert!(seen(&manages, "GET", "/api/stats/budget?anno=2025").1["totali"]["speso"] == 9.0 && seen(&manages, "GET", "/api/orders").1["impegnato"] == 7.0);
+        assert_eq!(seen(&manages, "DELETE", &format!("/api/left/{out}")).0, 403);
+        assert_eq!(seen(&manages, "DELETE", &format!("/api/books/{sold}/leave")).0, 200);
+    }
+    #[test]
     fn a_book_is_opened_for_one_at_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let app = App::open(dir.path()).unwrap();
@@ -769,5 +870,104 @@ mod tests {
                 });
             }
         }
+    }
+    #[test]
+    fn the_words_inside_the_books_are_looked_for_at_the_computer_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        app.db().execute("INSERT INTO impostazioni (chiave, valore) VALUES ('rete_file', '1')", []).unwrap();
+        for manages in [false, true] {
+            let g = Guest { id: String::new(), manages, reader: None };
+            for (m, p) in [("GET", "/api/digital/search"), ("GET", "/api/digital/index"), ("POST", "/api/digital/index/step"), ("POST", "/api/digital/index/rebuild"), ("POST", "/api/import/clippings/look"), ("POST", "/api/import/clippings"), ("POST", "/api/import/clippings/undo"), ("GET", "/api/import/clippings")] {
+                assert!(matches!(answer(&app, &g, Req::new(m, p, vec![])), Reply::Json(403, _)), "{m} {p} (manages: {manages})");
+            }
+        }
+        assert!(!dir.path().join(crate::fulltext::FILE).exists(), "and nothing was started");
+    }
+    /// What there is to say, and what the system was told, is of the computer of the library: not even who manages from a phone.
+    #[test]
+    fn the_notices_are_closed_to_everybody() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        for manages in [false, true] {
+            let g = Guest { id: String::new(), manages, reader: None };
+            for (m, p) in [("GET", "/api/notices"), ("POST", "/api/notices/seen"), ("POST", "/api/notices/due"), ("POST", "/api/notices/sent")] {
+                let Reply::Json(s, _) = answer(&app, &g, Req::new(m, p, b"{}".to_vec())) else { panic!("{m} {p}") };
+                assert_eq!(s, 403, "{m} {p} manages={manages}");
+            }
+        }
+        assert_eq!(app.db().query_row("SELECT count(*) FROM avvisi", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    #[test]
+    fn a_move_is_for_who_manages_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let Reply::Json(_, anna) = app.handle_as(readers::FAR, Req::new("POST", "/api/readers", br#"{"nome":"Anna","livello":"presta"}"#.to_vec())) else { panic!() };
+        let status = |g: &Guest, m: &str, p: &str, body: &str| match answer(&app, g, Req::new(m, p, body.as_bytes().to_vec())) { Reply::Json(s, v) => (s, v), _ => (200, Value::Null) };
+        let keeper = Guest { id: String::new(), manages: true, reader: None };
+        // who manages packs from the phone in their hand, and prints the paper of the boxes
+        let (s, m) = status(&keeper, "POST", "/api/moving", r#"{"nome":"Casa nuova"}"#);
+        assert!(s == 200 && m["id"] == 1, "{s} {m}");
+        assert_eq!(status(&keeper, "POST", "/api/moving/1/boxes", "{}").0, 200);
+        for p in ["/api/moving", "/api/moving/boxes/1", "/api/moving/1/paper?cosa=riepilogo", "/api/labels?cosa=scatole&trasloco=1"] { assert_eq!(status(&keeper, "GET", p, "").0, 200, "{p}"); }
+        // who only looks, and who only lends, find it shut: reading, packing, the paper and the end of it
+        for g in [Guest { id: String::new(), manages: false, reader: None }, Guest { id: String::new(), manages: false, reader: Some(anna) }] {
+            for (m, p) in [("GET", "/api/moving"), ("POST", "/api/moving"), ("GET", "/api/moving/1"), ("PUT", "/api/moving/1"), ("GET", "/api/moving/boxes/1"), ("POST", "/api/moving/boxes/1/pack"), ("POST", "/api/moving/back"), ("POST", "/api/moving/1/boxes"),
+                ("POST", "/api/moving/1/shelf"), ("POST", "/api/moving/1/arrive"), ("GET", "/api/moving/plan?posto=1"), ("GET", "/api/moving/1/paper?cosa=valori"), ("GET", "/api/labels?cosa=scatole&trasloco=1"), ("POST", "/api/moving/1/close"), ("DELETE", "/api/moving/1")] {
+                assert_eq!(status(&g, m, p, "{}").0, 403, "{m} {p}");
+            }
+        }
+        assert!(status(&keeper, "GET", "/api/moving", "").1["aperto"]["scatole"].as_array().is_some_and(|b| b.len() == 1));
+    }
+    #[test]
+    fn the_history_of_an_item_is_closed_to_everybody() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, b.to_string().into_bytes())) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!("a file") };
+        let book = own("POST", "/api/books", json!({ "titolo": "Prima" }))["id"].clone();
+        let group = own("PUT", &format!("/api/books/{book}"), json!({ "titolo": "Dopo" }))["gruppo"].clone();
+        let row = own("GET", &format!("/api/books/{book}/history"), json!({}))["items"][0]["campi"][0]["id"].clone();
+        assert!(group.is_i64() && row.is_i64());
+        for manages in [false, true] {
+            let g = Guest { id: String::new(), manages, reader: None };
+            for (m, p) in [("GET", format!("/api/books/{book}/history")), ("POST", format!("/api/books/{book}/history/{row}/restore")), ("POST", format!("/api/books/{book}/history/group/{group}/restore")), ("POST", format!("/api/books/history/group/{group}/restore"))] {
+                let Reply::Json(s, _) = answer(&app, &g, Req::new(m, &p, b"{}".to_vec())) else { panic!("{m} {p}") };
+                assert_eq!(s, 403, "{m} {p} manages={manages}");
+            }
+        }
+        // what is changed from another device of the house is written all the same, for who sits at the computer
+        let Reply::Json(s, v) = answer(&app, &Guest { id: String::new(), manages: true, reader: None }, Req::new("PUT", &format!("/api/books/{book}"), json!({ "titolo": "Da lontano" }).to_string().into_bytes())) else { panic!() };
+        assert!(s == 200 && v["titolo"] == "Da lontano", "{v}");
+        let h = own("GET", &format!("/api/books/{book}/history"), json!({}));
+        assert!(h["total"] == 2 && h["items"][0]["campi"][0]["dopo"] == "Da lontano" && h["items"][1]["campi"][0]["prima"] == "Prima", "{h}");
+    }
+    /// The lock of the window is of who sits at the computer: from the house it is neither read, nor set, nor opened,
+    /// nor taken away, whether there is one or not and whether the window is shut or not.
+    #[test]
+    fn the_lock_of_the_window_is_closed_to_everybody() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let all = [("GET", "/api/lock"), ("PUT", "/api/lock"), ("POST", "/api/lock/open"), ("POST", "/api/lock/close"), ("POST", "/api/lock/remove")];
+        let tried = |when: &str| for manages in [false, true] {
+            let g = Guest { id: String::new(), manages, reader: None };
+            for (m, p) in all {
+                let Reply::Json(s, v) = answer(&app, &g, Req::new(m, p, br#"{"password":"una parola lunga","attuale":"una parola lunga"}"#.to_vec())) else { panic!("{m} {p}") };
+                assert!(s == 403 && !v.to_string().contains("chiuso"), "{when}: {m} {p} manages={manages}: {s} {v}");
+            }
+        };
+        tried("no lock");
+        assert!(!crate::lock::set(&app), "nobody set one from the house");
+        let Reply::Json(200, _) = app.handle(Req::new("PUT", "/api/lock", br#"{"password":"una parola lunga"}"#.to_vec())) else { panic!() };
+        let kept = db::setting(&app.db(), crate::lock::KEY).unwrap();
+        tried("open");
+        assert!(crate::lock::close(&app).unwrap());
+        tried("shut");
+        assert!(crate::lock::shut(&app) && db::setting(&app.db(), crate::lock::KEY).unwrap() == kept, "and it is as it was");
+        // the house goes on as before behind a shut window: it has a door and a password of its own
+        let g = Guest { id: String::new(), manages: false, reader: None };
+        let Reply::Json(s, _) = answer(&app, &g, Req::new("GET", "/api/books", vec![])) else { panic!() };
+        assert_eq!(s, 200);
+        let Reply::Json(s, _) = app.handle(Req::new("GET", "/api/books", vec![])) else { panic!() };
+        assert_eq!(s, 423);
     }
 }

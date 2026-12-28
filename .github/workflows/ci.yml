@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.89.0 --profile minimal --component clippy # the lint must not change by itself
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
       - run: cargo +1.89.0 clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p pinakes-desktop
   interface:

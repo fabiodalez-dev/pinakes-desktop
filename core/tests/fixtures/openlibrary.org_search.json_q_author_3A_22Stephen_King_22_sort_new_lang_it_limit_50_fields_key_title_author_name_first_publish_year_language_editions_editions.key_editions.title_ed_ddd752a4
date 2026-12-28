@@ -1,0 +1,1473 @@
+{
+ "numFound": 1007,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 1007,
+ "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+ "q": "author:\"Stephen King\"",
+ "offset": null,
+ "docs": [
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL45157157W",
+   "language": [
+    "eng"
+   ],
+   "title": "Apt Pupil",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL61577797M",
+      "title": "Apt Pupil",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9781668264256",
+       "1668264250"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Peter Straub",
+    "Stephen King"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL45148382W",
+   "language": [
+    "eng"
+   ],
+   "title": "Talisman",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL61566904M",
+      "title": "Talisman",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9781399764810",
+       "1399764810"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL45618795W",
+   "language": [
+    "spa"
+   ],
+   "title": "Otros Mundos / Other Worlds",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62121929M",
+      "title": "Otros Mundos / Other Worlds",
+      "language": [
+       "spa"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9798890988775"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Peter Straub"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL44907743W",
+   "language": [
+    "por"
+   ],
+   "title": "Other Worlds Than These",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62599941M",
+      "title": "Outros mundos além desses",
+      "language": [
+       "por"
+      ],
+      "publish_date": [
+       "13/10/2026"
+      ],
+      "isbn": [
+       "9788556513441",
+       "8556513441"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL46026429W",
+   "title": "The Green Mile 30 Year Anniversary",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62599921M",
+      "title": "The Green Mile",
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "139976070X",
+       "9781399760706"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Jean Esch"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL46022394W",
+   "language": [
+    "fre"
+   ],
+   "title": "Ne jamais trembler",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62595609M",
+      "title": "Ne jamais trembler",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782226501875",
+       "2226501878"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Jean Esch"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL46022456W",
+   "language": [
+    "fre"
+   ],
+   "title": "Holly",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62595673M",
+      "title": "Holly",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782253255079",
+       "2253255076"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Maria Luísa Santos"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL46025607W",
+   "language": [
+    "por"
+   ],
+   "title": "Cell, chamada para a morte",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62599016M",
+      "title": "Cell, chamada para a morte",
+      "language": [
+       "por"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9789722551311",
+       "9722551310"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Yves Sarda"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL47229243W",
+   "language": [
+    "fre"
+   ],
+   "title": "Magie et cristal",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL64006740M",
+      "title": "Magie et cristal",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782290424933",
+       "2290424935"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Marie de Prémonville"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL47229245W",
+   "language": [
+    "fre"
+   ],
+   "title": "Les loups de la Calla",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL64006743M",
+      "title": "Les loups de la Calla",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782290424940",
+       "2290424943"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Marie de Prémonville"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL47229246W",
+   "language": [
+    "fre"
+   ],
+   "title": "Le chant de Susannah",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL64006744M",
+      "title": "Le chant de Susannah",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782290424957",
+       "2290424951"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Marie de Prémonville"
+   ],
+   "first_publish_year": 2026,
+   "key": "/works/OL47229249W",
+   "language": [
+    "fre"
+   ],
+   "title": "La tour",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL64006747M",
+      "title": "La tour",
+      "language": [
+       "fre"
+      ],
+      "publish_date": [
+       "2026"
+      ],
+      "isbn": [
+       "9782290424964",
+       "229042496X"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL28604959W",
+   "language": [
+    "por"
+   ],
+   "title": "O Concorrente",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL39220701M",
+      "title": "O concorrente",
+      "language": [
+       "por"
+      ],
+      "publish_date": [
+       "12/08/2025"
+      ],
+      "isbn": [
+       "9788573028027",
+       "8573028025"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42555836W",
+   "language": [
+    "eng"
+   ],
+   "title": "Skeleton Crew",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57767017M",
+      "title": "Skeleton Crew",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668207741",
+       "1668207745"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Daphne du Maurier",
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42543621W",
+   "language": [
+    "eng"
+   ],
+   "title": "After Midnight",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57783268M",
+      "title": "After Midnight",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668204283",
+       "1668204282"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42437328W",
+   "language": [
+    "eng"
+   ],
+   "title": "Classic King Boxed Set 1",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57583219M",
+      "title": "Classic King Boxed Set 1",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668075890",
+       "166807589X"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King",
+    "Maurice Sendak"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44235537W",
+   "language": [
+    "eng"
+   ],
+   "title": "Hansel and Gretel",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60469259M",
+      "title": "Hansel and Gretel",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "September 2, 2025"
+      ],
+      "isbn": [
+       "9780062644695",
+       "0062644696"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Maurice Sendak",
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44560219W",
+   "language": [
+    "eng"
+   ],
+   "title": "Hansel and Gretel",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60853134M",
+      "title": "Hansel and Gretel",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781444919349",
+       "1444919342"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44579959W",
+   "language": [
+    "eng"
+   ],
+   "title": "Roadwork",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60889696M",
+      "title": "Roadwork",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668084281",
+       "1668084287"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44236796W",
+   "language": [
+    "por"
+   ],
+   "title": "Não pisque",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60470687M",
+      "title": "Não pisque",
+      "language": [
+       "por"
+      ],
+      "publish_date": [
+       "27/03/2025"
+      ],
+      "isbn": [
+       "9788556512598",
+       "8556512593"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44582512W",
+   "language": [
+    "eng"
+   ],
+   "title": "Stand",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60893694M",
+      "title": "Stand",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9798217007738"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44556320W",
+   "language": [
+    "eng"
+   ],
+   "title": "You Like It Darker",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60845715M",
+      "title": "You Like It Darker",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781399725132",
+       "1399725130"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Richard Bachman",
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44547753W",
+   "language": [
+    "eng"
+   ],
+   "title": "Running Man",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60831659M",
+      "title": "Running Man",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781399755672",
+       "1399755676"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL45904228W",
+   "title": "Full Dark, No Stars",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62456460M",
+      "title": "Full Dark, No Stars",
+      "publish_date": [
+       "2025-11-25"
+      ],
+      "isbn": [
+       "9781668084298",
+       "1668084295"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL46162988W",
+   "title": "No Tengas Miedo",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62709852M",
+      "title": "No Tengas Miedo",
+      "publish_date": [
+       "2025-06-12"
+      ],
+      "isbn": [
+       "9788401036835",
+       "8401036836"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL46092581W",
+   "title": "Never Flinch: La Lotteria Degli Innocenti",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62673635M",
+      "title": "Never Flinch: La Lotteria Degli Innocenti",
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9788820082079",
+       "8820082071"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Joe Bob Briggs",
+    "Stephen King",
+    "Mike Norton"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44557792W",
+   "language": [
+    "eng"
+   ],
+   "title": "Joe Bob Goes to the Drive-In (Updated Edition)",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60848483M",
+      "title": "Joe Bob Goes to the Drive-In (Updated Edition)",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781506748184",
+       "150674818X"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42444707W",
+   "language": [
+    "eng"
+   ],
+   "title": "Holly",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57594929M",
+      "title": "Holly",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668087824",
+       "1668087820"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42408827W",
+   "language": [
+    "eng"
+   ],
+   "title": "Never Flinch",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57539075M",
+      "title": "Never Flinch",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "May 20, 2025"
+      ],
+      "isbn": [
+       "9781399744331",
+       "139974433X"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Richard Bachman Stephen king"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL46932929W",
+   "title": "Thinner a novel",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL63645368M",
+      "title": "Thinner a novel",
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668084274",
+       "1668084279"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL44330205W",
+   "language": [
+    "eng"
+   ],
+   "title": "The Life of Chuck",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL63645632M",
+      "title": "The life of Chuck",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668208786",
+       "9781668208793",
+       "1668208784",
+       "1668208792"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Tony Magistrale",
+    "Michael J. Blouin",
+    "Stephen King",
+    "Charles Ardai"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42403038W",
+   "language": [
+    "eng"
+   ],
+   "title": "King Noir",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57536162M",
+      "title": "King Noir",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781496852748",
+       "1496852745"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL42443236W",
+   "language": [
+    "eng"
+   ],
+   "title": "Never Flinch",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57783212M",
+      "title": "Never Flinch",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2025"
+      ],
+      "isbn": [
+       "9781668089347",
+       "1668089343"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2025,
+   "key": "/works/OL41942876W",
+   "language": [
+    "eng",
+    "ger"
+   ],
+   "title": "Never Flinch",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL64277694M",
+      "title": "Kein Zurück",
+      "language": [
+       "ger"
+      ],
+      "publish_date": [
+       "11.06.2025"
+      ],
+      "isbn": [
+       "9783453274341",
+       "3453274342"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Anthony Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL38056611W",
+   "title": "Później",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL51676126M",
+      "title": "Później",
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9788383611198",
+       "8383611196"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Scott Snyder",
+    "Stephen King",
+    "Rafael Albuquerque"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL37861145W",
+   "language": [
+    "eng"
+   ],
+   "title": "American Vampire Book One",
+   "editions": {
+    "numFound": 2,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL51102026M",
+      "title": "American Vampire Book One",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9781779527349",
+       "1779527349"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL40153326W",
+   "language": [
+    "pol"
+   ],
+   "title": "Później",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL54639274M",
+      "title": "Później",
+      "language": [
+       "pol"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9788383611198",
+       "8383611196"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Dave Hinchberger",
+    "Glenn Chadbourne",
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL42571050W",
+   "language": [
+    "eng"
+   ],
+   "title": "2025 Stephen King Calendar",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57786511M",
+      "title": "2025 Stephen King Calendar",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9781623307103",
+       "1623307104"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL43183141W",
+   "language": [
+    "bel"
+   ],
+   "title": "Ззянне",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL58812497M",
+      "title": "Ззянне",
+      "language": [
+       "bel"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9788397029293",
+       "839702929X"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL42440736W",
+   "language": [
+    "eng"
+   ],
+   "title": "Bill Hodges Trilogy Collection Set (Mr. Mercedes, Finders Keepers, End of Watch) by Stephen King",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL57588389M",
+      "title": "Bill Hodges Trilogy Collection Set (Mr. Mercedes, Finders Keepers, End of Watch) by Stephen King",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9798896602606"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL36914473W",
+   "language": [
+    "eng"
+   ],
+   "title": "You Like It Darker",
+   "editions": {
+    "numFound": 7,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60523143M",
+      "title": "You Like It Darker",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "May 21, 2024"
+      ],
+      "isbn": [
+       "9781399734363",
+       "1399734369"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL46983390W",
+   "title": "Im mroczniej, tym lepiej",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL63703186M",
+      "title": "Im mroczniej, tym lepiej",
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9788383611396",
+       "8383611390"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Joe Hill",
+    "Stephen King",
+    "Richard Matheson",
+    "Chris Ryall",
+    "Nelson Daniel",
+    "Rafa Garres"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL45586859W",
+   "language": [
+    "por"
+   ],
+   "title": "Fúria Sobre Rodas",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62083363M",
+      "title": "Fúria Sobre Rodas",
+      "language": [
+       "por"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9786598054960",
+       "6598054966"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2024,
+   "key": "/works/OL44562427W",
+   "language": [
+    "eng"
+   ],
+   "title": "Shawshank Redemption",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL60857489M",
+      "title": "Shawshank Redemption",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9781399745321",
+       "1399745328"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Stephen King"
+   ],
+   "first_publish_year": 2023,
+   "key": "/works/OL34057778W",
+   "language": [
+    "por",
+    "spa",
+    "ita",
+    "eng"
+   ],
+   "title": "Holly",
+   "editions": {
+    "numFound": 12,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL62673615M",
+      "title": "Holly",
+      "language": [
+       "ita"
+      ],
+      "publish_date": [
+       "2024"
+      ],
+      "isbn": [
+       "9788855442954",
+       "8855442953"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "author_name": [
+    "Tom Holland",
+    "Michael McDowell",
+    "Stephen King"
+   ],
+   "first_publish_year": 2023,
+   "key": "/works/OL34393820W",
+   "language": [
+    "eng"
+   ],
+   "title": "Stephen King's Thinner",
+   "editions": {
+    "numFound": 1,
+    "start": 0,
+    "numFoundExact": true,
+    "docs": [
+     {
+      "key": "/books/OL46655954M",
+      "title": "Stephen King's Thinner",
+      "language": [
+       "eng"
+      ],
+      "publish_date": [
+       "2023"
+      ],
+      "isbn": [
+       "9781959205821",
+       "195920582X"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -286,7 +286,13 @@ test('a cover: put, shown, replaced, kept, removed', async ({ app, lib }) => {
   await app.getByRole('button', { name: 'Togli la copertina' }).click();
   await expect(img).toHaveCount(0);
   await expect(app.getByRole('button', { name: 'Aggiungi copertina' })).toBeVisible();
-  expect(fs.readdirSync(lib.dir + '/copertine').filter(f => f.startsWith(id + '-'))).toEqual([]);
+  // its file waits for who changes their mind, and Annulla puts it back; taken away for good, nothing is left of it
+  const files = () => fs.readdirSync(lib.dir + '/copertine').filter(f => f.startsWith(id + '-'));
+  expect(files()).toHaveLength(1);
+  await app.locator('#toasts').getByRole('button', { name: 'Annulla' }).click();
+  await expect(img).toHaveAttribute('src', second);
+  await lib.api('DELETE', `/books/${id}/cover`);
+  expect(files()).toEqual([]);
 });
 
 // swal-authors.spec.js, swal-publishers.spec.js, flows-d3-publisher-form-fields.unit.php

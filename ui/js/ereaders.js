@@ -1,5 +1,5 @@
 // Sending a file to an e-reader: with a cable, or by e-mail.
-import { $, $$, api, ask, chooseFolder, day, fail, field, get, h, icon, inside, moment, native, put, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, chooseFolder, day, fail, field, get, h, icon, inside, moment, native, put, sure, t, toast, undoable } from './lib.js';
 import { weight } from './digital.js';
 
 const FORMATS = ['epub', 'azw3', 'mobi', 'pdf', 'fb2', 'cbz'].map(k => [k, k.toUpperCase()]);
@@ -34,7 +34,7 @@ export function wireSend(el, b, redraw) {
 
 /** Who has a key, when it was last used, and the button that takes it back. */
 const keys = (l, more = () => '') => l.length ? h`<ul class="righe">${l.map(a => h`<li><div><b>${a.nome}</b><br><small>${a.visto ? t('Ultima visita: {d}', { d: moment(a.visto) }) : t('Mai usato')}${a.persona ? ` · ${t('di {p}', { p: a.persona })}` : a.persona === null ? ` · ${t('La persona non è in questa biblioteca: l’accesso non funziona.')}` : ''}</small>${more(a)}</div><div class="azioni">${a.tipo === 'kobo' ? h`<button type="button" class="b" data-scelta="${a.id}" aria-label="${t('Modifica')}: ${a.nome}">${t('Modifica')}</button>` : ''}<button type="button" class="b" data-revoca="${a.id}" aria-label="${t('Revoca')}: ${a.nome}">${t('Revoca')}</button></div></li>`)}</ul>` : '';
-const needsHome = s => s.rete ? '' : h`<p class="avviso">${t('Funziona con la rete di casa accesa.')} <a href="#/impostazioni">${t('Apri le impostazioni')}</a></p>`;
+const needsHome = s => s.rete ? '' : h`<p class="avviso">${t('Funziona con la rete di casa accesa.')} <a href="#/impostazioni?s=rete">${t('Apri le impostazioni')}</a></p>`;
 const catalogue = (s, p) => { const l = s.accessi.filter(a => a.tipo === 'opds'); return h`<section class="sez" id="opds"><h2>${t('Catalogo OPDS')}</h2><p>${t('KOReader, Thorium, Moon+ Reader e gli altri programmi che leggono un catalogo OPDS trovano i libri digitali per titolo, autore, collana, tag, raccolta e scaffale, e li scaricano. Il catalogo è spento finché non esiste un accesso.')}</p>
       ${needsHome(s)}${l.length && s.rete ? h`<p>${t('Indirizzo:')} ${s.indirizzi.map((u, i) => h`${i ? ', ' : ''}<b class="indirizzo">${u}/opds</b>`)}</p>` : ''}${keys(l)}
       <form id="opds-nuovo" class="griglia" novalidate>${field('nome', t('Nome del programma o del dispositivo'), '', { attrs: 'autocomplete="off" maxlength="60"' })}${whose(p)}<div class="azioni"><button class="b">${t('Crea un accesso')}</button></div></form>
@@ -67,10 +67,19 @@ async function setKobo(s, name) {
 /** The key is told once: whoever loses it makes another. */
 const told = (s, name) => ask({ title: t('Accesso per {n}', { n: name }), ok: t('Chiudi'), submit: () => {}, ready: only, body: h`<p>${t('Dati da scrivere nel programma di lettura:')}</p><ul class="righe"><li><div><small>${t('Indirizzo')}</small><br>${s.indirizzi.length ? s.indirizzi.map((u, i) => h`${i ? h`<br>` : ''}<b class="indirizzo">${u}/opds</b>`) : t('Questo computer non è collegato a una rete di casa.')}</div></li><li><div><small>${t('Nome utente')}</small><br><b class="indirizzo">pinakes</b></div></li><li><div><small>${t('Password')}</small><br><b class="indirizzo" id="chiave">${s.chiave}</b></div></li></ul><p>${t('La password non viene mostrata di nuovo. Se si perde, revoca l’accesso e creane un altro.')}</p>` });
 
+/** Where the focus is on a page, kept in a way that finds it again once the page is drawn anew: the same control, else the one of its kind that took its place, else the first of its section. */
+const spot = el => {
+  const a = document.activeElement;
+  if (!el.contains(a)) return () => null;
+  const d = [...a.attributes].find(x => x.name.startsWith('data-')), kind = d && `[${d.name}]`, n = kind ? $$(kind, el).indexOf(a) : 0, part = a.closest('section')?.id;
+  const same = a.form?.id ? `#${a.form.id} ${a.name ? `[name="${a.name}"]` : 'button:not([type=button])'}` : a.id ? '#' + a.id : d ? `[${d.name}="${d.value}"]` : '';
+  return () => (same && $(same, el)) || (kind && ($$(kind, el)[n] ?? $$(kind, el).at(-1))) || (part && $(`#${part} :is(input, select, button)`, el));
+};
 /** The page of the readers: those on a cable, those with an address, and the server the mail goes out from. */
 export async function devices(el) {
   const [s, { items: lists }, { items: people }] = await Promise.all([get('/ereaders'), get('/collections'), get('/readers')]), m = s.server;
-  const again = () => devices(el), done = p => p.then(() => { toast(t('Salvato.')); return again(); }).catch(fail);
+  // every change draws the page again: the focus goes back to where it was
+  const again = async (at = spot(el)) => { await devices(el); at()?.focus(); }, done = p => { const at = spot(el); return p.then(() => { toast(t('Salvato.')); return again(at); }).catch(fail); };
   put(el, h`<div data-sopra="/impostazioni" class="testa"><div><h1>${t('Lettori e dispositivi')}</h1><p>${t('I file della biblioteca su un lettore di e-book. L’invio parte dalla scheda di ogni libro.')}</p></div></div>
     <section class="sez" id="cavo"><div class="testa"><h2>${t('Con il cavo')}</h2><button type="button" class="b" id="aggiorna">${t('Cerca di nuovo')}</button></div>
       ${s.cavo.length ? h`<ul class="righe">${s.cavo.map(r => h`<li><div><b>${r.nome}</b><br><small>${names(r.formati)}${r.libero != null ? ' · ' + t('spazio libero: {n}', { n: weight(r.libero) }) : ''}</small><br><small class="indirizzo">${r.percorso}</small></div>${r.id === 'cavo:scelta' ? h`<button type="button" class="b" id="togli-cartella">${t('Togli')}</button>` : ''}</li>`)}</ul>` : h`<p>${t('Nessun lettore collegato.')}</p>`}
@@ -89,15 +98,17 @@ export async function devices(el) {
     try { const cartella = await chooseFolder(); if (cartella) done(api('PUT', '/ereaders/folder', { cartella })); } catch (e) { fail(e); }
   });
   $('#togli-cartella', el)?.addEventListener('click', () => done(api('PUT', '/ereaders/folder', { cartella: '' })));
-  $$('[data-togli]', el).forEach(x => { x.onclick = () => done(api('DELETE', '/ereaders/mail/' + x.dataset.togli)); });
-  const sender = (id, verb, to) => { const f = $(id, el); f.onsubmit = async e => { e.preventDefault(); try { await api(verb, to, Object.fromEntries(new FormData(f))); toast(t('Salvato.')); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); } }; };
+  // an address taken off comes back as it was from its notice; only its place in the list becomes the last
+  $$('[data-togli]', el).forEach(x => { x.onclick = async () => {
+    const { id, ...p } = s.posta.find(y => y.id === x.dataset.togli), at = spot(el);
+    try { await api('DELETE', '/ereaders/mail/' + id); undoable(t('Lettore tolto: {n}', { n: p.nome }), [['POST', '/ereaders/mail', p]]); await again(at); } catch (e) { fail(e); }
+  }; });
+  // one request for each press: the button waits for the answer, and comes back with the focus if it is a refusal
+  const once = (f, send) => { const b = $('button:not([type=button])', f); f.onsubmit = async e => { e.preventDefault(); if (b.disabled) return; const at = spot(el); b.disabled = true; try { await send(); await again(at); } catch (x) { b.disabled = false; fail(x); (f.elements[x.data?.field] ?? at())?.focus(); } }; };
+  const sender = (id, verb, to) => { const f = $(id, el); once(f, async () => { await api(verb, to, Object.fromEntries(new FormData(f))); toast(t('Salvato.')); }); };
   sender('#nuovo', 'POST', '/ereaders/mail');
   sender('#server', 'PUT', '/ereaders/server');
-  $('#opds-nuovo', el).onsubmit = async e => {
-    e.preventDefault();
-    const f = e.target, nome = f.elements.nome.value;
-    try { const v = await api('POST', '/ereaders/access', { nome, lettore: person(f) }); await told(v, nome); await again(); } catch (x) { fail(x); f.elements[x.data?.field]?.focus(); }
-  };
+  once($('#opds-nuovo', el), async () => { const f = $('#opds-nuovo', el), nome = f.elements.nome.value; await told(await api('POST', '/ereaders/access', { nome, lettore: person(f) }), nome); });
   $('#kobo-nuovo', el).onsubmit = async e => {
     e.preventDefault();
     const f = e.target, nome = f.elements.nome.value.trim();

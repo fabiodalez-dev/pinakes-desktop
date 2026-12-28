@@ -28,9 +28,9 @@ pub(crate) fn filter(r: &Req) -> Res<(String, Vec<Sql>)> {
         _ => {}
     }
     if !r.q("q").is_empty() {
-        // a person, a title, or a word of the notes
-        w += " AND (instr(lower(coalesce(pe.nome, x.persona)), lower(?)) OR l.cerca LIKE '%' || replace(replace(replace(lower(?), '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\' OR instr(lower(coalesce(x.note, '')), lower(?)))";
-        for _ in 0..3 { p.push(Sql::Text(text::trim(r.q("q")).into())); }
+        // a person, a title, or a word of the notes, folded as the search of the collection folds them: «elite» finds «Élite»
+        w += " AND (instr(piega(coalesce(pe.nome, x.persona)), ?) OR instr(l.cerca_fold, ?) OR instr(piega(coalesce(x.note, '')), ?))";
+        for _ in 0..3 { p.push(Sql::Text(text::fold(text::trim(r.q("q"))))); }
     }
     for (k, sql) in [("persona", "x.persona_id = ?"), ("libro", "x.libro_id = ?"), ("gruppo", "x.persona_id IN (SELECT persona_id FROM persone_gruppi WHERE gruppo_id = ?)")] {
         if r.q(k).is_empty() { continue; }
@@ -153,8 +153,11 @@ pub fn delete(c: &Connection, id: i64) -> Res<()> {
 // ---- who waits -------------------------------------------------------------------
 
 /// The people who wait, item by item in the order they asked. `pronto`: a copy is at home and it is their turn.
-fn bookings(c: &Connection, w: &str, p: &[Sql]) -> Res<Vec<Value>> {
-    let mut all = vec![Sql::Text(today())];
+fn bookings(c: &Connection, w: &str, p: &[Sql]) -> Res<Vec<Value>> { bookings_on(c, &today(), w, p) }
+/// Whose turn has come on a given day: what the notices say.
+pub(crate) fn ready(c: &Connection, day: &str) -> Res<Vec<Value>> { Ok(bookings_on(c, day, "1", &[])?.into_iter().filter(|x| x["pronto"] == 1).collect()) }
+fn bookings_on(c: &Connection, day: &str, w: &str, p: &[Sql]) -> Res<Vec<Value>> {
+    let mut all = vec![Sql::Text(day.into())];
     all.extend_from_slice(p);
     rows(c, &format!("SELECT o.id, o.libro_id, o.persona_id, o.giorno, o.dal, o.nota, l.titolo, l.copertina, l.tipo_media, pe.nome AS persona, pe.contatti, \
         (SELECT count(*) FROM prenotazioni a WHERE a.libro_id = o.libro_id AND a.prestito_id IS NULL AND (a.ordine, a.id) <= (o.ordine, o.id)) AS posto, \
@@ -206,6 +209,23 @@ pub fn queue(c: &Connection, ids: &[i64]) -> Res<()> {
     let mut all: Vec<i64> = vec![];
     for i in ids.iter().filter(|i| here.contains(i)).chain(&here) { if !all.contains(i) { all.push(*i) } }
     for (n, i) in all.iter().enumerate() { c.execute("UPDATE main.prenotazioni SET ordine = ? WHERE id = ?", [n as i64 + 1, *i])?; }
+    Ok(())
+}
+/// Two records of one item (`libro_id`) or two names of one person (`persona_id`) become one. Who waited on both
+/// sides waits once: a wait still open stays before one that ended with a loan, then the one that comes first.
+pub(crate) fn join(c: &Connection, col: &str, from: i64, to: i64) -> Res<()> {
+    let (other, first) = if col == "libro_id" { ("persona_id", "giorno") } else { ("libro_id", "ordine") };
+    c.execute(&format!("DELETE FROM main.prenotazioni WHERE id IN (SELECT CASE WHEN (a.prestito_id IS NOT NULL, a.{first}, a.id) < (b.prestito_id IS NOT NULL, b.{first}, b.id) THEN b.id ELSE a.id END \
+        FROM main.prenotazioni a JOIN main.prenotazioni b ON b.{other} = a.{other} WHERE a.{col} = ?1 AND b.{col} = ?2)"), [to, from])?;
+    if col != "libro_id" { c.execute("UPDATE main.prenotazioni SET persona_id = ? WHERE persona_id = ?", [to, from])?; return Ok(()); }
+    // two queues into one: each keeps its order, and of the two in front the one who asked first goes first
+    let line = |i: i64| -> Res<Vec<(String, i64)>> { Ok(c.prepare("SELECT giorno, id FROM main.prenotazioni WHERE libro_id = ? ORDER BY ordine, id")?.query_map([i], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?) };
+    let (a, b) = (line(to)?, line(from)?);
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let id = if j == b.len() || (i < a.len() && a[i] <= b[j]) { i += 1; a[i - 1].1 } else { j += 1; b[j - 1].1 };
+        c.execute("UPDATE main.prenotazioni SET libro_id = ?, ordine = ? WHERE id = ?", [to, (i + j) as i64, id])?;
+    }
     Ok(())
 }
 

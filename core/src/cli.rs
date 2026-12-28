@@ -14,10 +14,16 @@ pub const HELP: &str = "Pinakes Desktop, from the command line
       Adds an item without asking any catalogue.
   pinakes-desktop export FILE [--format csv|librarything|json]
       Writes the whole library to a file. With - it goes to the standard output.
+  pinakes-desktop unlock
+      Takes away the password that locks the window, for who forgot it. A copy of the
+      library is made first, and its name is written. Close Pinakes Desktop before.
+
+The lock of the window does not stand before these commands: who has a terminal of
+this computer has the file of the library, which is not encrypted.
 
 The library is the one of the program, or the folder in PINAKES_DATA_DIR.
 ";
-const COMMANDS: [&str; 7] = ["search", "add", "export", "help", "--help", "-h", "--version"];
+const COMMANDS: [&str; 8] = ["search", "add", "export", "unlock", "help", "--help", "-h", "--version"];
 
 /// Whether these words are for here. Without any, or with others the system may add, the window opens as always.
 pub fn meant(args: &[String]) -> bool { args.first().is_some_and(|a| COMMANDS.contains(&a.as_str())) }
@@ -31,7 +37,8 @@ pub fn folder(id: &str) -> Option<PathBuf> {
 }
 
 fn ask(app: &App, m: &str, path: &str, b: Value) -> Res<Reply> {
-    match app.handle(Req::new(m, path, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) {
+    // a terminal of this computer is not the window: the lock is not before it (lock.rs)
+    match app.own(Req::new(m, path, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) {
         Reply::Json(s, v) if s >= 400 => Err(Error::new(s, v["error"].as_str().unwrap_or("")).with(v["data"].clone())),
         r => Ok(r),
     }
@@ -101,6 +108,12 @@ pub fn run(app: &App, args: &[String]) -> Res<Vec<u8>> {
             if to == "-" { return Ok(bytes); }
             std::fs::write(to, bytes)?;
             Ok(format!("{}\t{}\n", plain(to).replace(['\n', '\t'], " "), catalog::today()).into_bytes())
+        }
+        // the way out for who forgot the password of the window
+        Some("unlock") => {
+            only(&[])?;
+            if !words.is_empty() { return Err(wrong()); }
+            Ok(format!("{}\n", crate::lock::forget(app)?.unwrap_or_default()).into_bytes())
         }
         _ => Err(wrong()),
     }

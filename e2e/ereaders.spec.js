@@ -150,3 +150,34 @@ test('a Kobo on the cable is set on the library, takes the books and gives back 
   await expect(app.locator('#kobo li')).toContainText('Invio: Tutti gli EPUB');
   await lib.api('PUT', '/net', { accesa: false });
 });
+
+test('a reader by mail is added once, the focus stays in its place, and one taken off can come back', async ({ app, lib }) => {
+  await app.open('/dispositivi');
+  let free; const held = new Promise(ok => { free = ok; });
+  await app.route('**/api/ereaders/mail', async r => { await held; await r.continue(); });
+  await app.getByLabel('Nome del lettore').fill('Kobo di Ugo');
+  await app.getByLabel('Indirizzo del lettore').fill('ugo@example.com');
+  await app.getByLabel('Formato preferito').selectOption('pdf');
+  // sent twice while the first is on its way: one reader, and no word about an address already there
+  await app.locator('#nuovo').evaluate(f => { f.requestSubmit(); f.requestSubmit(); });
+  await expect(app.locator('#nuovo button')).toBeDisabled();
+  free();
+  const row = app.locator('#posta li', { hasText: 'ugo@example.com' });
+  await expect(row).toHaveCount(1);
+  await expect(app.locator('#toasts')).not.toContainText('già nell’elenco');
+  await app.unroute('**/api/ereaders/mail');
+  // from the keyboard: the field where Enter was pressed is the place to go on
+  await app.getByLabel('Indirizzo del lettore').fill('lia@example.com');
+  await app.keyboard.press('Enter');
+  await expect(app.locator('#posta li', { hasText: 'lia@example.com' })).toHaveCount(1);
+  await expect(app.getByLabel('Indirizzo del lettore')).toBeFocused();
+  await expect(app.getByLabel('Indirizzo del lettore')).toHaveValue('');
+  await row.getByRole('button', { name: 'Togli: Kobo di Ugo' }).focus();
+  await app.keyboard.press('Enter');
+  await expect(row).toHaveCount(0);
+  await expect(app.locator('#posta li button').last()).toBeFocused();
+  await app.toast('Lettore tolto: Kobo di Ugo');
+  await app.locator('#toasts').getByRole('button', { name: 'Annulla' }).click();
+  await expect(row).toHaveCount(1);
+  expect((await lib.api('GET', '/ereaders')).posta.find(p => p.indirizzo === 'ugo@example.com')).toMatchObject({ nome: 'Kobo di Ugo', formato: 'pdf' });
+});

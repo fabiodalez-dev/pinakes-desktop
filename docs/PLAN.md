@@ -128,6 +128,7 @@ Rules to enforce in `catalog.rs`:
 | POST `/api/books/bulk` | `{ids, action: delete or set, fields}`; one transaction; returns per-id result. |
 | GET `/api/books/duplicate?isbn=&ean=&title=&author=` | Pre-save check used by the form. |
 | POST `/api/books/:id/cover` (bytes), POST `/api/books/:id/cover/url`, DELETE `/api/books/:id/cover` | Upload, download through the guarded fetch, remove. |
+| DELETE `/api/books/:id/cover?tieni=1`, POST `/api/books/:id/cover/restore` `{copertina}` | Remove but keep the file, which goes with the pictures nothing names at the first copy made an hour later or more; put it back while it is there (409 afterwards, or when the book has another cover). |
 | GET `/api/lookup?code=` | ISBN/EAN lookup, section 4. 400 invalid, 404 with `sources_checked`, 200 merged record with `_sources` and `_alternatives`. |
 | POST `/api/enrich` | `{ids}`; fills empty fields and missing covers; returns per-id changes; never overwrites. |
 | GET `/api/authors`, `/publishers`, `/genres`, `/series`, `/locations` (`q` for autocomplete); GET/POST/PUT/DELETE by id; POST `/:kind/:id/merge` `{ids}` | Entity CRUD with book counts. Delete refused when books are attached, except series and locations, which clear the reference. Genres: POST `/api/genres/:id/move` `{parent_id}` with cycle and depth guard. |

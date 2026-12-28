@@ -6,7 +6,7 @@ const row = (p, name) => p.locator('tbody tr', { hasText: name });
 let stamp;
 
 test('a kind of its own: made in the settings, then like the others', async ({ app }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=strumenti');
   await app.getByRole('link', { name: 'Apri tipi e campi' }).click();
   await expect(app.locator('h1')).toHaveText('Tipi e campi');
   // the ones of the program are not to be touched
@@ -111,7 +111,7 @@ test('a board game, found by its title', async ({ app }) => {
   await app.open('/libri?media=gioco');
   await app.locator('main a', { hasText: 'I coloni' }).first().click();
   await expect(app.locator('h1')).toContainText('I coloni');
-  await expect(app.locator('main')).toContainText('Le mie partite');
+  await expect(app.locator('main h2', { hasText: /^Partite$/ })).toBeVisible();
   await app.getByRole('button', { name: 'Aggiungi una partita' }).click();
   await app.keyboard.press('Escape');
 });

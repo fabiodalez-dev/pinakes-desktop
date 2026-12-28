@@ -38,8 +38,8 @@ test('automatic search is opt-in, runs once a day and can be stopped', async ({ 
   await app.locator('[data-sezione=fonti]').click();
   await expect(options(app)).not.toBeChecked();
   await options(app).check();
-  await app.locator('.salva-preferenze button').click();
-  await app.toast('Salvato.');
+  // kept as it is ticked, the search starts without anything else
+  await expect(app.locator('label:has([name=completa_automatico]) .accanto')).toHaveText('Salvato');
   await app.evaluate(() => { location.hash = '#/sistemare'; });
   const box = card(app);
   await expect(box.locator('progress')).toBeVisible();

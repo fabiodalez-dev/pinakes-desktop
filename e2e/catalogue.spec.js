@@ -94,6 +94,12 @@ test('more covers arrive while scrolling, and coming back finds the same place',
   await app.goBack();
   await expect(app.locator('.volume')).toHaveCount(131);
   await expect(app.locator('.volume', { hasText: 'Volume 100' })).toBeInViewport();
+  // Esc on the book is the same way back
+  await app.locator('.volume', { hasText: 'Volume 100' }).click();
+  await expect(app.locator('h1')).toHaveText('Volume 100');
+  await app.keyboard.press('Escape');
+  await expect(app.locator('.volume')).toHaveCount(131);
+  await expect(app.locator('.volume', { hasText: 'Volume 100' })).toBeInViewport();
 });
 test('by keyboard: open, move, choose, close', async ({ app }) => {
   await app.open('/catalogo');
@@ -201,6 +207,23 @@ test('the app opens on the library, or where one was working', async ({ app, lib
   await expect(app.locator('#side')).toBeVisible();
 });
 
+test('the keyboard stays in the search at the top for who went there after a choice, however late the page gives it back', async ({ app }) => {
+  await app.clock.install();
+  await app.open('/catalogo');
+  const flag = app.locator('[data-flag=disponibili]'), old = await flag.elementHandle(), box = app.locator('#trova [name=q]');
+  // the clock of the page stands still: the page is drawn again, and what gives the keyboard back to the choice just made has not run yet
+  await app.clock.pauseAt(new Date(Date.now() + 60000));
+  await flag.click();
+  await expect.poll(() => old.evaluate(e => e.isConnected)).toBe(false);
+  await box.focus();
+  await app.clock.runFor(2000);
+  await expect(box).toBeFocused();
+  // and what is written there is searched, with the choice still made
+  await app.keyboard.insertText('elise');
+  await app.clock.runFor(1000);
+  await expect(app).toHaveURL(/disponibili=1&q=elise|q=elise&disponibili=1/);
+});
+
 test('the first shelf is visible, and the same search follows a change of area', async ({ app }) => {
   await app.open('/catalogo');
   await expect(app.locator('.volume').first()).toBeInViewport();
@@ -271,6 +294,8 @@ test('reading cards keep the query, order and place, including the following pag
   await expect.poll(() => items.count()).toBeGreaterThan(60);
   await items.nth(61).click();
   await expect(app).toHaveURL(/#\/scheda\/\d+$/);
+  // the page of the item is drawn before one comes back from it
+  await expect(items).toHaveCount(0);
   await app.goBack();
   await expect(items.nth(61)).toBeInViewport();
   await app.setViewportSize({ width: 390, height: 800 });
@@ -279,6 +304,32 @@ test('reading cards keep the query, order and place, including the following pag
   expect(await app.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   await mode('Mostra copertine').click();
   await expect(app.locator('#esito .scaffale')).toBeVisible();
+});
+
+test('who comes back before the page of an item was drawn finds the list where it is now, not where it was', async ({ app }) => {
+  await app.open('/catalogo?sort=titolo');
+  const main = app.locator('main'), links = app.locator('#esito a[href^="#/scheda/"]'), top = () => main.evaluate(el => el.scrollTop);
+  await expect(links.first()).toBeVisible();
+  await main.evaluate(el => el.scrollTo(0, 400));
+  await expect.poll(top).toBe(400);
+  const old = await links.first().elementHandle(), to = await links.first().getAttribute('href');
+  // what the library is asked waits: the page of the item is never drawn, and the list takes its time on the way back
+  const held = [];
+  let hold = true;
+  await app.route('**/api/**', async r => { if (hold) await new Promise(f => held.push(f)); await r.fallback(); });
+  await app.evaluate(h => { location.hash = h; }, to);
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  const asked = held.length;
+  await app.goBack();
+  await expect(app).toHaveURL(/#\/catalogo\?sort=titolo$/);
+  await expect.poll(() => held.length).toBeGreaterThan(asked);
+  // on a busy computer the frame that tells the list of a scroll may not have come yet: here it never comes
+  await app.evaluate(() => addEventListener('scroll', e => e.stopImmediatePropagation(), true));
+  await main.evaluate(el => el.scrollTo(0, 0));
+  hold = false; held.forEach(f => f());
+  await expect.poll(() => old.evaluate(e => e.isConnected)).toBe(false);
+  await expect(links.first()).toBeVisible();
+  expect(await top()).toBe(0);
 });
 
 test('the initial is the one used for filing, and a new search clears it', async ({ app }) => {

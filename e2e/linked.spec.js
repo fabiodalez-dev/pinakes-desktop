@@ -18,7 +18,7 @@ test.beforeAll(async ({ lib }) => {
 test.afterAll(() => { films.close(); told.close(); });
 
 test('films are matched with the server, confirmed, and opened there', async ({ app }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=strumenti');
   await app.getByRole('link', { name: 'Apri i servizi collegati' }).click();
   const box = app.locator('#jellyfin');
   await box.getByLabel('Indirizzo del server').fill(at(films));
@@ -48,14 +48,14 @@ test('a finished book is proposed, and published only with the button', async ({
   await expect(box).toContainText('@lia@127.0.0.1');
   // nothing is proposed until it is asked for
   await app.open(`/libro/${book}`);
-  await app.getByRole('combobox', { name: 'Lettura', exact: true }).selectOption('in_lettura');
+  await app.getByRole('combobox', { name: 'Stato', exact: true }).selectOption('in_lettura');
   await expect(app.getByRole('button', { name: 'Pubblica su Mastodon' })).toBeVisible();
   await expect(app.getByRole('dialog')).toHaveCount(0);
   await app.open('/collegati');
   await box.getByLabel('Proponi il testo quando un libro viene iniziato o finito').check();
   await expect(app.getByText('Salvato.')).toBeVisible();
   await app.open(`/libro/${book}`);
-  await app.getByRole('combobox', { name: 'Lettura', exact: true }).selectOption('letto');
+  await app.getByRole('combobox', { name: 'Stato', exact: true }).selectOption('letto');
   const d = app.getByRole('dialog');
   await expect(d.getByLabel('Testo')).toHaveValue('Lettura finita: «Dune» di Frank Herbert.');
   await d.getByRole('button', { name: 'Annulla' }).click();

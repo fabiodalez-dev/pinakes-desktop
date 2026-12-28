@@ -63,7 +63,7 @@ export async function review(el, q, tabs) {
     if (form.reportValidity()) go(route({ dal: f.dal.value, al: f.al.value }, f.mesi.value, f.media.value).slice(1));
   };
   const box = $('[data-periodo]', el);
-  function show(key, page = 0) {
+  function show(key, page = 0, used) {
     for (const b of $$('[data-gruppo]', el)) {
       const active = b.dataset.gruppo === key;
       b.classList.toggle('p', active);
@@ -81,8 +81,10 @@ export async function review(el, q, tabs) {
       </div>
       ${quotes ? h`<ul class="frasi">${part.map((b, i) => h`<li><blockquote>${b.testo}</blockquote><a href="#/scheda/${b.id}">${b.titolo}</a> · ${day(b.data)} <button class="link" data-frase="${i}">${t('Anteprima dell’immagine')}</button></li>`)}</ul>` :
       h`<ul class="scaffale">${part.map(b => h`<li class="volume"><a href="#/scheda/${b.id}">${cover(b)}<b>${b.titolo}</b><span class="a">${b.autore}</span><span class="a">${day(b.data)}${b.volte > 1 ? ' × ' + count(b.volte) : ''}</span></a></li>`)}</ul>`}`);
-    $('[data-prima]', box)?.addEventListener('click', () => show(key, page - 1));
-    $('[data-dopo]', box)?.addEventListener('click', () => show(key, page + 1));
+    $('[data-prima]', box)?.addEventListener('click', () => show(key, page - 1, '[data-prima]'));
+    $('[data-dopo]', box)?.addEventListener('click', () => show(key, page + 1, '[data-dopo]'));
+    // the redraw takes away the button that was pressed: focus goes to the one in its place, or to the other at either end
+    if (used) ($(used, box) ?? $('[data-prima],[data-dopo]', box))?.focus();
     $('[data-mosaico]', box)?.addEventListener('click', () => reviewImage(part, title, span(now)).catch(fail));
     for (const b of $$('[data-frase]', box)) b.onclick = () => reviewImage([], t('Citazione'), span(now), part[b.dataset.frase]).catch(fail);
   }

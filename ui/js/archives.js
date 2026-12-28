@@ -2,6 +2,7 @@
 // One area puts them in order; the other shows only what is not kept back.
 import { $, $$, api, arrow, ask, checkbox, count, fail, fileUrl, field, get, h, icon, names, native, openFile, put, save, showError, suggest, sure, t, toast, upload, values } from './lib.js';
 import { go, render } from './app.js';
+import { saved, unsaved } from './books.js';
 import { arrows, sortable } from './rest.js';
 import { outside } from './services.js';
 
@@ -191,6 +192,9 @@ export async function editUnit(el, m, q) {
     <section class="blocco"><div class="griglia">${field('material_status', t('Stato'), u.material_status, { options: options(STATES) })}</div>${checkbox('published', t('Visibile quando si consulta la biblioteca'), u.published)}<small>${t('Se lo togli, resta nascosto con tutto quello che contiene: anche a chi entra dalla rete di casa.')}</small></section>
     <div class="azioni"><button class="b p">${t('Salva')}</button><a class="b" href="#/archivi${id ? '/' + id : up ? '/' + up.id : ''}">${t('Annulla')}</a></div></form>`);
   const form = $('#scheda', el), who = $('#ruoli', el);
+  // what is written here is asked about before the page is left, as for a book
+  const touch = () => unsaved(form);
+  form.addEventListener('input', touch); form.addEventListener('change', touch);
   pickWire(form, 'parent_id', 'units', id);
   const line = (s = {}) => {
     const r = document.createElement('div'); r.className = 'griglia ruolo'; if (s.id) r.dataset.id = s.id;
@@ -200,7 +204,7 @@ export async function editUnit(el, m, q) {
     kind.disabled = !!s.id;
     name.addEventListener('input', () => { delete r.dataset.id; kind.disabled = false; });
     suggest(name, async q => (await get('/archives/agents', { q, per: 12 })).items.map(x => ({ label: x.nome, note: x.dates_of_existence || t(ENTITY[x.tipo]), id: x.id, tipo: x.tipo })), x => { r.dataset.id = x.id; kind.value = x.tipo; kind.disabled = true; });
-    $('button', r).onclick = () => { r.remove(); };
+    $('button', r).onclick = () => { r.remove(); touch(); };
     return name;
   };
   u.soggetti.forEach(line);
@@ -212,7 +216,7 @@ export async function editUnit(el, m, q) {
       const v = chosen(form);
       v.soggetti = $$('.ruolo', who).map(r => { const [n] = $$('input', r), [role, type] = $$('select', r); return { ...(r.dataset.id ? { id: +r.dataset.id } : {}), nome: n.value.trim(), role: role.value, type: type.value }; }).filter(x => x.nome);
       const r = await api(id ? 'PUT' : 'POST', '/archives/units' + (id ? '/' + id : ''), v);
-      toast(t('Salvato.')); go(`/archivi/${r.id}`);
+      saved(); toast(t('Salvato.')); go(`/archivi/${r.id}`);
     } catch (x) { const bad = x.data?.field && form.elements[x.data.field]?.closest?.('details'); if (bad) bad.open = true; showError(form, x); b.disabled = false; }
   };
 }

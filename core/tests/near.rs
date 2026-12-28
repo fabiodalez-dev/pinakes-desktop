@@ -57,3 +57,16 @@ fn with_plenty_of_results_nobody_is_corrected() {
     for i in 0..6 { l.book(json!({ "titolo": format!("Rossa {i}") })); }
     assert_eq!(near(&l, "rossa"), (vec![], vec![]));
 }
+
+/// Five found are still few: what is near is offered, without the five. One more, and nothing is.
+#[test]
+fn five_found_are_few_and_the_near_ones_come_without_them() {
+    let l = shelf();
+    for i in 0..5 { l.book(json!({ "titolo": format!("Rossa {i}") })); }
+    assert_eq!(l.get("/api/books?q=rossa")["total"], 5);
+    assert_eq!(near(&l, "rossa").0, ["Il nome della rosa", "La rosa"]);
+    // the other filters count the found ones too
+    l.book(json!({ "titolo": "Rossa in disco", "tipo_media": "disco" }));
+    assert_eq!(near(&l, "rossa"), (vec![], vec![]));
+    assert_eq!(l.get("/api/books/near?q=rossa&media=libro")["items"].as_array().unwrap().len(), 2);
+}

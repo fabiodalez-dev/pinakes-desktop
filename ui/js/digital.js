@@ -77,6 +77,9 @@ export const proposal = (p, i, extra = '') => {
 
 /** Files dropped anywhere on the window wait here for the page that shows them. */
 const coming = [];
+// what was read waits with them: the page left for an item and opened again shows it, and whoever is still reading draws the page on the screen
+const waiting = [], unread = [];
+let onScreen = null;
 const known = f => [...KINDS, 'opf'].includes(f.name.split('.').pop().toLowerCase());
 document.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
 // before the pages: a photograph or a list is theirs, a book is not
@@ -97,16 +100,21 @@ export async function fromFiles(el) {
     <p role="status" id="leggo"></p><div id="errori"></div>
     <section class="sez" id="proposte" hidden><div class="testa"><h2></h2><div class="azioni"><button type="button" class="b p" id="tutte"></button></div></div>${checkbox('completa', t('Completa i dati mancanti dai cataloghi'), true)}<ul class="righe"></ul></section>
     <section class="sez" id="aggiunte" hidden><h2>${t('Schede aggiunte')}</h2><ul class="righe"></ul></section>`);
-  const list = [], wrong = [], box = $('#proposte', el), say = $('#leggo', el);
+  const list = waiting, wrong = unread, box = $('#proposte', el), say = $('#leggo', el);
+  // with nothing left to decide, what could not be read is not said again
+  if (!list.some(Boolean)) list.length = wrong.length = 0;
   const fresh = () => list.filter(p => p && !p.gia.length);
-  const draw = () => {
+  const draw = () => onScreen?.();
+  const paint = () => {
     const n = list.filter(Boolean).length, all = fresh().length;
     box.hidden = !n;
     $('h2', box).textContent = t('File letti: {n}', { n: count(n) });
     $('#tutte', box).hidden = all < 2; $('#tutte', box).textContent = t('Aggiungi le nuove schede: {n}', { n: count(all) });
-    put($('ul', box), list.map((p, i) => p ? proposal(p, i) : ''));
+    put($('ul', box), list.map((p, i) => p ? proposal(p, i, p.errore ? h`<p class="avviso male">${p.errore}</p>` : '') : ''));
     put($('#errori', el), wrong.length ? h`<details class="avviso male" open><summary>${t('File non letti: {n}', { n: count(wrong.length) })}</summary><ul>${wrong.map(x => h`<li>${x}</li>`)}</ul></details>` : '');
   };
+  onScreen = paint; el.dispose = () => { if (onScreen === paint) onScreen = null; };
+  paint();
   const added = b => { const s = $('#aggiunte', el); s.hidden = false; $('ul', s).append(...put(document.createElement('ul'), h`<li><a href="#/libro/${b.id}">${b.titolo}</a></li>`).children); };
   const body = p => ({ arrivo: p.arrivo, nome: p.nome });
   const make = async p => { const b = await api('POST', '/digital/new', body(p)); list[list.indexOf(p)] = null; added(b); return b.id; };
@@ -136,10 +144,14 @@ export async function fromFiles(el) {
       try {
         const now = await api('POST', '/digital/read', body(p));
         if (now.gia[0]?.perche === 'libro' && ids.includes(now.gia[0].id) && p.formato !== 'opf') { await api('POST', '/digital', { libro_id: now.gia[0].id, ...body(p) }); list[list.indexOf(p)] = null; } else if (now.gia.length) p.gia = now.gia; else ids.push(await make(p));
-      } catch (x) { wrong.push(`${p.nome}: ${x.message}`); list[list.indexOf(p)] = null; }
+        delete p.errore;
+        // refused, it is still a file that was read: it stays with the reason, to be tried again or ignored
+      } catch (x) { p.errore = x.message; }
       draw();
     }
     b.disabled = false; toast(t('Schede aggiunte: {n}', { n: count(ids.length) }));
+    // the button goes when nothing new is left: focus goes to what it made, or to what is left to decide
+    if (b.hidden) (ids.length ? $('#aggiunte li:last-child a', el) : $('ul button', box))?.focus();
     await more(ids);
   };
   $('ul', box).onclick = async e => {

@@ -35,7 +35,7 @@ test('a sitting written by hand moves the bookmark, and tells the pace', async (
   await app.open(`/libro/${b.id}`);
   await expect(app.locator('#tempo')).toContainText('Si legge in circa 7 h 30 min. Stima basata su 40 pagine l’ora');
   await expect(app.locator('#sedute')).toHaveCount(0); // not begun: the page is as simple as it was
-  await app.getByRole('combobox', { name: 'Lettura', exact: true }).selectOption({ label: 'In lettura' });
+  await app.getByRole('combobox', { name: 'Stato', exact: true }).selectOption({ label: 'In lettura' });
   await app.locator('#sedute').getByRole('button', { name: 'Aggiungi una sessione' }).click();
   await sheet(app).getByRole('button', { name: 'Salva' }).click();
   await expect(sheet(app).getByRole('alert')).toHaveText('Scrivi quante pagine o quanti minuti.');

@@ -70,8 +70,8 @@ export async function spines(el) {
     if (!l.length) { toast(t('Scrivi almeno un titolo.'), true); return area.focus(); }
     const b = $('button', form), mine = rows = l.map((testo, n) => ({ testo, n, stato: 'cerco' }));
     b.disabled = true; all(); list.scrollIntoView({ block: 'nearest' });
-    // one after the other: the catalogues are public, and a shelf is many questions
-    for (const r of mine) { if (!shown() || rows !== mine) break; if (mine.includes(r)) await look(r); }
+    // one after the other: the catalogues are public, and a shelf is many questions; over a copy, as «Salta» takes lines out of the list meanwhile
+    for (const r of [...mine]) { if (!shown() || rows !== mine) break; if (mine.includes(r)) await look(r); }
     b.disabled = false;
   };
   area.oninput = () => { typed = area.value; };

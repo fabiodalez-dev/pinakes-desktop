@@ -23,8 +23,9 @@ export async function autoUpdate(go) {
   const v = await check().catch(() => null);
   if (!v || localStorage.getItem(enabled) !== '1') return;
   const panel = $('#aggiornamenti #nuove');
-  if (panel?.showOffer) panel.showOffer(v);
-  else toast(label(v), false, [t('Aggiornamento del programma'), () => go('/impostazioni?aggiornamenti=1')]);
+  panel?.showOffer?.(v);
+  // its section may be closed: what is not in sight is said with a notice
+  if (!panel?.offsetParent) toast(label(v), false, [t('Aggiornamento del programma'), () => go('/impostazioni?s=aggiornamenti')]);
 }
 
 async function install(version, error) {
@@ -55,10 +56,11 @@ async function install(version, error) {
   }
 }
 
-export function wireUpdates(el, dirty) {
+/** `c`: what the page of the settings gives to each of its sections. */
+export function wireUpdates(el, c) {
   const button = $('#agg', el), message = $('#nuove', el), auto = $('#auto-update', el);
   auto.checked = localStorage.getItem(enabled) === '1';
-  auto.onchange = () => localStorage.setItem(enabled, auto.checked ? '1' : '0');
+  c.instant(auto, on => localStorage.setItem(enabled, on ? '1' : '0'));
   const error = text => {
     available = null;
     put(message, h`${text} <button type="button" class="link">${t('Apri la pagina')}</button>`);
@@ -67,7 +69,7 @@ export function wireUpdates(el, dirty) {
   message.showOffer = version => {
     put(message, h`${label(version)} <button type="button" class="b p">${t('Installa e riavvia')}</button>`);
     $('button', message).onclick = () => {
-      if (dirty()) return toast(t('Salva le modifiche prima di aggiornare.'), true);
+      if (c.pending().length) return toast(t('Salva le modifiche prima di aggiornare.'), true);
       return install(version, error);
     };
   };
@@ -83,5 +85,4 @@ export function wireUpdates(el, dirty) {
       error(t('Controllo non riuscito: verifica la connessione e riprova.'));
     } finally { button.disabled = false; }
   };
-  if (location.hash.includes('aggiornamenti=1')) $('[data-sezione=aggiornamenti]', el).click();
 }

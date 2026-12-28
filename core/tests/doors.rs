@@ -257,6 +257,10 @@ fn a_kobo_takes_only_the_lists_chosen_and_many_books_in_more_answers() {
     let mut k = kinds(&l);
     k.sort();
     assert_eq!(k, ["ChangedEntitlement", "ChangedEntitlement", "DeletedTag", "NewEntitlement", "NewTag"]);
+    // a dynamic list has no rows of its own: it gives who answers its rule now
+    let ruled = h.ask("POST", "/api/collections", json!({ "nome": "Il settimo", "regole": "q=Volume+007" }))["id"].clone();
+    let (mut seventh, _, _) = kobo(&h, json!([ruled]));
+    assert_eq!(kinds(&seventh.sync()), ["NewEntitlement", "NewTag"]);
 }
 
 #[test]
@@ -411,7 +415,8 @@ fn a_reader_of_a_person_finds_what_they_may_see_and_keeps_their_place() {
     let mut seen = vec![];
     for w in ["books", "recent", "authors", "series", "tags", "collections", "shelves", "books?q=dire", "books?q=grandi"] {
         let (s, x) = h.page(&his, &format!("/opds/{w}"));
-        assert!(s == 200 && ["Da non dire", "Nascosta", "Riservata", "Per grandi"].iter().all(|n| !x.contains(n)), "{w}: {x}");
+        // the tags are not for who only looks
+        assert!(s == if w == "tags" { 404 } else { 200 } && ["Da non dire", "Nascosta", "Riservata", "Per grandi"].iter().all(|n| !x.contains(n)), "{w}: {x}");
         seen.push(h.page(&all, &format!("/opds/{w}")).1);
     }
     assert!(h.page(&his, "/opds/books").1.contains("Pinocchio"));
@@ -457,4 +462,49 @@ fn a_reader_of_a_person_finds_what_they_may_see_and_keeps_their_place() {
     h.ask("DELETE", &format!("/api/readers/{leo}"), Value::Null);
     assert_eq!(h.ask("GET", "/api/ereaders", Value::Null)["accessi"].as_array().unwrap().len(), 1);
     assert_eq!((h.page(&his, "/opds/books").0, h.page(&all, "/opds/books").0, k.send("GET", "/v1/library/sync", Value::Null).0), (401, 200, 404));
+}
+
+/// What somebody wrote for themselves, the tags and the fields of their own, is not for the e-reader of who only looks, as it is not for their phone.
+#[test]
+fn the_reader_of_who_only_looks_is_told_what_their_phone_is_told() {
+    let h = house(18653);
+    let field = h.ask("POST", "/api/fields", json!({ "nome": "Bancarella", "tipo": "testo" }))["id"].to_string();
+    h.item("pinocchio.epub", json!({ "tag": ["Regalosegreto"], "campi": { &field: "Mercatino di Trieste" } }));
+    let key_of = |name: &str, level: &str| {
+        let who = h.ask("POST", "/api/readers", json!({ "nome": name, "livello": level }))["id"].clone();
+        h.ask("POST", "/api/ereaders/access", json!({ "nome": format!("Tablet di {name}"), "lettore": who }))["chiave"].as_str().unwrap().to_string()
+    };
+    let (looks, lends, manages, all) = (key_of("Lia", "guarda"), key_of("Ugo", "presta"), key_of("Ada", "gestisce"), h.key("Di tutti").0);
+    let found = |k: &str, q: &str| { let (s, x) = h.page(k, &format!("/opds/books?q={q}")); assert_eq!(s, 200, "{q}"); x.contains("<entry>") };
+    // who manages, and the reader that is of nobody: as it was
+    for k in [&manages, &all] {
+        assert!(h.page(k, "/opds").1.contains("/opds/tags") && h.page(k, "/opds/tags").1.contains("Regalosegreto"));
+        assert!(found(k, "regalosegreto") && found(k, "mercatino") && found(k, "pinocchio"));
+    }
+    let tag = regex::Regex::new(r#"href="(/opds/tags/\d+)""#).unwrap().captures(&h.page(&all, "/opds/tags").1).unwrap()[1].to_string();
+    assert!(h.page(&all, &tag).1.contains("<entry>"));
+    // who looks or lends: the book is theirs to read and to find by what it is, not by what was written beside it
+    for k in [&looks, &lends] {
+        let (s, x) = h.page(k, "/opds");
+        assert!(s == 200 && !x.contains("/opds/tags") && x.contains("/opds/authors") && x.contains("/opds/shelves"), "{x}");
+        assert_eq!((h.page(k, "/opds/tags").0, h.page(k, &tag).0), (404, 404));
+        assert!(!found(k, "regalosegreto") && !found(k, "mercatino") && found(k, "pinocchio"));
+        assert!(h.page(k, "/opds/books").1.contains("<entry>") && h.page(k, "/opds/recent").1.contains("/opds/file/"));
+    }
+}
+
+/// When something breaks inside, a reader is told that it did and no more: what broke names tables, columns and folders.
+#[test]
+fn a_fault_is_not_explained_to_who_is_not_at_the_computer() {
+    let h = house(18654);
+    let b = h.item("pinocchio.epub", Value::Null);
+    let (key, _) = h.key("KOReader");
+    // the name of a picture that is no text: the library cannot read it
+    h.app.db().execute("UPDATE libri SET copertina = x'00ff' WHERE id = ?", [b]).unwrap();
+    let (s, v) = h.raw("GET", &format!("/api/covers/{b}"), Value::Null);
+    assert!(s == 500 && v["data"]["detail"].as_str().unwrap().contains("copertina"), "who sits here is told: {v}");
+    let (s, _, body) = h.wire("GET", &format!("/opds/cover/{b}"), &basic(&key));
+    let body = String::from_utf8_lossy(&body);
+    assert!(s == 500 && !body.contains("detail") && !body.contains("copertina"), "{body}");
+    assert!(std::fs::read_to_string(h.dir.path().join("pinakes.log")).unwrap().contains("copertina"), "and the log of this computer keeps it");
 }

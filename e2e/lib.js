@@ -20,11 +20,16 @@ const test = base.extend({
   // a page that writes an error in the console fails its test
   app: async ({ page, lib }, use) => {
     const wrong = [];
-    let leaving = false; // a page left while it loads aborts its requests: not a defect
-    page.on('pageerror', e => wrong.push(e.message));
+    // a page left while it loads aborts its requests: not a defect. WebKit calls a request cut short one refused «due to access control checks», which nothing can refuse to a page asking its own address,
+    // and says it as an error of the page: at times of a request that never left, and late on a busy computer. So it is known by the address it names, not by when it comes
+    let leaving = false;
+    const own = new URL(lib.url).host, cutShort = s => /due to access control checks/.test(s) && s.includes(own);
+    page.on('pageerror', e => cutShort(e.message) || wrong.push(e.message));
     page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && !/ApiError/.test(m.text())
       // the tools of the tests put listeners of their own in the frame of a book, where nothing runs
-      && !/Blocked script execution in 'about:srcdoc'/.test(m.text()) && !(leaving && /Failed to fetch/.test(m.text())) && wrong.push(m.text()));
+      && !/Blocked script execution in 'about:srcdoc'/.test(m.text()) && !(leaving && /Failed to fetch|La biblioteca non risponde/.test(m.text())) && !cutShort(m.text()) && wrong.push(m.text()));
+    // the long pages are tried with everything open, as they were before their sections closed: the tests of what closes ask for it themselves
+    await page.addInitScript(() => { try { if (localStorage.getItem('pinakes-tutto-aperto') == null) localStorage.setItem('pinakes-tutto-aperto', '1'); } catch { /* a blank page keeps nothing */ } });
     page.open = async h => { leaving = true; await page.goto('about:blank'); leaving = false; await page.goto(lib.url + '#' + h); await expect(page.locator('main h1').first()).toBeVisible(); };
     const again = page.reload.bind(page);
     page.reload = async o => { leaving = true; const r = await again(o); leaving = false; return r; };

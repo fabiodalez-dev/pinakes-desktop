@@ -13,6 +13,8 @@ export const resume = b => {
 // a format this system does not know is not a defect of the program
 const sorry = e => toast(e.message, true);
 let stop = null;
+/** Stops what is playing, once the place it got to is saved: for when who listens is about to change. */
+export const hush = () => stop?.();
 /** Listens to the file `id` of an item, and then to those that come after it. */
 export async function listen(b, id) {
   await stop?.();

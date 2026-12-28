@@ -32,6 +32,21 @@
 - **How it goes.** The point one has reached by page, percentage or minutes, sessions written by hand or timed, how long is left at your own pace, and statistics drawn by month, week and year.
 - **What there is, in figures.** By genre, Dewey class, language, decade, author, publisher and shelf; arrivals and spending; loans; what the records lack. Every number opens the list of what it counts.
 - **To show around.** A picture of a book just finished, the card of an item as HTML or Markdown: saved or copied, never sent.
+- **One key to go anywhere.** Cmd or Ctrl with K opens a field that finds pages, items and things to do, whatever the accents and with a letter wrong. Cmd or Ctrl with Z takes back the last thing done, the last twenty are listed, and `?` shows the keys of the page you are on.
+- **What needs attention.** A bell with what is due: loans, things to give back, bookings, subscriptions, missing issues, an order that is late, a copy that failed, the reading of the day. The same as notifications of the system on macOS, Windows and Linux, if you turn them on.
+- **Copies you can trust.** Each copy the program makes is read back, and the page says when the last good one was made. A full backup can be sealed with a password in the [age](https://age-encryption.org) format, which other programs open too. [How copies work](BACKUPS.md).
+- **How full a shelf is.** Give a shelf its width and it says how much room is left, from the thickness of what stands on it; check a shelf by reading its codes, and see what is missing or out of place.
+- **Collections that fill themselves.** A collection can be a set of filters instead of a list: everything unread by an author, the records of a decade, what came this year.
+- **Highlights from Kindle and Kobo.** The file of the device becomes quotations on the right items, after you confirm each match.
+- **Search inside the books.** The words of your EPUBs and PDFs, with the passage and the page that opens there.
+- **A habit of reading.** A goal for the day in pages or minutes, the days in a row, a reminder at the hour you choose; on the overview a quotation from your diary each day, and what happened on this day in other years.
+- **Moving house.** Boxes numbered and labelled, filled by reading codes or a whole shelf at a time; each item says which box it is in, and on arrival goes back where it was or to its new place.
+- **The history of an item.** Every change field by field, with what there was before and where the new value came from; one field or a whole operation is put back with a click.
+- **Works and editions.** Two editions of the same work know of each other: adding a title says if you already have it in another edition, or read it.
+- **Follow an author or a series.** New titles found in the catalogues once a week, to look at, ignore or turn into a wish.
+- **What leaves, what is ordered, what is spent.** Sold, given, donated or lost, with to whom and for how much, kept apart from the bin; a wish that is ordered, on its way, late or arrived; a budget for the month and the year, with where the money went.
+- **A lock on the window.** A password asked when the program opens and after the minutes you choose without touching it. It keeps the other people of the house out of the window; the library file is not encrypted. A forgotten password is taken away with one command in a terminal, after a copy.
+- **Beside the clock.** An icon in the menu bar, the notification area or the system tray, off until you turn it on: a small window that says whether you already own a title and adds it if you do not, the timer of what you are reading, the notices that wait. The program can stay open behind it when its window is closed, and open at login.
 - **As you like it.** Light or dark, larger text and covers, closer lists, a colour of your own.
 - **Order.** Duplicates to merge, names written in two ways, missing covers and places, all on one page.
 - **From elsewhere.** LibraryThing, Goodreads and StoryGraph exports.

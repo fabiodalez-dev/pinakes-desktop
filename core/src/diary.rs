@@ -36,7 +36,8 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
     // what ended stays as it was: this is another time
     let again = was != state && (state == "in_lettura" || was == "da_leggere");
     let known = |c: &Connection| -> Res<bool> { Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM letture WHERE libro_id = ? AND inizio IS ? AND fine IS ?)", params![id, from, to], |r| r.get(0))?) };
-    match last.filter(|(_, open)| !again || *open) {
+    // nor is the one going on a row that has ended: put in already begun, it has no row yet
+    match last.filter(|(_, open)| *open || !(again || was == "in_lettura")) {
         Some((l, _)) => { c.execute("UPDATE main.letture SET inizio = ?, fine = ?, abbandonata = ?, voto = CASE WHEN ? THEN ? ELSE voto END WHERE id = ?", params![from, to, state == "abbandonato", voted, vote, l])?; }
         None if (from.is_some() || to.is_some()) && !known(c)? => { c.execute("INSERT INTO main.letture (libro_id, inizio, fine, abbandonata, voto, lettore_id) VALUES (?,?,?,?,?,?)", params![id, from, to, state == "abbandonato", if state == "in_lettura" { None } else { vote }, readers::id()])?; }
         None => {}
@@ -44,11 +45,20 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
     Ok(())
 }
 
-/// After the diary changed: the item shows its last reading.
-pub fn show(c: &Connection, book: i64) -> Res<()> {
+/// An item put in as already begun, of which nobody said when, is being read with nothing in the diary: the day it
+/// was put in, before which no reading that ended can be this one. Asked before the diary changes.
+pub fn unwritten(c: &Connection, book: i64) -> Res<Option<String>> {
+    Ok(c.query_row("SELECT CASE WHEN stato_lettura = 'in_lettura' AND NOT EXISTS (SELECT 1 FROM letture x WHERE x.libro_id = l.id AND x.fine IS NULL AND x.abbandonata = 0) THEN date(l.created_at, 'localtime') END FROM libri l WHERE l.id = ?", [book], |r| r.get(0))?)
+}
+
+/// After the diary changed: the item shows its last reading. `going` is what `unwritten` said before the change.
+pub fn show(c: &Connection, book: i64, going: Option<&str>) -> Res<()> {
     type Last = (Option<String>, Option<String>, bool, Option<f64>);
     let last: Option<Last> = c.query_row(&format!("SELECT inizio, fine, abbandonata, voto FROM letture WHERE libro_id = ? {LAST}"), [book], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
     match last {
+        // what ended before the item was here is another time: the reading going on goes on
+        Some((from, to, left, _)) if going.is_some_and(|d| (left || to.is_some()) && to.as_deref().or(from.as_deref()).is_some_and(|e| e < d)) => {}
+        None if going.is_some() => {}
         Some((from, to, left, vote)) => {
             let state = if left { "abbandonato" } else if to.is_some() { "letto" } else { "in_lettura" };
             let (mut cols, mut vals) = (vec!["stato_lettura", "date_started", "date_read"], vec![Sql::from(state.to_string()), from.into(), to.into()]);
@@ -82,6 +92,7 @@ pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
     let book = old.as_ref().and_then(|o| o["libro_id"].as_i64()).or(book).ok_or_else(gone)?;
     let kept = |k: &str| old.as_ref().map(|o| &o[k]);
     if catalog::get(c, book)?["is_desiderata"] == 1 { return Err(Error::new(409, "Un desiderio non ha ancora un diario di lettura.")); }
+    let going = unwritten(c, book)?;
     let when = |k: &str| if b.get(k).is_some() { date(b, k) } else { Ok(kept(k).and_then(|v| v.as_str()).map(String::from)) };
     let (from, to) = (when("inizio")?, when("fine")?);
     let left = if b.get("abbandonata").is_some() { yes(&b["abbandonata"]) } else { kept("abbandonata").is_some_and(yes) };
@@ -100,14 +111,15 @@ pub fn reading(c: &Connection, book: Option<i64>, id: Option<i64>, b: &Value) ->
         Some(i) => { c.execute("UPDATE main.letture SET inizio = ?, fine = ?, abbandonata = ?, voto = ?, nota = ? WHERE id = ?", params![from, to, left, vote, note, i])?; i }
         None => { c.execute("INSERT INTO main.letture (libro_id, inizio, fine, abbandonata, voto, nota, lettore_id) VALUES (?,?,?,?,?,?,?)", params![book, from, to, left, vote, note, readers::id()])?; c.last_insert_rowid() }
     };
-    show(c, book)?;
+    show(c, book, going.as_deref())?;
     Ok(id)
 }
 
 pub fn forget_reading(c: &Connection, id: i64) -> Res<()> {
-    let o = one(c, "letture", id)?;
+    let book = one(c, "letture", id)?["libro_id"].as_i64().unwrap_or(0);
+    let going = unwritten(c, book)?;
     c.execute("DELETE FROM main.letture WHERE id = ?", [id])?;
-    show(c, o["libro_id"].as_i64().unwrap_or(0))
+    show(c, book, going.as_deref())
 }
 
 /// Adds a note to `book`, or changes the note `id`.

@@ -101,3 +101,34 @@ test('the genre of an item is searched in its form and on its page', async ({ ap
   await expect(d).toHaveCount(0); expect(await mine()).toBeNull();
   await expect(app.getByRole('button', { name: 'Scegli un genere' })).toBeVisible();
 });
+
+test('where it fits: the places with room are offered under the choice of the place, once some place has a width', async ({ app, lib }) => {
+  const g = (await lib.api('POST', '/genres', { nome: 'Gialli con posto' })).id;
+  const b = (await lib.api('POST', '/books', { titolo: 'Da sistemare bene', numero_pagine: 300, genere_id: g })).id;
+  // no place has a width: the page is the one it was
+  await app.open('/libro/' + b);
+  await expect(place(app).locator('select')).toBeVisible();
+  await expect(app.locator('[data-dove-ci-sta]')).toHaveCount(0);
+  const wide = (await lib.api('POST', '/shelves', { nome: 'Larga', tipo: 'mensola', larghezza_cm: 60 })).id, kept = (await lib.api('POST', '/shelves', { nome: 'Dei gialli', tipo: 'mensola', larghezza_cm: 40, genere_id: g })).id;
+  const full = (await lib.api('POST', '/shelves', { nome: 'Piena', tipo: 'mensola', larghezza_cm: 3 })).id;
+  await lib.api('POST', '/books', { titolo: 'Ingombro', dimensioni: '20 x 13 x 2 cm', posizione_id: full });
+  await app.reload();
+  const fits = app.locator('[data-dove-ci-sta]');
+  await expect(fits).toContainText('Dove ci sta (circa 1,9 cm):');
+  // the one kept for its genre first; the full one is not offered
+  await expect(fits.locator('button')).toHaveText(['Dei gialli circa 40 cm liberi · riservato al suo genere', 'Larga circa 60 cm liberi']);
+  await fits.getByRole('button', { name: /Dei gialli/ }).click();
+  await expect(place(app).locator('p a')).toHaveText('Dei gialli · 1');
+  expect((await lib.api('GET', '/books/' + b)).posizione_id).toBe(kept);
+  // where it stands already is not offered again
+  await expect(fits.locator('button')).toHaveText(['Larga circa 60 cm liberi']);
+  // the same in its form; and for a new one, from what is written of it
+  await app.open(`/libro/${b}/modifica`);
+  await expect(app.locator('[data-dove-ci-sta] button')).toHaveText(['Larga circa 60 cm liberi']);
+  await app.locator('[data-dove-ci-sta] button').click();
+  await expect(app.getByLabel('Posizione', { exact: true })).toHaveValue(String(wide));
+  await app.open('/nuovo');
+  await expect(app.locator('[data-dove-ci-sta]')).toContainText('Dove ci sta (circa 2,5 cm):');
+  await app.getByLabel('Pagine').fill('900'); await app.getByLabel('Pagine').blur();
+  await expect(app.locator('[data-dove-ci-sta]')).toContainText('Dove ci sta (circa 5,5 cm):');
+});

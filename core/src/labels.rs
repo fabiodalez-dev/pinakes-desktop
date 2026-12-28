@@ -19,7 +19,7 @@ pub const SHAPES: [Shape; 12] = [
     ("a4-4x10", 52.5, 29.7, Some((4, 10, 0.0, 0.0, 0.0))), ("a4-5x13", 38.1, 21.2, Some((5, 13, 4.7, 10.7, 2.5))), ("a4-4x12", 45.7, 21.2, Some((4, 12, 9.85, 21.3, 2.5))),
 ];
 
-enum Block { Text(String, bool), Bars(Vec<u8>), Qr(qrcodegen::QrCode) }
+enum Block { Text(String, bool), Large(String), Bars(Vec<u8>), Qr(qrcodegen::QrCode) }
 /// What a label says, each line with its share of the height.
 type Label = Vec<(Block, f32)>;
 
@@ -144,8 +144,8 @@ impl Fonts {
         out
     }
     /// The largest size at which the text stays in its box.
-    fn fit(&self, t: &str, bold: bool, w: f32, h: f32) -> (f32, Vec<String>) {
-        let mut size = (h * 0.8).min(28.0);
+    fn fit(&self, t: &str, bold: bool, w: f32, h: f32, most: f32) -> (f32, Vec<String>) {
+        let mut size = (h * 0.8).min(most);
         loop {
             let l = self.wrap(t, bold, size, w);
             let whole = t.split(|c: char| c.is_whitespace() || scripts::chinese(c)).all(|x| self.width(x, bold, size) <= w);
@@ -195,8 +195,10 @@ fn lines(s: &mut Surface, f: &Fonts, l: &[&(Block, f32)], x: f32, mut y: f32, w:
     for (b, weight) in l {
         let bh = free * weight / total;
         match b {
-            Block::Text(t, bold) => {
-                let (size, lines) = f.fit(t, *bold, w, bh);
+            Block::Text(t, _) | Block::Large(t) => {
+                // the number of a box is read from the other side of a room: as tall as its share of the label lets it be
+                let (bold, most) = match b { Block::Text(_, bold) => (bold, 28.0), _ => (&true, bh) };
+                let (size, lines) = f.fit(t, *bold, w, bh, most);
                 let step = size * 1.18;
                 let max = ((bh / step).floor() as usize).max(1);
                 let mut top = y + (bh - step * lines.len().min(max) as f32) / 2.0 + size * 0.93;
@@ -226,7 +228,7 @@ fn lines(s: &mut Surface, f: &Fonts, l: &[&(Block, f32)], x: f32, mut y: f32, w:
 
 pub fn pdf(app: &App, r: &Req) -> Res<Reply> {
     // asked before the library is held: the settings of the network are in it
-    let link = if r.q("codice") == "qr" { Some(crate::home::link(app)) } else { None };
+    let link = if r.q("codice") == "qr" || r.q("cosa") == "scatole" { Some(crate::home::link(app)) } else { None };
     let qr = link.as_deref();
     let c = app.db();
     let bad = |k: &str| Error::new(422, "Valore non valido.").with(json!({ "field": k }));
@@ -247,6 +249,14 @@ pub fn pdf(app: &App, r: &Req) -> Res<Reply> {
         all.iter().filter(|p| wanted(p)).map(|p| {
             let mut l = shelf(p);
             if !r.q("codice").is_empty() { mark(&mut l, crate::desk::place_code(p["id"].as_i64().unwrap_or(0)), qr)?; }
+            Ok(l)
+        }).collect::<Res<_>>()?
+    } else if r.q("cosa") == "scatole" {
+        // the boxes of a move: always with the square, which is how the place that a box is gets read
+        crate::moving::stickers(&c, r.q("trasloco").parse().unwrap_or(0), &r.q("ids").split(',').filter_map(|i| i.parse().ok()).collect::<Vec<i64>>())?.into_iter().map(|(number, words, code)| {
+            let mut l: Label = words.into_iter().filter(|x| !x.0.is_empty()).map(|(t, b, w)| (Block::Text(t, b), w)).collect();
+            l.insert(l.len().min(1), (Block::Large(number.to_string()), 3.0));
+            mark(&mut l, code, qr)?;
             Ok(l)
         }).collect::<Res<_>>()?
     } else if r.q("cosa") == "tessere" {

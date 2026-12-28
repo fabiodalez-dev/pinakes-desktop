@@ -33,7 +33,7 @@ export async function ownRows(b) {
   return (await get('/fields')).items.filter(f => f.id in b.campi).map(f => [f.nome, f.tipo === 'testo' ? h`<span class="testo">${b.campi[f.id]}</span>` : said(f, b.campi[f.id])]);
 }
 /** The fields in the form of an item; which ones are seen depends on its kind. */
-export const ownInputs = (own, b) => own.length ? h`<fieldset id="campi"><legend>${t('I miei campi')}</legend><div class="griglia">${own.map(f => {
+export const ownInputs = (own, b) => own.length ? h`<fieldset id="campi"><legend>${t('Campi personali')}</legend><div class="griglia">${own.map(f => {
   const v = b.campi?.[f.id], name = 'campo_' + f.id;
   if (f.tipo === 'si_no') return field(name, f.nome, v, { options: yesNo(t('Non detto')) });
   // a choice that is no longer in the list stays on the item that has it

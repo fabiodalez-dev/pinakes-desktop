@@ -359,6 +359,24 @@ fn the_overview_counts_by_kind_and_every_choice_leads_somewhere() {
 }
 
 #[test]
+fn the_figures_of_the_first_page_are_what_their_links_find() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Uno", "stato_lettura": "letto", "copie_totali": 2 }));
+    l.book(json!({ "titolo": "Due", "stato_lettura": "letto", "tipo_media": "disco" }));
+    l.book(json!({ "titolo": "Tre" }));
+    for who in ["Anna", "Bruno"] { l.post("/api/loans", json!({ "libro_id": a, "persona": who })); }
+    // read and to read stand in the place of the state chosen: each is counted under the other choices, as its link finds it
+    for chosen in ["", "&stato=da_leggere", "&stato=letto&media=libro", "&stato=in_lettura&prestati=1"] {
+        let t = l.get(&format!("/api/overview?{}", chosen.trim_start_matches('&')))["totali"].clone();
+        let rest: String = chosen.split('&').filter(|p| !p.is_empty() && !p.starts_with("stato=")).map(|p| format!("&{p}")).collect();
+        for (k, s) in [("letti", "letto"), ("da_leggere", "da_leggere")] { assert_eq!(t[k], l.get(&format!("/api/books?desiderata=0{rest}&stato={s}"))["total"], "{chosen} {k}"); }
+        assert_eq!(t["prestati"], l.get(&format!("/api/books?desiderata=0{chosen}&prestati=1"))["total"], "{chosen}");
+    }
+    // out with two people it is one title and two loans: the page of the loans has the number of the loans
+    assert_eq!((l.get("/api/overview")["totali"]["prestati"].clone(), l.get("/api/stats")["prestati"].clone(), l.get("/api/loans?stato=aperti")["items"].as_array().unwrap().len()), (json!(1), json!(2), 2));
+}
+
+#[test]
 fn a_long_filter_gives_its_choices_with_their_figures() {
     let l = lib();
     let g = |n: &str, p: Value| l.post("/api/genres", json!({ "nome": n, "parent_id": p }))["id"].clone();

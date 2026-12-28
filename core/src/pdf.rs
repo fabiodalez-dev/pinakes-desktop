@@ -79,9 +79,11 @@ fn letters(pdf: &Pdf, n: usize) -> Words {
 }
 pub fn words(b: &Bytes, n: usize) -> Res<Words> { Ok(letters(&open(b)?, n)) }
 /// The words of all the pages, one after the other, until `see` says that it is enough.
-pub fn each(b: &Bytes, mut see: impl FnMut(usize, Words) -> bool) -> Res<()> {
+pub fn each(b: &Bytes, see: impl FnMut(usize, Words) -> bool) -> Res<()> { each_from(b, 0, see) }
+/// The same from the page `first` on, for who reads a long file in more than one sitting.
+pub fn each_from(b: &Bytes, first: usize, mut see: impl FnMut(usize, Words) -> bool) -> Res<()> {
     let pdf = open(b)?;
-    for n in 0..pdf.pages().len() { if !see(n, letters(&pdf, n)) { break; } }
+    for n in first..pdf.pages().len() { if !see(n, letters(&pdf, n)) { break; } }
     Ok(())
 }
 

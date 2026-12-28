@@ -1,7 +1,8 @@
-//! Collections: the ones made by hand, in the order one likes, and the series with what stands inside them.
-use crate::{catalog::{self, rows}, text, Error, Res};
-use rusqlite::{params, types::Value as Sql, Connection, OptionalExtension};
+//! Collections: the ones made by hand, in the order one likes, the dynamic ones that hold what answers their rules, and the series with what stands inside them.
+use crate::{catalog::{self, rows}, text, Error, Req, Res};
+use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
 
 fn missing() -> Error { Error::new(404, "Elemento non trovato.") }
 fn name(b: &Value) -> Res<Option<String>> {
@@ -17,14 +18,149 @@ fn faces(c: &Connection, from: &str, id: i64) -> Res<Value> {
     Ok(json!(rows(c, &format!("SELECT l.id, l.titolo, l.tipo_media, l.copertina FROM ({from}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL ORDER BY l.copertina IS NULL, j.at, l.id LIMIT 4"), &[Sql::Integer(id)])?))
 }
 
-pub fn list(c: &Connection) -> Res<Value> {
-    let mut v = rows(c, "SELECT r.id, r.nome, r.nota, (SELECT count(*) FROM raccolte_libri j JOIN libri l ON l.id = j.libro_id WHERE j.raccolta_id = r.id AND l.deleted_at IS NULL) AS libri FROM raccolte r ORDER BY r.ordine, r.id", &[])?;
-    for x in &mut v { x["facce"] = faces(c, "SELECT libro_id, ordine AS at FROM raccolte_libri WHERE raccolta_id = ?", x["id"].as_i64().unwrap_or(0))?; }
+// ---- dynamic collections -----------------------------------------------------
+
+/// What a rule may ask: the filters of the list of items, its words and its order. Not one page of it, nor whose eyes read it.
+const RULES: [&str; 29] = ["q", "stato", "genere", "media", "lingua", "posizione", "posto", "collana", "raccolta", "tag", "autore", "editore", "voto", "anno_da", "anno_a", "dewey", "ore", "preferiti", "disponibili", "prestati", "senza_copertina", "senza_posizione", "da_ricontrollare", "entrati_da", "entrati_a", "con_prezzo", "desiderata", "sort", "dir"];
+/// The filters that are either asked or not.
+const FLAGS: [&str; 7] = ["preferiti", "disponibili", "prestati", "senza_copertina", "senza_posizione", "da_ricontrollare", "con_prezzo"];
+/// The orders of the list of items a dynamic collection can stand in: not the one made by hand.
+const ORDERS: [&str; 9] = ["titolo", "autore", "anno", "voto", "imdb", "letto", "collana", "posizione", "primi"];
+/// What a rule names by its number, and where that is kept: once it is gone from there the rule finds nothing.
+const NAMED: [(&str, &str); 8] = [("autore", "autori"), ("editore", "editori"), ("collana", "collane"), ("posizione", "posizioni"), ("posto", "posizioni"), ("raccolta", "raccolte"), ("tag", "tag"), ("genere", "generi")];
+/// What the list of items does not let who only looks ask for.
+fn kept(k: &str) -> bool { k == "tag" || k == "con_prezzo" || k.starts_with("campo_") }
+fn read(rule: &str) -> Vec<(String, String)> {
+    url::form_urlencoded::parse(rule.trim_start_matches('?').as_bytes()).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).filter(|x| !x.1.is_empty()).collect()
+}
+fn request(q: impl IntoIterator<Item = (String, String)>) -> Req { Req { method: String::new(), path: String::new(), query: q.into_iter().collect(), body: vec![] } }
+/// The items of one collection, as the list of items is asked for them.
+fn of(id: i64, public: bool) -> Req { request([("raccolta".to_string(), id.to_string())].into_iter().chain(public.then(|| ("pubblici".to_string(), "1".to_string())))) }
+fn count(c: &Connection, r: &Req) -> Res<i64> {
+    let (w, p) = catalog::filter(c, r)?;
+    Ok(c.query_row(&format!("SELECT count(*) FROM libri l {w}"), params_from_iter(&p), |x| x.get(0))?)
+}
+/// The rules as they are kept: only what the list of items understands, with values it accepts, always written the same way.
+fn rules(c: &Connection, me: Option<i64>, raw: &str) -> Res<String> {
+    let wrong = |m: &str, k: &str| Error::new(422, m).with(json!({ "field": "regole", "filtro": k }));
+    let q: BTreeMap<String, String> = read(raw).into_iter().collect();
+    for (k, v) in &q {
+        let gap = crate::figures::GAPS.iter().any(|g| g.0 == k);
+        if !(gap || RULES.contains(&k.as_str()) || re!(r"\Acampo_\d{1,18}(_da|_a)?\z").is_match(k)) { return Err(wrong("Filtro non riconosciuto.", k)); }
+        let good = match k.as_str() {
+            "sort" => ORDERS.contains(&v.as_str()) || re!(r"\Acampo_\d{1,18}\z").is_match(v),
+            "dir" => v == "desc" || v == "asc",
+            "desiderata" => ["0", "1", "casa"].contains(&v.as_str()),
+            // one that asks another one, which may ask the first
+            "raccolta" => v.parse::<i64>().is_ok_and(|i| Some(i) != me) && !dynamic(c)?.iter().any(|x| x.0.to_string() == *v),
+            k => v == "1" || !(gap || FLAGS.contains(&k)),
+        };
+        if !good { return Err(wrong(if k == "raccolta" { "Una raccolta dinamica non può dipendere da un’altra raccolta dinamica." } else { "Valore non valido." }, k)); }
+    }
+    if q.keys().all(|k| ["sort", "dir", "desiderata"].contains(&k.as_str())) { return Err(wrong("Scegli almeno un filtro o una ricerca.", "")); }
+    // the list of items says whether it understands each value
+    catalog::filter(c, &request(q.clone()))?;
+    Ok(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&q).finish())
+}
+/// The dynamic collections: number, name and rules.
+pub fn dynamic(c: &Connection) -> Res<Vec<(i64, String, String)>> {
+    Ok(c.prepare_cached("SELECT id, nome, regole FROM raccolte WHERE regole IS NOT NULL ORDER BY ordine, id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?)
+}
+/// The rules of the dynamic collection a request asks for, as a request of their own with the eyes of who asks. Nothing for a list by hand.
+pub(crate) fn asked(c: &Connection, r: &Req) -> Res<Option<Req>> {
+    let Ok(id) = r.q("raccolta").parse::<i64>() else { return Ok(None) };
+    let rule = c.prepare_cached("SELECT regole FROM raccolte WHERE id = ?")?.query_row([id], |x| x.get::<_, Option<String>>(0)).optional()?.flatten();
+    Ok(rule.map(|rule| {
+        let mut q = read(&rule);
+        // for who only looks the list leaves some filters out, and a rule without one of its filters would hold more than
+        // it should: for them such a collection is empty
+        if (r.q("pubblici") == "1" || r.q("riservati") == "0") && q.iter().any(|x| kept(&x.0)) { q.push(("ids".into(), String::new())); }
+        q.extend(["pubblici", "riservati"].into_iter().filter(|k| !r.q(k).is_empty()).map(|k| (k.to_string(), r.q(k).to_string())));
+        request(q)
+    }))
+}
+/// The dynamic collections that hold something of what these filters find, each with how many.
+pub(crate) fn counted(c: &Connection, q: &HashMap<String, String>) -> Res<Vec<Value>> {
+    let mut v = vec![];
+    for (id, nome, _) in dynamic(c)? {
+        let mut q = q.clone();
+        q.insert("raccolta".into(), id.to_string());
+        let n = count(c, &request(q))?;
+        if n > 0 { v.push(json!({ "id": id, "nome": nome, "n": n })); }
+    }
+    Ok(v)
+}
+/// Who is in a collection now, whichever kind it is: for what is written for other programs, which know no rules.
+pub fn members(c: &Connection, id: i64) -> Res<Vec<i64>> { catalog::ids(c, &of(id, false)) }
+/// The collections an item is in: put there by hand, or because it answers the rules of a dynamic one.
+pub fn holding(c: &Connection, book: i64) -> Res<Vec<Value>> {
+    let mut v = vec![];
+    for x in rows(c, "SELECT r.id, r.nome, r.regole IS NOT NULL AS dinamica, EXISTS (SELECT 1 FROM raccolte_libri j WHERE j.raccolta_id = r.id AND j.libro_id = ?1) AS dentro FROM raccolte r ORDER BY r.ordine, in_ordine(r.nome)", &[Sql::Integer(book)])? {
+        if x["dinamica"] == 0 {
+            if x["dentro"] == 1 { v.push(json!({ "id": x["id"], "nome": x["nome"] })); }
+            continue;
+        }
+        let (w, mut p) = catalog::filter(c, &of(x["id"].as_i64().unwrap_or(0), false))?;
+        p.push(Sql::Integer(book));
+        if c.query_row(&format!("SELECT EXISTS (SELECT 1 FROM libri l {w} AND l.id = ?)"), params_from_iter(&p), |r| r.get(0))? { v.push(json!({ "id": x["id"], "nome": x["nome"], "dinamica": true })); }
+    }
+    Ok(v)
+}
+/// By hand only what is a list by hand.
+fn by_hand(c: &Connection, id: i64) -> Res<()> {
+    if get(c, id)?["dinamica"] == true { return Err(Error::new(409, "Questa raccolta è dinamica: i libri li scelgono le regole.")); }
+    Ok(())
+}
+/// A dynamic collection becomes a list by hand of who is in it now, in the order it shows them. Says how many they are.
+pub fn fix(c: &Connection, id: i64) -> Res<usize> {
+    if get(c, id)?["dinamica"] != true { return Err(Error::new(409, "Questa raccolta è già un elenco fatto a mano.")); }
+    let mut r = of(id, false);
+    r.query.insert("sort".into(), "raccolta".into());
+    let now: Vec<i64> = catalog::list(c, &r, true)?["items"].as_array().into_iter().flatten().filter_map(|b| b["id"].as_i64()).collect();
+    c.execute("UPDATE main.raccolte SET regole = NULL WHERE id = ?", [id])?;
+    c.execute("DELETE FROM main.raccolte_libri WHERE raccolta_id = ?", [id])?;
+    for (n, b) in now.iter().enumerate() { c.execute("INSERT INTO main.raccolte_libri (raccolta_id, libro_id, ordine) VALUES (?, ?, ?)", params![id, b, n as i64 + 1])?; }
+    Ok(now.len())
+}
+
+/// `public`: counted for who only looks.
+pub fn list(c: &Connection, public: bool) -> Res<Value> {
+    // the rules come last, so that the columns before them stay where they were
+    let mut v = rows(c, "SELECT r.id, r.nome, r.nota, (SELECT count(*) FROM raccolte_libri j JOIN libri l ON l.id = j.libro_id WHERE j.raccolta_id = r.id AND l.deleted_at IS NULL) AS libri, r.regole FROM raccolte r ORDER BY r.ordine, r.id", &[])?;
+    for x in &mut v {
+        let id = x["id"].as_i64().unwrap_or(0);
+        match x.as_object_mut().and_then(|o| o.remove("regole")).and_then(|r| r.as_str().map(String::from)) {
+            None => x["facce"] = faces(c, "SELECT libro_id, ordine AS at FROM raccolte_libri WHERE raccolta_id = ?", id)?,
+            // a dynamic one is counted and shown by asking the list of items what its rules find: the number is what opening it shows
+            Some(rule) => {
+                let mut r = of(id, public);
+                r.query.extend([("sort".to_string(), "raccolta".to_string()), ("per".to_string(), "4".to_string())]);
+                let found = catalog::list(c, &r, false)?;
+                x["libri"] = found["total"].clone();
+                x["facce"] = found["items"].as_array().into_iter().flatten().map(|b| json!({ "id": b["id"], "titolo": b["titolo"], "tipo_media": b["tipo_media"], "copertina": b["copertina"] })).collect();
+                x["dinamica"] = json!(true);
+                x["regole"] = json!(rule);
+            }
+        }
+    }
     Ok(json!({ "items": v }))
 }
 pub fn get(c: &Connection, id: i64) -> Res<Value> {
-    let mut v = rows(c, "SELECT id, nome, nota FROM raccolte WHERE id = ?", &[Sql::Integer(id)])?.pop().ok_or_else(missing)?;
+    let mut v = rows(c, "SELECT id, nome, nota, regole FROM raccolte WHERE id = ?", &[Sql::Integer(id)])?.pop().ok_or_else(missing)?;
+    let rule = v.as_object_mut().and_then(|o| o.remove("regole")).and_then(|r| r.as_str().map(String::from));
     v["note"] = Value::Object(c.prepare("SELECT libro_id, nota FROM raccolte_libri WHERE raccolta_id = ? AND nota IS NOT NULL")?.query_map([id], |r| Ok((r.get::<_, i64>(0)?.to_string(), json!(r.get::<_, String>(1)?))))?.collect::<Result<_, _>>()?);
+    if let Some(rule) = rule {
+        // a publisher, a place or a field of one's own that a rule names may be gone: it is said, so that the rule can be put right
+        let mut gone = vec![];
+        for (k, n) in read(&rule) {
+            let table = NAMED.iter().find(|x| x.0 == k).map(|x| x.1).or(re!(r"\Acampo_\d").is_match(&k).then_some("campi"));
+            let n = if table == Some("campi") { re!(r"\d+").find(&k).map_or("", |m| m.as_str()).to_string() } else { n };
+            if let Some(t) = table { if !c.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {t} WHERE id = CAST(? AS INTEGER))"), [&n], |r| r.get::<_, bool>(0))? { gone.push(k); } }
+        }
+        v["dinamica"] = json!(true);
+        v["regole"] = json!(rule);
+        v["rotte"] = json!(gone);
+    }
     Ok(v)
 }
 pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
@@ -36,11 +172,17 @@ pub fn save(c: &Connection, id: Option<i64>, b: &Value) -> Res<i64> {
             return Err(Error::new(409, "Esiste già un elemento con questo nome.").with(json!({ "field": "nome" })));
         }
     }
+    let rule = b.get("regole").map(|r| rules(c, id, r.as_str().unwrap_or(""))).transpose()?;
     let id = match id {
-        Some(i) => { get(c, i)?; if let Some(n) = n { c.execute("UPDATE main.raccolte SET nome = ? WHERE id = ?", params![n, i])?; } i }
+        Some(i) => {
+            // a list by hand has items of its own, which rules would leave with nowhere to be
+            if rule.is_some() && get(c, i)?["dinamica"] != true { return Err(Error::new(409, "Questa raccolta è un elenco fatto a mano: non ha regole.")); }
+            get(c, i)?; if let Some(n) = n { c.execute("UPDATE main.raccolte SET nome = ? WHERE id = ?", params![n, i])?; } i
+        }
         None => { c.execute("INSERT INTO main.raccolte (nome, ordine) VALUES (?, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte))", [n])?; c.last_insert_rowid() }
     };
     if let Some(t) = b.get("nota") { c.execute("UPDATE main.raccolte SET nota = ? WHERE id = ?", params![t.as_str().map(text::trim).filter(|t| !t.is_empty()), id])?; }
+    if let Some(rule) = rule { c.execute("UPDATE main.raccolte SET regole = ? WHERE id = ?", params![rule, id])?; }
     Ok(id)
 }
 pub fn delete(c: &Connection, id: i64) -> Res<()> {
@@ -53,18 +195,19 @@ pub fn order(c: &Connection, ids: &[i64]) -> Res<()> {
 }
 /// Puts items at the end; the ones already there stay where they are. Says how many are new.
 pub fn put(c: &Connection, id: i64, books: &[i64]) -> Res<usize> {
-    get(c, id)?;
+    by_hand(c, id)?;
     let mut n = 0;
     for b in books { n += c.execute("INSERT OR IGNORE INTO main.raccolte_libri (raccolta_id, libro_id, ordine) SELECT ?1, id, (SELECT coalesce(max(ordine), 0) + 1 FROM raccolte_libri WHERE raccolta_id = ?1) FROM libri WHERE id = ?2 AND deleted_at IS NULL", [id, *b])?; }
     Ok(n)
 }
 pub fn take(c: &Connection, id: i64, books: &[i64]) -> Res<()> {
-    get(c, id)?;
+    by_hand(c, id)?;
     for b in books { c.execute("DELETE FROM main.raccolte_libri WHERE raccolta_id = ? AND libro_id = ?", [id, *b])?; }
     Ok(())
 }
 /// The order of the items: the ones not named follow as they were.
 pub fn arrange(c: &Connection, id: i64, ids: &[i64]) -> Res<()> {
+    by_hand(c, id)?;
     let here: Vec<i64> = c.prepare("SELECT libro_id FROM raccolte_libri WHERE raccolta_id = ? ORDER BY ordine, libro_id")?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let mut all: Vec<i64> = vec![];
     for i in ids.iter().filter(|i| here.contains(i)).chain(&here) { if !all.contains(i) { all.push(*i) } }
@@ -72,6 +215,7 @@ pub fn arrange(c: &Connection, id: i64, ids: &[i64]) -> Res<()> {
     Ok(())
 }
 pub fn note(c: &Connection, id: i64, book: i64, b: &Value) -> Res<()> {
+    by_hand(c, id)?;
     let t = b["nota"].as_str().map(text::trim).filter(|t| !t.is_empty());
     if c.execute("UPDATE main.raccolte_libri SET nota = ? WHERE raccolta_id = ? AND libro_id = ?", params![t, id, book])? == 0 { return Err(missing()); }
     Ok(())
@@ -89,11 +233,8 @@ pub fn of_book(c: &Connection, book: i64, ids: &[i64]) -> Res<()> {
 // ---- series ----------------------------------------------------------------
 
 const MEMBERS: &str = "SELECT id AS libro_id, collana_id, numero_serie FROM libri WHERE collana_id IS NOT NULL UNION ALL SELECT libro_id, collana_id, numero_serie FROM libri_collane";
-fn inside(c: &Connection, id: i64) -> Res<(i64, Value)> {
-    let all = format!("SELECT m.libro_id, min(CAST(m.numero_serie AS REAL)) AS at FROM ({MEMBERS}) m WHERE m.collana_id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT g.id FROM collane g JOIN t ON g.parent_id = t.id) SELECT id FROM t) GROUP BY 1");
-    let n = c.query_row(&format!("SELECT count(*) FROM ({all}) j JOIN libri l ON l.id = j.libro_id WHERE l.deleted_at IS NULL"), [id], |r| r.get(0))?;
-    Ok((n, faces(c, &all, id)?))
-}
+/// The volumes of a series as they stand on the shelf: the numbered ones, then the ones with a word, then the others.
+const IN_ORDER: &str = "CASE WHEN m.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(m.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(m.numero_serie AS REAL), m.numero_serie, l.ordine_titolo, l.id";
 /// The series that stand by themselves (`top` = None) or inside another one.
 pub fn series(c: &Connection, top: Option<i64>) -> Res<Vec<Value>> {
     chosen(c, "s.parent_id IS ?", &[top.map_or(Sql::Null, Sql::Integer)])
@@ -101,13 +242,33 @@ pub fn series(c: &Connection, top: Option<i64>) -> Res<Vec<Value>> {
 /// All of them, the ones inside others too.
 pub fn every_series(c: &Connection) -> Res<Vec<Value>> { chosen(c, "1", &[]) }
 fn chosen(c: &Connection, w: &str, p: &[Sql]) -> Res<Vec<Value>> {
+    use std::collections::{BTreeSet, HashMap};
     let mut v = rows(c, &format!("SELECT s.id, s.nome, s.descrizione, s.tipo, s.volumi, s.indice_volumi, s.indice_online, s.ordine, s.gruppo, s.ciclo, s.ordine_ciclo, s.conclusa, s.parent_id, (SELECT nome FROM collane g WHERE g.id = s.parent_id) AS sopra_nome, (SELECT count(*) FROM collane g WHERE g.parent_id = s.id) AS dentro FROM collane s WHERE {w} ORDER BY s.ordine, in_ordine(s.nome)"), p)?;
-    for x in &mut v {
+    // each with the ones inside it; then the volumes of them all are read once, not series by series
+    let mut under: HashMap<i64, Vec<i64>> = HashMap::new();
+    for x in rows(c, "SELECT id, parent_id FROM collane WHERE parent_id IS NOT NULL", &[])? { under.entry(x["parent_id"].as_i64().unwrap_or(0)).or_default().push(x["id"].as_i64().unwrap_or(0)); }
+    let trees: Vec<BTreeSet<i64>> = v.iter().map(|x| {
+        let (mut all, mut left) = (BTreeSet::new(), vec![x["id"].as_i64().unwrap_or(0)]);
+        while let Some(i) = left.pop() { if all.insert(i) { left.extend(under.get(&i).into_iter().flatten()); } }
+        all
+    }).collect();
+    let wanted = trees.iter().flatten().map(i64::to_string).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(",");
+    let mut of: HashMap<i64, Vec<Value>> = HashMap::new();
+    for x in rows(c, &format!("SELECT m.collana_id AS di, m.libro_id AS id, m.numero_serie, l.is_desiderata, l.stato_lettura, l.titolo, l.tipo_media, l.copertina, CAST(m.numero_serie AS REAL) AS at FROM ({MEMBERS}) m JOIN libri l ON l.id = m.libro_id WHERE m.collana_id IN ({wanted}) AND l.deleted_at IS NULL ORDER BY {IN_ORDER}"), &[])? { of.entry(x["di"].as_i64().unwrap_or(0)).or_default().push(x); }
+    for (x, tree) in v.iter_mut().zip(&trees) {
         let id = x["id"].as_i64().unwrap_or(0);
-        let (n, f) = inside(c, id)?;
-        x["libri"] = json!(n);
-        x["facce"] = f;
-        let mut v=volumes(c,id)?;
+        // an item counts once, at the lowest number it has in here: the ones with a cover first
+        let mut inside: HashMap<i64, (Option<f64>, &Value)> = HashMap::new();
+        for b in tree.iter().filter_map(|i| of.get(i)).flatten() {
+            let at = b["at"].as_f64();
+            let e = inside.entry(b["id"].as_i64().unwrap_or(0)).or_insert((at, b));
+            if at.is_some_and(|a| e.0.is_none_or(|o| a < o)) { e.0 = at; }
+        }
+        let mut faces: Vec<(bool, Option<f64>, i64, &Value)> = inside.into_iter().map(|(i, (at, b))| (b["copertina"].is_null(), at, i, b)).collect();
+        faces.sort_by(|a, b| (a.0, a.1, a.2).partial_cmp(&(b.0, b.1, b.2)).unwrap_or(std::cmp::Ordering::Equal));
+        x["libri"] = json!(faces.len());
+        x["facce"] = json!(faces.iter().take(4).map(|(.., b)| json!({ "id": b["id"], "titolo": b["titolo"], "tipo_media": b["tipo_media"], "copertina": b["copertina"] })).collect::<Vec<_>>());
+        let mut v: Vec<Value> = of.get(&id).into_iter().flatten().map(|b| json!({ "id": b["id"], "numero_serie": b["numero_serie"], "is_desiderata": b["is_desiderata"], "stato_lettura": b["stato_lettura"], "titolo": b["titolo"], "tipo_media": b["tipo_media"] })).collect();
         crate::series_index::infer(x,&mut v)?;
         progress(x, &v)?;
         if let Some(x)=x.as_object_mut() { x.remove("indice_online"); }
@@ -173,7 +334,7 @@ pub(crate) fn said(s: &str) -> Vec<i64> {
 /// The volumes of a series in their order, and the numbers nobody has at home.
 pub(crate) fn volumes(c: &Connection, id: i64) -> Res<Vec<Value>> {
     let v = rows(c, &format!("SELECT m.libro_id AS id, m.numero_serie, l.is_desiderata, l.stato_lettura, l.titolo, l.tipo_media FROM ({MEMBERS}) m JOIN libri l ON l.id = m.libro_id WHERE m.collana_id = ? AND l.deleted_at IS NULL \
-        ORDER BY CASE WHEN m.numero_serie GLOB '[0-9]*' THEN 0 WHEN coalesce(m.numero_serie, '') <> '' THEN 1 ELSE 2 END, CAST(m.numero_serie AS REAL), m.numero_serie, l.ordine_titolo, l.id"), &[Sql::Integer(id)])?;
+        ORDER BY {IN_ORDER}"), &[Sql::Integer(id)])?;
     Ok(v)
 }
 /// One series: where it stands, what stands in it, its volumes in order and the numbers that are missing.

@@ -129,6 +129,29 @@ fn a_copy_keeps_the_covers_it_names() {
 }
 
 #[test]
+fn a_cover_taken_away_comes_back_while_its_file_is_there() {
+    let l = lib();
+    let (id, other) = (l.book(json!({ "titolo": "Uno" })), l.book(json!({ "titolo": "Due" })));
+    let name = l.send(&format!("/api/books/{id}/cover"), PNG).1["copertina"].as_str().unwrap().to_string();
+    let file = l.1.join("copertine").join(&name);
+    let back = |of: i64, n: &str| l.call("POST", &format!("/api/books/{of}/cover/restore"), json!({ "copertina": n })).0;
+    // an old picture, as most are when they are taken away: kept on request, the sweep gives it one more hour
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+    assert!(l.del(&format!("/api/books/{id}/cover?tieni=1"))["copertina"].is_null() && file.exists(), "the book has no cover, the file waits");
+    l.send("/api/import?esegui=1", b"titolo\nTre\n");
+    assert!(file.exists(), "a copy made in the meantime does not sweep it away");
+    // only its own book takes it back, and only a file of the covers that is there
+    assert_eq!([back(other, &name), back(id, "../pinakes.db"), back(id, &format!("{id}-1.png"))], [409; 3]);
+    assert!(l.get(&format!("/api/books/{other}"))["copertina"].is_null());
+    assert_eq!(l.post(&format!("/api/books/{id}/cover/restore"), json!({ "copertina": name }))["copertina"], name);
+    assert_eq!(l.file(&format!("/api/covers/{id}")), PNG);
+    assert_eq!(back(id, &name), 409, "there is one already");
+    // taken away without asking to keep it, the file goes at once and nothing brings it back
+    l.del(&format!("/api/books/{id}/cover"));
+    assert!(!file.exists() && back(id, &name) == 409 && l.get(&format!("/api/books/{id}"))["copertina"].is_null());
+}
+
+#[test]
 fn a_restore_unpacks_no_more_than_the_library_needs() {
     use std::io::{Cursor, Write};
     let l = lib();
@@ -301,4 +324,65 @@ fn what_the_catalogues_answer_can_be_recorded() {
     let files: Vec<_> = std::fs::read_dir(&d.0).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(files, ["example.org_a_q_1"]);
     assert_eq!(Recorded(d.0.clone()).get("https://example.org/a?q=1", None).unwrap().bytes, b"{}");
+}
+
+/// A library with no item in it can hold people, shelves and what friends lent: that is copied too before it changes.
+#[test]
+fn a_library_without_items_is_copied_too() {
+    let l = lib();
+    assert_eq!(copies::make(&l.0, &l.0.db(), "prova").unwrap(), None, "the settings, the kinds and the genres are what every library begins with");
+    for (path, b) in [("/api/people", json!({ "nome": "Anna" })), ("/api/shelves", json!({ "scaffale": "A" })), ("/api/borrowed", json!({ "titolo": "Suo", "persona": "Ugo" })), ("/api/tags", json!({ "nome": "da rileggere" }))] {
+        let l = lib();
+        l.post(path, b);
+        assert!(copies::make(&l.0, &l.0.db(), "prova").unwrap().is_some(), "{path}");
+    }
+    // the copy of the day, and what it gives back
+    let l = lib();
+    l.post("/api/people", json!({ "nome": "Anna" }));
+    let l = again(l);
+    l.post("/api/people", json!({ "nome": "Bruno" }));
+    let c = copies_of(&l);
+    assert_eq!((c.len(), c[0].0.as_str(), c[0].2), (1, "giornaliera", 0), "{c:?}");
+    l.post("/api/copies/restore", json!({ "nome": c[0].1 }));
+    assert_eq!(l.get("/api/people")["items"].as_array().unwrap().iter().map(|p| p["nome"].as_str().unwrap()).collect::<Vec<_>>(), ["Anna"]);
+    assert!(reasons(&l).contains(&"ripristino".to_string()), "and the way back from there");
+}
+
+/// The library of a file takes the place of this one in one step, with the keys of this computer already in it:
+/// a restore cut short just after that step must not leave the keys, or the address, the file came with.
+#[test]
+fn a_restore_cut_short_leaves_the_keys_of_this_computer() {
+    use std::io::{Cursor, Write};
+    let other = lib();
+    other.book(json!({ "titolo": "Di un altro" }));
+    let f = other.1.join("prova.db");
+    copies::clean(&other.0.db(), &f).unwrap();
+    // prepared by somebody else: it says where what is looked up here should be asked, and with which key
+    rusqlite::Connection::open(&f).unwrap().execute_batch("INSERT INTO impostazioni (chiave, valore) VALUES ('custom_url', 'https://altrove.example/{isbn}'), ('google_key', 'SUA'), ('rete_password', 'sua')").unwrap();
+    let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+    z.start_file("biblioteca.db", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(&std::fs::read(&f).unwrap()).unwrap();
+    let z = z.finish().unwrap().into_inner();
+    let keys = |l: &Lib| -> Vec<(String, String)> { l.0.db().prepare("SELECT chiave, valore FROM impostazioni WHERE chiave IN ('custom_url', 'google_key', 'rete_password') ORDER BY chiave").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect() };
+    let mine = [("google_key".to_string(), "MIA".to_string())];
+    // done whole
+    let l = lib();
+    l.put("/api/settings", json!({ "google_key": "MIA" }));
+    assert_eq!(l.send("/api/restore", &z).0, 200);
+    assert_eq!((l.titles("/api/books"), keys(&l)), (vec!["Di un altro".to_string()], mine.to_vec()));
+    // the power goes when the new library is in: from then on nothing more is written
+    let l = lib();
+    l.put("/api/settings", json!({ "google_key": "MIA" }));
+    l.0.db().pragma_update(None, "query_only", true).unwrap();
+    let _ = exchange::restore(&l.0, Cursor::new(&z));
+    l.0.db().pragma_update(None, "query_only", false).unwrap();
+    assert_eq!(l.titles("/api/books"), ["Di un altro"], "the step was taken");
+    assert_eq!(keys(&l), mine, "and the keys are the ones of this computer");
+    // cut short before the step, this library is as it was
+    let l = lib();
+    l.put("/api/settings", json!({ "google_key": "MIA" }));
+    l.book(json!({ "titolo": "Mio" }));
+    let half = &z[..z.len() / 2];
+    assert!(exchange::restore(&l.0, Cursor::new(half)).is_err());
+    assert_eq!((l.titles("/api/books"), keys(&l)), (vec!["Mio".to_string()], mine.to_vec()));
 }

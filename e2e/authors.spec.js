@@ -72,3 +72,45 @@ test('local portraits and transparent marks can be uploaded, viewed and removed'
     await expect(app.locator('.filtrato ' + css)).toHaveCount(0);
   }
 });
+
+test('names are drawn sixty at a time, searched among all of them, and found again where they were left', async ({ app, lib }) => {
+  for (let i = 0; i < 150; i++) await lib.api('POST', '/books', { titolo: `Opera ${i}`, autori: [{ nome: `Zeno ${String(i).padStart(3, '0')} Molti` }] });
+  const main = app.locator('main'), down = () => main.evaluate(el => el.scrollTo(0, el.scrollHeight));
+  for (const [to, row, name] of [['/catalogo/autori', '.nomi > li', '.nomi strong'], ['/archivio/autori', '.nomi-tab tbody tr', '.nomi-tab .chi-e a']]) {
+    await app.open(to);
+    const rows = app.locator(row), search = app.locator('main .cerca input'), more = app.getByRole('button', { name: 'Mostra altri' });
+    await expect(rows).toHaveCount(60);
+    await expect(app.locator('main .testa [role=status]')).toHaveText(/Risultati: 15\d/);
+    await expect(more).toBeAttached();
+    // the search looks among all of them, and keeps what is written, spaces too
+    await search.pressSequentially('zeno ', { delay: 30 });
+    await expect(app).toHaveURL(/q=zeno$/);
+    await app.waitForTimeout(500);
+    await search.pressSequentially('149', { delay: 30 });
+    await expect(search).toHaveValue('zeno 149');
+    await expect(app.locator(name)).toHaveText(['Zeno 149 Molti']);
+    await expect(search).toBeFocused();
+    await expect(more).toHaveCount(0);
+    await search.fill('');
+    await expect(rows).toHaveCount(60);
+    // the rest arrives while one scrolls; the button is for who does not
+    await more.evaluate(b => b.click());
+    await expect(rows).toHaveCount(120);
+    await expect.poll(async () => { await down(); return rows.count(); }).toBeGreaterThan(150);
+    await expect(more).toBeHidden();
+    // back from a name far down: the same names, at the same place
+    const far = app.locator(name, { hasText: 'Zeno 140 Molti' });
+    await far.click();
+    await expect(app.locator('.filtrato h2')).toHaveText('Zeno 140 Molti');
+    await app.goBack();
+    await expect(far).toBeInViewport();
+    expect(await rows.count()).toBeGreaterThan(150);
+  }
+  // what is ticked stays ticked while the list grows
+  await app.open('/archivio/autori');
+  await app.locator('.nomi-tab tbody input').first().check();
+  await app.getByRole('button', { name: 'Mostra altri' }).evaluate(b => b.click());
+  await expect(app.locator('.nomi-tab tbody tr')).toHaveCount(120);
+  await expect(app.locator('.nomi-tab tbody input').first()).toBeChecked();
+  await expect(app.locator('.scelti [role=status]')).toHaveText('Selezionati: 1');
+});

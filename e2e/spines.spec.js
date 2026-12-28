@@ -59,3 +59,17 @@ test('the photograph is read where the system can, and elsewhere the page says i
   expect(said.split('\n')[0]).toBe('Umberto Eco Il nome della rosa Bompiani');
   expect((await lib.api('GET', '/books')).total).toBe(1 + 1);
 });
+
+test('a line skipped while the others arrive leaves none of them waiting', async ({ app }) => {
+  let free; const held = new Promise(ok => { free = ok; });
+  // the second answer comes only after the first line has been skipped
+  await app.route('**/api/spines/match*', async r => { if (r.request().url().includes('faber')) await held; await r.continue(); });
+  await app.open('/aggiungi/scaffale');
+  await app.getByLabel('Titoli e autori, un libro per riga').fill('nome della rosa eco\nfrisch homo faber\nAlbert Camus La peste');
+  await app.getByRole('button', { name: 'Cerca i libri' }).click();
+  await row(app, 'nome della rosa eco').getByRole('button', { name: /^Togli dall’elenco/ }).click();
+  free();
+  await expect(row(app, 'frisch homo faber')).not.toContainText('Ricerca in corso…');
+  await expect(row(app, 'La peste')).not.toContainText('Ricerca in corso…');
+  await expect(app.locator('#conto')).toHaveText('Righe: 2 · confermati: 0');
+});

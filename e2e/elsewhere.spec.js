@@ -24,7 +24,7 @@ test('what no catalogue knows is looked for on WorldCat', async ({ app: page }) 
   await expect(page.getByRole('link', { name: 'Cerca su WorldCat' })).toHaveAttribute('href', 'https://search.worldcat.org/search?q=titolo%20che%20non%20esiste');
 });
 test('Europeana wants a key, and says whether it is good', async ({ app: page }) => {
-  await page.open('/impostazioni');
+  await page.open('/impostazioni?s=servizi');
   const card = page.locator('.servizio', { has: page.getByRole('heading', { name: 'Europeana' }) });
   await page.route('**/api/settings/europeana', r => r.fulfill({ json: { stato: 'rifiutato' } }));
   await card.getByLabel('Chiave di Europeana').fill('prova');

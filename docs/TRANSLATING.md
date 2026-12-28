@@ -23,11 +23,12 @@ The language then needs its name in these places. `node --test e2e/i18n.test.mjs
 
 ## A language that is there
 
-`node tools/translations.mjs` says how many sentences each language lacks. After a change in the program `--fill` adds the new sentences, empty, and takes out the ones nobody uses any more; what is already translated is not touched.
+`node tools/translations.mjs` says how many sentences each language lacks. It reads the sentences of the interface (`ui/js`), the messages of the core (`core/src`) and what the window says outside its pages, such as the menu of the icon beside the clock (`t("…")` in `app/src`). After a change in the program `--fill` adds the new sentences, empty, and takes out the ones nobody uses any more; what is already translated is not touched.
 
 ## How the sentences are
 
 - What is between braces is filled in by the program: `{n}`, `{t}`, `{d}`. Keep each of them, in the place the language wants it.
+- A sentence that changes with a number is there twice, for one thing and for many (`{n} titolo`, `{n} titoli`). A language that tells more cases apart finds the second one again for each of them, followed by ` [zero]`, ` [two]`, ` [few]` or ` [many]` (Arabic has all four; `--fill` writes the ones the language needs), and a case that holds a single number may leave `{n}` out: «عنوانان», "one title". Where the second sentence is a word also said by itself (`titoli`), such a language may add ` [other]` for the numbers left, a hundred or two hundred.
 - The program never speaks of itself in the first person and is never chatty: "The full copy is saved there; the last four stay available." Whoever reads may be addressed informally. Only a message sent to somebody else, such as the reminder of a loan, speaks as the person who sends it.
 - A button says what it does, with the verb the language uses for commands. Labels stay short: many stand in a narrow column.
 - Quotation marks, apostrophes and spaces before punctuation are the ones of the language.

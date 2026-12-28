@@ -1,5 +1,6 @@
 // The page to look at an item: everything about it, and nothing that changes it.
-const { test, expect } = require('./lib.js');
+const { test, expect, sheet } = require('./lib.js');
+const fs = require('node:fs');
 test.use({ actionTimeout: 5000 });
 const ids = [];
 test.describe.configure({ mode: 'serial' });
@@ -87,4 +88,89 @@ test('rows of tables and lists are told apart by space, not by rules', async ({ 
   await app.locator('[data-vista=lista]').click();
   await expect(app.locator('.tab tbody tr').first()).toBeVisible();
   expect(await app.locator('.tab :is(th, td)').evaluateAll(l => l.filter(e => parseFloat(getComputedStyle(e).borderBlockEndWidth)).length)).toBe(0);
+});
+
+test('the arrows leave alone who is writing or choosing', async ({ app }) => {
+  await app.open('/catalogo?sort=titolo&q=opera');
+  await app.locator('#esito .volume a', { hasText: 'Opera 2' }).click();
+  await expect(app.locator('h1')).toHaveText('Opera 2');
+  // on the phone of somebody invited by name this page has a note and a choice of their own; here they are put in by hand
+  for (const [tag, real] of [['textarea', true], ['div', true], ['select', false]]) {
+    await app.evaluate(tag => {
+      const x = document.createElement(tag);
+      x.id = 'prova'; x.tabIndex = 0;
+      if (tag === 'div') x.contentEditable = 'true';
+      if (tag === 'select') x.append(new Option('uno'), new Option('due')); else x.textContent = 'qualche parola';
+      document.querySelector('#main .dire').prepend(x); x.focus();
+    }, tag);
+    await expect(app.locator('#prova')).toBeFocused();
+    // a list of choices opens at an arrow, on a Mac: the key is only said to it
+    for (const key of ['ArrowRight', 'ArrowLeft']) { if (real) await app.keyboard.press(key); else await app.locator('#prova').dispatchEvent('keydown', { key, bubbles: true }); }
+    await app.waitForTimeout(300);
+    await expect(app.locator('h1')).toHaveText('Opera 2');
+    await app.evaluate(() => document.querySelector('#prova').remove());
+  }
+  await app.keyboard.press('ArrowRight');
+  await expect(app.locator('h1')).toHaveText('Opera 3');
+});
+test('Esc closes what is open first, then the book: the catalogue is as it was left', async ({ app, lib }) => {
+  expect((await fetch(`${lib.url}api/books/${ids[1]}/photos`, { method: 'POST', body: fs.readFileSync(sheet('scaffale.jpg')) })).ok).toBe(true);
+  await app.open('/catalogo?sort=titolo&q=opera');
+  await app.locator('#esito .volume a', { hasText: 'Opera 2' }).click();
+  await expect(app.locator('h1')).toHaveText('Opera 2');
+  await app.locator('[data-foto]').first().click();
+  await expect(app.locator('dialog.vista')).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('dialog.vista')).toHaveCount(0);
+  await app.waitForTimeout(300);
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
+  // not under who is writing
+  await app.evaluate(() => { const x = document.createElement('textarea'); x.id = 'prova'; document.querySelector('#main .dire').prepend(x); x.focus(); });
+  await app.keyboard.press('Escape');
+  await app.waitForTimeout(300);
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
+  await app.evaluate(() => { document.querySelector('#prova').remove(); document.querySelector('#main').focus(); });
+  await app.keyboard.press('ArrowRight');
+  await expect(app.locator('h1')).toHaveText('Opera 3');
+  await app.keyboard.press('Escape');
+  await expect(app).toHaveURL(/#\/catalogo\?sort=titolo&q=opera$/);
+  await expect(app.locator('#esito .volume')).toHaveCount(4);
+});
+test('a long page has the names of its parts in a row that stays in view; a short one has none', async ({ app }) => {
+  await app.open(`/scheda/${ids[1]}`);
+  const nav = app.getByRole('navigation', { name: 'Indice' }), name = n => nav.getByRole('button', { name: n, exact: true });
+  await expect(nav.getByRole('button')).toHaveText(['Descrizione', 'Citazioni', 'Note', 'Foto', 'Diario di lettura', 'Edizione', 'Questa copia', 'Nella collana Quaderni', 'Altro di Ada Neri']);
+  await expect(name('Descrizione')).toHaveAttribute('aria-current', 'location');
+  // it only leads to the parts: nothing here is chosen, opened or closed
+  await expect(nav.locator('select, [aria-pressed], [aria-expanded]')).toHaveCount(0);
+  await expect(app.locator('main').locator('input, select, textarea, form, a[href^="#/libro/"]')).toHaveCount(0);
+  await name('Nella collana Quaderni').click();
+  await expect(app.locator('#s-collana')).toBeInViewport();
+  await expect(name('Nella collana Quaderni')).toHaveAttribute('aria-current', 'location');
+  await expect(nav.locator('[aria-current]')).toHaveCount(1);
+  // the page has moved and the row is still at the top of it
+  expect(await app.locator('#main').evaluate(m => m.scrollTop)).toBeGreaterThan(200);
+  expect(await nav.evaluate(n => Math.abs(n.getBoundingClientRect().top - document.querySelector('#main').getBoundingClientRect().top))).toBeLessThan(40);
+  // the arrows to the sides move among the names: here they do not turn the page
+  await name('Edizione').focus();
+  await app.keyboard.press('ArrowRight');
+  await expect(name('Questa copia')).toBeFocused();
+  await app.keyboard.press('ArrowLeft');
+  await app.keyboard.press('ArrowLeft');
+  await expect(name('Diario di lettura')).toBeFocused();
+  await expect(app).toHaveURL(new RegExp(`#/scheda/${ids[1]}$`));
+  await app.keyboard.press('Enter');
+  await expect(name('Diario di lettura')).toHaveAttribute('aria-current', 'location');
+  // in a narrow window the row is as wide as the window, and the name of the place is in sight
+  await app.setViewportSize({ width: 390, height: 844 });
+  await app.open(`/scheda/${ids[1]}`);
+  await expect(name('Altro di Ada Neri')).not.toBeInViewport();
+  await app.locator('#main').evaluate(m => { m.scrollTop = m.scrollHeight; });
+  await expect(name('Altro di Ada Neri')).toHaveAttribute('aria-current', 'location');
+  await expect(name('Altro di Ada Neri')).toBeInViewport();
+  expect(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // an item with little to say has no row
+  await app.open(`/scheda/${ids[4]}`);
+  await expect(app.locator('h1')).toHaveText('Fuori collana');
+  await expect(nav).toBeHidden();
 });

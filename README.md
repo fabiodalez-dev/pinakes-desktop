@@ -29,6 +29,7 @@ I built Pinakes Desktop for people who asked for a home edition of [Pinakes](htt
 2. **Choose your language** on first launch. You can change it later in Settings.
 3. **Add a book** by title or ISBN, scan a barcode, or import an existing collection from a spreadsheet, Calibre, Goodreads, LibraryThing or StoryGraph.
 4. **Give it a home.** Add a room, a bookcase and a shelf. Record where each copy lives, even when you own the same book twice.
+5. **Find anything.** Press Cmd+K (Ctrl+K on Windows and Linux) and type: pages, items and things to do answer from one field. Cmd+Z or Ctrl+Z takes back the last thing done, and `?` lists the keys of the page you are on.
 
 > **Updates.** From version 0.6.0, open Settings and check for updates. Automatic checks at startup are optional and run at most once a day. After confirmation, Pinakes Desktop verifies the signed package and backs up the database before installing. Older versions require one manual upgrade. The release includes `SHA256SUMS.txt`. The updater signature is separate from operating system code signing, so macOS or Windows may ask you to confirm the first launch.
 
@@ -73,11 +74,49 @@ One folder, with the database `biblioteca.db` and the covers:
 
 *Import and export → Save a copy* writes everything in one file, to keep elsewhere or to move to another computer. Personal API keys, and the address of your own service, are left out of it.
 
+The program also makes copies by itself, reads each one back as a restore would, and says on the Overview when the last good copy is old or one failed. A copy can be protected with a passphrase: it is then a standard [age](https://age-encryption.org/v1) file that opens without Pinakes Desktop too. The library file on the computer is not encrypted. The kinds of copy, where they are, how to verify one and how to open an encrypted one by hand are in [docs/BACKUPS.md](docs/BACKUPS.md).
+
+## Notifications
+
+The page *Notices*, behind the bell beside the mark, lists what needs attention today: loans about to be due or overdue, things borrowed from others to give back, a booking whose item is back at home, subscriptions at their end, issues of a periodical that did not arrive. Each one opens what it is about, offers what there is to do (renew, send a reminder, lend) and can be set aside.
+
+*Settings → Notices* can show the same as notifications of the operating system. This is off until turned on, and notifications arrive while Pinakes Desktop is open: there is no service in the background. With [the icon beside the clock](#the-icon-beside-the-clock) it can stay open after its window is closed.
+
+- **macOS**: the first notification makes the system ask whether Pinakes Desktop may show them; afterwards *System Settings → Notifications → Pinakes Desktop* decides. While the window is in front macOS may put a notification only in Notification Centre. A click on a notification does not lead to the page of the notice: the bell does.
+- **Windows**: installed with either installer, notifications carry the name and the icon of Pinakes Desktop, and a click on one that is on screen opens the page of the notice. Run without installing, they appear under the name of Windows PowerShell.
+- **Linux**: any desktop with a notification service (`org.freedesktop.Notifications`). A click opens the page of the notice where the desktop gives the click back; without a service the notices stay on their page and nothing fails.
+
+The macOS part was tried on a development build. Windows and Linux follow the documentation of those systems and still wait for a trial on a real desktop.
+
+## The lock
+
+*Settings → Lock* sets a password that Pinakes Desktop asks for when it opens, after the minutes you choose without touching it, and whenever you choose *Lock now*. While it is locked the window shows nothing of the library, not even in its title, and notifications say only that there is something to read.
+
+The lock keeps the other people of the house out of the window. It is not encryption: the library file on the disk stays readable by whoever can open your folders. The home network and the API keys keep their own passwords and go on working behind a locked window.
+
+**A forgotten password cannot be recovered.** To take the lock away, close Pinakes Desktop and run the command of your system in a terminal of the same computer. It saves a copy of the library first, prints its name, and changes nothing else.
+
+- macOS: `"/Applications/Pinakes Desktop.app/Contents/MacOS/pinakes-desktop" unlock`
+- Windows, in the Command Prompt: `"%LOCALAPPDATA%\Pinakes Desktop\pinakes-desktop.exe" unlock` (installed with the `.msi`: `"%ProgramFiles%\Pinakes Desktop\pinakes-desktop.exe" unlock`)
+- Linux: `pinakes-desktop unlock` (with the AppImage, the name of its file followed by `unlock`)
+
+## The icon beside the clock
+
+*Settings → Menu bar* (*Notification area* on Windows, *System tray* on Linux) shows an icon of Pinakes Desktop beside the clock. It is off until turned on. Its menu opens the window, opens a small window that tells whether you already own a title and adds it if you do not, starts and stops the timer of what you are reading, shows how many notices wait, locks, and quits.
+
+With the icon on, two more choices are offered: leaving Pinakes Desktop open behind its icon when the window is closed, so that notifications keep arriving, and opening it at login, behind its icon. Without the icon neither is possible, and closing the window ends the program as it always did.
+
+- **macOS**: the icon is in the menu bar and takes its colour from it. The icon of the Dock stays, and a click on it brings the window back; Cmd+Q quits. Opening at login is a file in `~/Library/LaunchAgents`, which macOS lists under *System Settings → General → Login Items*; turning the switch off removes it.
+- **Windows**: the icon is in the notification area, or under the arrow beside it. The left button opens the window, the right one the menu. Opening at login is an entry of the current user, listed in *Settings → Apps → Startup*.
+- **Linux**: the icon needs `libayatana-appindicator3`, which the `.deb` and `.rpm` packages ask for and the AppImage carries, and a desktop that shows such icons: KDE Plasma does, GNOME only with an extension such as AppIndicator. Where nothing shows them the settings say so, and closing the window ends the program. Opening at login is a file in `~/.config/autostart`.
+
+On macOS I ran a development build and read what it wrote, without seeing its icon on a screen. Windows and Linux follow the sources of the libraries used and still wait for a trial on a real desktop.
+
 ## Build
 
 Pinakes Desktop uses Rust, Tauri 2, SQLite and plain JavaScript.
 
-Rust 1.89 or later, plus the [Tauri system libraries](https://tauri.app/start/prerequisites/) on Linux.
+Rust 1.89 or later, plus the [Tauri system libraries](https://tauri.app/start/prerequisites/) on Linux, `libayatana-appindicator3-dev` among them: the icon beside the clock needs it, and the packages cannot be built without it.
 
 ```bash
 cargo install tauri-cli --version "^2" --locked

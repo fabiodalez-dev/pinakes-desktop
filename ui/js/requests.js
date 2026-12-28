@@ -26,6 +26,8 @@ export async function linkDialog(p) {
   });
   $('[data-crea]', d).onclick = async e => {
     const say = $('[role=status]', d), pick = $('select', d);
+    // the link in use cannot be had again: asked first, saying what stops working
+    if (had && !await sure(t('Creare un nuovo collegamento?'), t('Quello in uso smette subito di aprirsi: a {p} va dato il nuovo. Le richieste già ricevute restano.', { p: p.nome }), t('Crea'))) return;
     try {
       const { codici } = await api('POST', at, { catalogo: $('[name=catalogo]', d).checked });
       if (!codici.length) return void (say.textContent = t('Questo computer non è collegato a una rete di casa.'));

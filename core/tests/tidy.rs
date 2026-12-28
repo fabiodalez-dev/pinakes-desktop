@@ -80,6 +80,15 @@ fn a_guessed_edition_stays_marked() {
 }
 
 #[test]
+fn what_is_counted_to_check_again_is_what_the_list_shows() {
+    let l = lib();
+    l.book(json!({ "titolo": "In casa", "da_ricontrollare": 1 }));
+    l.book(json!({ "titolo": "Desiderio", "is_desiderata": 1, "da_ricontrollare": 1 }));
+    // the page opens the collection, and a wish is not there
+    assert_eq!((l.get("/api/tidy")["da_ricontrollare"].clone(), l.get("/api/books?da_ricontrollare=1&desiderata=0")["total"].clone()), (json!(1), json!(1)));
+}
+
+#[test]
 fn the_same_item_written_twice_becomes_one() {
     let l = lib();
     let shelf = l.post("/api/shelves", json!({ "scaffale": "A" }))["id"].clone();

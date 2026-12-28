@@ -1,14 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Desktop shell. The interface talks to the library through Tauri commands, and covers are read
 //! through a private protocol: no network port is open, unless the person opens the library at home (core/src/home.rs).
-use pinakes_core::{copies, App, Error, Reply, Req};
+//!
+//! The lock of the window (core/src/lock.rs) stands before every door of this file. What goes through `App::handle`
+//! (the command `api`, the files sent, `cover:` and `libro:`) is refused by the core; every other command is refused
+//! by `behind_the_lock` before its arguments are read; the notices tell the system no title (notify.rs); the menu of
+//! the icon reads through the same door (tray.rs). Only the rounds of the program itself go on: `App::own`.
+use pinakes_core::{copies, lock, App, Error, Reply, Req};
 use serde_json::{json, Value};
 use std::{io::Write, sync::Arc};
-use tauri::{ipc::{InvokeBody, Request}, http, window::Color, Manager, State, Theme};
+use tauri::{ipc::{Invoke, InvokeBody, Request}, http, window::Color, Manager, Runtime, State, Theme};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
+mod notify;
+mod tray;
 mod updates;
 
 type Lib<'a> = State<'a, Arc<App>>;
@@ -21,9 +28,37 @@ fn answer(r: Reply) -> Value {
 }
 
 #[tauri::command(async)]
-fn api(lib: Lib<'_>, method: String, path: String, body: Option<Value>) -> Value {
+fn api<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, method: String, path: String, body: Option<Value>) -> Value {
     let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
-    answer(lib.handle(Req::new(&method, &path, body)))
+    let said = answer(lib.handle(Req::new(&method, &path, body)));
+    if !method.eq_ignore_ascii_case("GET") {
+        // shut from one window, the lock is shut for the others too: they draw their screen now
+        if path == "/api/lock/close" && said["body"]["chiuso"] == true { tray::shut_all(&app); }
+        if path == "/api/lock/open" && said["status"] == 200 { tray::open_all(&app); }
+        // and what was changed may be something the menu of the icon says
+        tray::refresh(&app);
+    }
+    said
+}
+
+/// The commands the screen of the lock needs: the door of the library, which answers it alone (core/src/lock.rs),
+/// the colour of the frame, and Esc in the small window. Every other command is refused at a shut window.
+const AT_THE_DOOR: [&str; 3] = ["api", "set_theme", "quick_close"];
+/// Stands before all the commands: one added tomorrow is closed without anybody remembering it here, and it is
+/// refused before its arguments are read, so that nothing it would do has begun.
+fn behind_the_lock<R: Runtime>(all: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let shut = invoke.message.state_ref().try_get::<Arc<App>>().is_some_and(|lib| lock::shut(&lib));
+        if shut && !AT_THE_DOOR.contains(&invoke.message.command()) {
+            invoke.resolver.reject(json!({ "status": 423, "error": "Pinakes è bloccato.", "data": null }));
+            return true;
+        }
+        all(invoke)
+    }
+}
+/// Every command a page may call. One list: for the program, and for the test that tries each one at a shut window.
+fn commands<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme, updates::check_update, updates::install_update, notify::notify_test, notify::notify_state, tray::desk, tray::desk_login, tray::quick_close, tray::show_main]
 }
 
 /// Raw bytes from the interface (imports, covers, backups).
@@ -39,7 +74,7 @@ fn upload(lib: Lib<'_>, request: Request<'_>) -> Result<Value, String> {
 
 /// Writes an export where the person chooses. Returns the path, or null when cancelled.
 #[tauri::command(async)]
-fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<String>, String> {
+fn save<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, path: String) -> Result<Option<String>, String> {
     match lib.handle(Req::new("GET", &path, vec![])) {
         Reply::File { name, bytes, .. } => {
             let Some(dest) = app.dialog().file().set_file_name(&name).blocking_save_file() else { return Ok(None) };
@@ -60,7 +95,7 @@ fn save(app: tauri::AppHandle, lib: Lib<'_>, path: String) -> Result<Option<Stri
 
 /// Writes a picture the page has drawn where the person chooses. Null when cancelled.
 #[tauri::command(async)]
-fn save_picture(app: tauri::AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
+fn save_picture<R: Runtime>(app: tauri::AppHandle<R>, request: Request<'_>) -> Result<Option<String>, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("png".into()) };
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("png".into()); }
     // the name comes in percent, because a header holds no accents; the window of the system asks where, and shows it
@@ -83,21 +118,42 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Writes the whole library where the person chooses, straight to the disk. Null when cancelled.
+/// `parola`: the copy is sealed with it, and only who knows it opens it.
 #[tauri::command(async)]
-fn backup(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<String>, Value> {
-    let name = format!("pinakes-backup-{}.zip", pinakes_core::catalog::today());
-    let Some(dest) = app.dialog().file().set_file_name(name).add_filter("ZIP", &["zip"]).blocking_save_file() else { return Ok(None) };
+fn backup<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, parola: Option<String>) -> Result<Option<String>, Value> {
+    let word = parola.as_deref().filter(|w| !w.is_empty());
+    // one too short is refused before the window asks where
+    if let Some(w) = word { pinakes_core::sealed::good(w).map_err(|e| refused(&lib, "backup", e))?; }
+    let (end, kind) = if word.is_some() { (pinakes_core::sealed::END, "age") } else { ("", "zip") };
+    let name = format!("pinakes-backup-{}.zip{end}", pinakes_core::catalog::today());
+    let Some(dest) = app.dialog().file().set_file_name(name).add_filter(kind.to_uppercase(), &[kind]).blocking_save_file() else { return Ok(None) };
     let dest = dest.into_path().map_err(|e| refused(&lib, "backup", Error::new(500, &e.to_string())))?;
-    pinakes_core::exchange::backup_to(&lib, &dest).map_err(|e| refused(&lib, "backup", e))?;
+    let all = pinakes_core::digital::in_copies(&lib.db()).map_err(|e| refused(&lib, "backup", e))?;
+    let found = pinakes_core::exchange::backup_sealed(&lib, &dest, all, word).map_err(|e| refused(&lib, "backup", e))?;
+    // what was read again from the disk is kept for the page of the copies
+    pinakes_core::copies::by_hand(&lib, &dest.display().to_string(), &found).map_err(|e| refused(&lib, "backup", e))?;
     Ok(Some(dest.display().to_string()))
 }
 
 /// Puts back a copy chosen by the person, read from the disk a piece at a time. Null when cancelled.
+/// `parola`: of a sealed copy. The page asks for it when the answer says so, and calls again: the file is the one chosen then.
+/// `prova`: nothing is replaced. The copy is opened as a restore would, and what was found is said.
 #[tauri::command(async)]
-fn restore(app: tauri::AppHandle, lib: Lib<'_>) -> Result<Option<Value>, Value> {
-    let Some(from) = app.dialog().file().add_filter("ZIP", &["zip"]).blocking_pick_file() else { return Ok(None) };
-    let from = from.into_path().map_err(|e| refused(&lib, "restore", Error::new(500, &e.to_string())))?;
-    pinakes_core::exchange::restore_file(&lib, &from).map(Some).map_err(|e| refused(&lib, "restore", e))
+fn restore<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, parola: Option<String>, prova: Option<bool>) -> Result<Option<Value>, Value> {
+    static CHOSEN: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+    let waiting = CHOSEN.lock().unwrap_or_else(|p| p.into_inner()).take();
+    let from = match waiting.filter(|_| parola.is_some()) {
+        Some(f) => f,
+        None => {
+            let Some(from) = app.dialog().file().add_filter("ZIP, age", &["zip", "age"]).blocking_pick_file() else { return Ok(None) };
+            from.into_path().map_err(|e| refused(&lib, "restore", Error::new(500, &e.to_string())))?
+        }
+    };
+    let done = if prova == Some(true) { pinakes_core::verify::file(&lib, &from, parola.as_deref()) } else { pinakes_core::exchange::restore_file_with(&lib, &from, parola.as_deref()) };
+    done.map(Some).map_err(|e| {
+        if pinakes_core::sealed::asks(&e) { *CHOSEN.lock().unwrap_or_else(|p| p.into_inner()) = Some(from); }
+        refused(&lib, "restore", e)
+    })
 }
 
 fn refused(lib: &App, what: &str, e: Error) -> Value {
@@ -107,26 +163,26 @@ fn refused(lib: &App, what: &str, e: Error) -> Value {
 
 /// The folder for the copies the program makes by itself.
 #[tauri::command(async)]
-fn choose_folder(app: tauri::AppHandle) -> Option<String> {
+fn choose_folder<R: Runtime>(app: tauri::AppHandle<R>) -> Option<String> {
     app.dialog().file().blocking_pick_folder()?.into_path().ok().map(|p| p.display().to_string())
 }
 
 /// Files of this computer, by where they are: large ones are never carried through the page. None when cancelled.
 #[tauri::command(async)]
-fn choose_files(app: tauri::AppHandle, kinds: Vec<String>) -> Vec<String> {
+fn choose_files<R: Runtime>(app: tauri::AppHandle<R>, kinds: Vec<String>) -> Vec<String> {
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
     app.dialog().file().add_filter(kinds.join(", "), &kinds).blocking_pick_files().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.display().to_string()).collect()
 }
 
 /// Shows the folder of the data in the file manager.
 #[tauri::command]
-fn open_folder(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
+fn open_folder<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>) -> Result<(), String> {
     app.opener().open_path(lib.dir().display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 /// The pages written for others, in the browser.
 #[tauri::command(async)]
-fn open_site(app: tauri::AppHandle, lib: Lib<'_>) -> Result<(), String> {
+fn open_site<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>) -> Result<(), String> {
     let p = pinakes_core::site::first(&lib).ok_or("Operazione non riuscita.")?;
     app.opener().open_path(p.display().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -155,7 +211,7 @@ fn open_link<R: tauri::Runtime>(app: tauri::AppHandle<R>, url: String) -> Result
 
 /// Opens a file of an archive with the program of this computer: a copy of it, so that the one kept here stays as it is.
 #[tauri::command(async)]
-fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+fn open_file<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, id: i64) -> Result<(), String> {
     // the kind was told by what the file holds: only pictures, PDF, sound and video are ever kept
     let (name, _, bytes) = pinakes_core::archives::read(&lib, id).map_err(|e| e.msg)?;
     show(&app, &format!("archivio-{id}"), &name, |f| f.write_all(&bytes))
@@ -163,30 +219,30 @@ fn open_file(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String>
 
 /// The same for a file kept with an item. There it can be anything: what is not something to read, see or hear is only saved.
 #[tauri::command(async)]
-fn open_attachment(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+fn open_attachment<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, id: i64) -> Result<(), String> {
     let (name, bytes) = pinakes_core::attachments::read(&lib, id).map_err(|e| e.msg)?;
     if !pinakes_core::attachments::opens(&name) { return Err("Operazione non riuscita.".into()); }
     show(&app, &format!("allegato-{id}"), &name, |f| f.write_all(&bytes))
 }
 /// The PDF of an issue (`p`) or of an article (`a`).
 #[tauri::command(async)]
-fn open_pdf(app: tauri::AppHandle, lib: Lib<'_>, what: String, id: i64) -> Result<(), String> {
+fn open_pdf<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, what: String, id: i64) -> Result<(), String> {
     let (name, bytes) = pinakes_core::emeroteca::read(&lib, &what, id).map_err(|e| e.msg)?;
     show(&app, &format!("{}-{id}", if what == "a" { "articolo" } else { "fascicolo" }), &name, |f| f.write_all(&bytes))
 }
 /// A digital file, with the program this computer has for it: a copy of the ones kept here, the very file when it is only linked.
 #[tauri::command(async)]
-fn open_digital(app: tauri::AppHandle, lib: Lib<'_>, id: i64) -> Result<(), String> {
+fn open_digital<R: Runtime>(app: tauri::AppHandle<R>, lib: Lib<'_>, id: i64) -> Result<(), String> {
     let (name, path, linked) = pinakes_core::digital::file(&lib, id).map_err(|e| e.msg)?;
     if linked { return app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string()); }
     show(&app, &format!("digitale-{id}"), &name, |f| std::io::copy(&mut std::fs::File::open(&path)?, f).map(|_| ()))
 }
-fn show(app: &tauri::AppHandle, what: &str, name: &str, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<(), String> {
+fn show<R: Runtime>(app: &tauri::AppHandle<R>, what: &str, name: &str, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<(), String> {
     let to = lend(&lent(app).ok_or("Operazione non riuscita.")?, what, name, fill).map_err(|e| e.to_string())?;
     app.opener().open_path(to.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 /// Where the copies given to other programs are: a folder of this program and of this person, never the one shared by all.
-fn lent(app: &tauri::AppHandle) -> Option<std::path::PathBuf> { app.path().app_cache_dir().ok().map(|d| d.join("aperti")) }
+fn lent<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> { app.path().app_cache_dir().ok().map(|d| d.join("aperti")) }
 /// Writes a copy in a new folder that only its owner opens; the one made before of the same thing goes. Nothing that is
 /// already there is written over or followed.
 fn lend(dir: &std::path::Path, what: &str, name: &str, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<std::path::PathBuf> {
@@ -213,6 +269,8 @@ fn picture(lib: &App, uri: &http::Uri) -> http::Response<Vec<u8>> {
             .header("Access-Control-Allow-Origin", "*")
             // the address of a cover changes with its picture
             .header("Cache-Control", if path.contains("?v=") { "max-age=31536000, immutable" } else { "no-store" }).body(bytes),
+        // a shut window is told so; anything else that is not a picture is not there
+        Reply::Json(423, _) => http::Response::builder().status(423).body(vec![]),
         _ => http::Response::builder().status(404).body(vec![]),
     }.unwrap()
 }
@@ -252,11 +310,12 @@ fn terminal(args: &[String]) -> i32 {
     use std::io::{IsTerminal, Write};
     let first = args.first().map(String::as_str).unwrap_or("");
     if first == "--version" { println!("{}", env!("CARGO_PKG_VERSION")); return 0; }
-    if first != "search" && first != "add" && first != "export" { print!("{}", cli::HELP); return 0; }
+    if !["search", "add", "export", "unlock"].contains(&first) { print!("{}", cli::HELP); return 0; }
     let Some(dir) = cli::folder(ID).filter(|d| d.join("biblioteca.db").is_file()) else { eprintln!("There is no library yet: open Pinakes Desktop once, or set PINAKES_DATA_DIR."); return 1 };
     let mut lang = String::new();
     let done = App::open(&dir).and_then(|app| {
-        if let Reply::Json(_, s) = app.handle(Req::new("GET", "/api/settings", vec![])) { lang = s["lingua"].as_str().unwrap_or("").into(); }
+        // the lock of the window is not before a terminal (core/src/cli.rs)
+        if let Reply::Json(_, s) = app.own(Req::new("GET", "/api/settings", vec![])) { lang = s["lingua"].as_str().unwrap_or("").into(); }
         cli::run(&app, args)
     });
     match done {
@@ -277,13 +336,11 @@ const ID: &str = "it.fabiodalez.pinakes.desktop";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if pinakes_core::cli::meant(&args) { std::process::exit(terminal(&args)); }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
+    let app = tauri::Builder::default()
+        // opened a second time, the program shows the window of the first: also the one put away behind its icon
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::front(app, "")))
+        // «Apri all'accesso»: nothing is written until the person asks (tray.rs)
+        .plugin(tauri_plugin_autostart::Builder::new().arg(tray::HIDDEN).app_name(tray::login_name()).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -297,39 +354,83 @@ fn main() {
             let lib = ctx.app_handle().state::<Arc<App>>().inner().clone();
             std::thread::spawn(move || responder.respond(digital(&lib, req.uri(), req.headers().get("range").and_then(|r| r.to_str().ok()).unwrap_or(""))));
         })
+        .on_window_event(|w, e| {
+            if w.label() != "main" { return; }
+            match e {
+                // behind its icon, when the person asked for it and the icon is in sight (tray::stays); otherwise it closes
+                tauri::WindowEvent::CloseRequested { api, .. } if tray::stays(w.app_handle()) => { api.prevent_close(); tray::put_away(w); }
+                // and the program ends with it, as it always did: the small window does not keep it open alone
+                tauri::WindowEvent::Destroyed => w.app_handle().exit(0),
+                _ => {}
+            }
+        })
         .setup(|app| {
             let dir: std::path::PathBuf = match std::env::var_os("PINAKES_DATA_DIR") {
                 Some(d) => d.into(),
                 None => app.path().app_data_dir()?,
             };
             let handle = app.handle().clone();
+            // the window is made here and not by the configuration (`create: false`): opened at login the program may
+            // start behind its icon, and a window that is shown and taken away at once would be seen
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let hidden = args.iter().any(|a| a == tray::HIDDEN);
+            let window = tauri::WebviewWindowBuilder::from_config(&handle, &app.config().app.windows[0])?.visible(!hidden).build()?;
             // what was given to other programs the last time
             if let Some(d) = lent(&handle) { let _ = std::fs::remove_dir_all(d); }
             match App::open(&dir) {
-                Ok(lib) => ready(&handle, lib),
+                Ok(lib) => {
+                    ready(&handle, lib);
+                    // no icon, or one that cannot be known to be in sight: the window is shown, whatever the word at the start
+                    if hidden {
+                        let stays = tray::starts_hidden(&handle, &args);
+                        if !stays { let _ = window.show(); }
+                        pinakes_core::log(&dir, if stays { "opened at login: the window waits behind the icon" } else { "opened at login with no icon in sight: the window is shown" });
+                    }
+                }
                 Err(e) => cannot_open(handle, dir, e),
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload, save, save_picture, backup, restore, choose_folder, open_folder, open_site, open_link, open_file, open_attachment, open_pdf, open_digital, choose_files, full_screen, set_theme, updates::check_update, updates::install_update])
-        .run(tauri::generate_context!())
+        .invoke_handler(behind_the_lock(commands()))
+        .build(tauri::generate_context!())
         .expect("Pinakes Desktop could not start");
+    app.run(|_app, _event| {
+        // macOS: the icon of the Dock stays while the window is put away, and a click on it brings the window back
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event { tray::front(_app, ""); }
+    });
 }
 
 /// The window can ask for the library from now on. Whole copies go to their folder while the program is open.
 fn ready(app: &tauri::AppHandle, lib: App) {
     let lib = Arc::new(lib);
     app.manage(lib.clone());
-    if let (Some(w), Reply::Json(_, s)) = (app.get_webview_window("main"), lib.handle(Req::new("GET", "/api/settings", vec![]))) { dress(&w, s["tema"].as_str().unwrap_or("")); }
+    // the lock says how to dress its screen, shut or not; the settings answer only an open window
+    if let (Some(w), Reply::Json(_, s)) = (app.get_webview_window("main"), lib.handle(Req::new("GET", "/api/lock", vec![]))) { dress(&w, s["tema"].as_str().unwrap_or("")); }
     let pages = app.clone();
     pinakes_core::home::attach(&lib, Box::new(move |p| pages.asset_resolver().get(p.into()).map(|a| a.bytes)));
+    let to: Arc<dyn notify::Sender> = Arc::new(notify::Desk(app.clone()));
+    app.manage(to.clone());
+    tray::start(app);
+    // The rounds below are the program's own: they go on behind a shut window, because they show nothing (`App::own`).
+    // What there is to tell the system: a minute after the start, then every five. A fault in telling must not stop the copies.
+    let mut fault = String::new();
+    let mut tell = move |lib: &App| { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| notify::round(lib, &*to, &mut fault))); };
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
-        lib.handle(Req::new("POST", "/api/copies/external", vec![]));
+        tell(&lib);
+        lib.own(Req::new("POST", "/api/copies/external", vec![]));
         // the folders one follows are read a little at a time, so that the window never waits for them
-        while matches!(lib.handle(Req::new("POST", "/api/folders/scan", vec![])), Reply::Json(200, v) if v["finito"] == false && v["letti"] != 0) {}
+        while matches!(lib.own(Req::new("POST", "/api/folders/scan", vec![])), Reply::Json(200, v) if v["finito"] == false && v["letti"] != 0) {}
+        // the words inside the digital books, a few files at a time as well
+        while matches!(lib.own(Req::new("POST", "/api/digital/index/step", vec![])), Reply::Json(200, v) if v["finito"] == false && v["letti"] != 0) {}
         // the news of the chosen days; without a network they are tried again an hour later
-        for _ in 0..6 { lib.handle(Req::new("POST", "/api/news/due", vec![])); std::thread::sleep(std::time::Duration::from_secs(3600)); }
+        for _ in 0..6 {
+            lib.own(Req::new("POST", "/api/news/due", vec![]));
+            // what is new from who is followed: a few at each turn, each one once a week, nobody when nobody is followed
+            lib.own(Req::new("POST", "/api/releases/due", vec![]));
+            for _ in 0..12 { std::thread::sleep(std::time::Duration::from_secs(300)); tell(&lib); }
+        }
     });
 }
 
@@ -494,5 +595,106 @@ mod tests {
     fn the_first_words_are_in_every_language() {
         for l in &pinakes_core::words::LANGS[1..] { assert_ne!(say(l, "Ripristina"), "Ripristina", "{l}"); }
         assert_eq!(say("it", "Ripristina"), "Ripristina");
+    }
+
+    /// The commands as `main` gives them to the program: all of them, behind the lock.
+    fn whole() -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = mock_builder().invoke_handler(behind_the_lock(commands())).build(mock_context(noop_assets())).unwrap();
+        app.manage(Arc::new(App::open(dir.path()).unwrap()));
+        let w = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        (app, w, dir)
+    }
+    /// The names of the commands, read where `commands` lists them: one added there is tried here by itself.
+    fn listed() -> Vec<String> {
+        let src = include_str!("main.rs");
+        let from = src.find("fn commands<R: Runtime>()").expect("the list of the commands");
+        let list = src[from..].split_once("generate_handler![").unwrap().1.split_once(']').unwrap().0;
+        list.split(',').map(|c| c.trim().rsplit("::").next().unwrap().to_string()).filter(|c| !c.is_empty()).collect()
+    }
+    const PASSWORD: &str = "una parola lunga";
+
+    #[test]
+    fn every_command_is_refused_at_a_shut_window() {
+        let (app, w, _dir) = whole();
+        let names = listed();
+        assert!(names.len() >= 25, "{names:?}");
+        for must in ["api", "upload", "save", "save_picture", "backup", "restore", "choose_folder", "choose_files", "open_folder", "open_site", "open_link", "open_file", "open_attachment", "open_pdf", "open_digital", "full_screen", "check_update", "install_update", "notify_test", "notify_state", "desk", "desk_login", "show_main"] {
+            assert!(names.iter().any(|n| n == must), "{must} is not in the list any more: {names:?}");
+        }
+        let id = call(&w, "POST", "/api/books", json!({ "titolo": "Dietro il blocco" }))["body"]["id"].clone();
+        assert_eq!(call(&w, "PUT", "/api/lock", json!({ "password": PASSWORD }))["status"], 200);
+        // an open window with a lock: nothing is refused because of it (only a harmless one is tried: the others open windows of the system)
+        assert!(ask(&w, "open_link", InvokeBody::Json(json!({ "url": "" })), None) == Err(json!("url")));
+        assert_eq!(call(&w, "POST", "/api/lock/close", Value::Null)["body"]["chiuso"], true);
+        let shut = json!({ "status": 423, "error": "Pinakes è bloccato.", "data": null });
+        for name in &names {
+            // with no argument at all: who is refused was refused before anything of it was read or done.
+            // None of these has the state it would need here (the notices, the windows of the system): one that ran would say so
+            let got = ask(&w, name, InvokeBody::Json(json!({})), None);
+            if AT_THE_DOOR.contains(&name.as_str()) { assert_ne!(got, Err(shut.clone()), "{name}: the screen of the lock needs it"); }
+            else { assert_eq!(got, Err(shut.clone()), "{name}"); }
+        }
+        // with their arguments too, the ones that would take something out or put something in
+        for (name, args) in [("backup", json!({ "parola": "x" })), ("restore", json!({ "prova": true })), ("save", json!({ "path": "/api/export/json" })), ("open_file", json!({ "id": 1 })), ("open_digital", json!({ "id": 1 })), ("open_pdf", json!({ "what": "libro", "id": id })),
+            ("notify_test", json!({ "title": "Dietro il blocco", "text": "x", "open": "Apri" })), ("open_link", json!({ "url": "https://example.org" })), ("desk_login", json!({ "on": true })), ("show_main", json!({ "page": "/libri/1" })), ("install_update", json!({ "version": "9.9.9" })), ("non_esiste", json!({}))] {
+            assert_eq!(ask(&w, name, InvokeBody::Json(args), None), Err(shut.clone()), "{name}");
+        }
+        assert_eq!(ask(&w, "upload", InvokeBody::Raw(vec![1, 2, 3]), Some(&format!("/api/books/{id}/cover"))), Err(shut.clone()));
+        // the door of the library is open to the command, and shut by the library itself
+        for (m, p) in [("GET", "/api/books"), ("GET", "/api/settings"), ("POST", "/api/books"), ("GET", "/api/export/json"), ("PUT", "/api/settings")] {
+            let r = call(&w, m, p, json!({ "titolo": "x", "lingua": "en" }));
+            assert!(r["status"] == 423 && r["body"]["error"] == "Pinakes è bloccato.", "{m} {p}: {r}");
+        }
+        let l = call(&w, "GET", "/api/lock", Value::Null);
+        assert!(l["status"] == 200 && l["body"]["chiuso"] == true && l["body"].get("impostato").is_none(), "{l}");
+        assert!(ask(&w, "set_theme", InvokeBody::Json(json!({ "tema": "scuro" })), None).is_ok());
+        assert!(ask(&w, "quick_close", InvokeBody::Json(json!({})), None).is_ok() && app.get_webview_window("main").is_some());
+        // a wrong password opens nothing, the right one everything
+        assert_eq!(call(&w, "POST", "/api/lock/open", json!({ "password": "un'altra parola" }))["status"], 403);
+        assert_eq!(ask(&w, "notify_state", InvokeBody::Json(json!({})), None), Err(shut));
+        assert_eq!(call(&w, "POST", "/api/lock/open", json!({ "password": PASSWORD }))["body"]["chiuso"], false);
+        assert_eq!(call(&w, "GET", "/api/books", Value::Null)["body"]["items"][0]["titolo"], "Dietro il blocco");
+        assert!(ask(&w, "open_link", InvokeBody::Json(json!({ "url": "" })), None) == Err(json!("url")), "open again, the commands answer for themselves");
+    }
+
+    #[test]
+    fn the_pictures_and_the_files_stay_behind_a_shut_window() {
+        let (app, w, dir) = whole();
+        let id = call(&w, "POST", "/api/books", json!({ "titolo": "Con copertina" }))["body"]["id"].clone();
+        let png = include_bytes!("../icons/32x32.png").to_vec();
+        assert_eq!(ask(&w, "upload", InvokeBody::Raw(png), Some(&format!("/api/books/{id}/cover"))).unwrap()["status"], 200);
+        let from = dir.path().join("voce.mp3");
+        std::fs::write(&from, b"ID3".iter().copied().chain((0..4000).map(|n| n as u8)).collect::<Vec<u8>>()).unwrap();
+        let f = call(&w, "POST", "/api/digital", json!({ "libro_id": id, "percorso": from }));
+        assert_eq!(f["status"], 201, "{f}");
+        let lib = app.state::<Arc<App>>();
+        let (cover, file): (http::Uri, http::Uri) = (format!("cover://localhost/{id}?v=1").parse().unwrap(), format!("libro://localhost/digital/{}/file", f["body"]["id"]).parse().unwrap());
+        assert!(picture(&lib, &cover).status() == 200 && digital(&lib, &file, "").status().is_success());
+        call(&w, "PUT", "/api/lock", json!({ "password": PASSWORD }));
+        assert!(picture(&lib, &cover).status() == 200, "a lock that is open closes nothing");
+        assert!(lock::close(&lib).unwrap());
+        for got in [picture(&lib, &cover), picture(&lib, &"cover://localhost/999".parse().unwrap()), digital(&lib, &file, ""), digital(&lib, &file, "bytes=0-3")] {
+            assert!(got.status() == 423 && got.body().is_empty() && got.headers().is_empty(), "{:?}", got.status());
+        }
+        assert_eq!(digital(&lib, &"libro://localhost/settings".parse().unwrap(), "").status(), 404);
+        call(&w, "POST", "/api/lock/open", json!({ "password": PASSWORD }));
+        assert!(picture(&lib, &cover).status() == 200 && digital(&lib, &file, "bytes=0-3").status() == 206);
+    }
+
+    #[test]
+    fn a_terminal_knows_how_to_take_the_lock_away() {
+        use pinakes_core::cli;
+        assert!(cli::meant(&["unlock".to_string()]) && cli::HELP.contains("pinakes-desktop unlock"));
+        // `terminal` passes on to the core every command of the help
+        let src = include_str!("main.rs");
+        let passed = src.split_once("fn terminal(").unwrap().1.split_once("].contains(&first)").unwrap().0.rsplit_once('[').unwrap().1;
+        let mut seen = 0;
+        for l in cli::HELP.lines().filter_map(|l| l.strip_prefix("  pinakes-desktop ")) {
+            let c = l.split(' ').next().unwrap();
+            assert!(passed.contains(&format!("\"{c}\"")), "{c} is in the help and is not passed on");
+            seen += 1;
+        }
+        assert!(seen >= 5, "{seen}");
     }
 }

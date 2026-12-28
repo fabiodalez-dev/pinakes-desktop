@@ -1,5 +1,5 @@
 // The loans: all of them with what one can do to several at once, the page of each, who waits, the days of a month, and what is here and belongs to others.
-import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, kindOptions, locale, native, openLink, photoUrl, put, save, suggest, sure, t, toast, today, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, kindOptions, locale, native, openLink, photoUrl, put, save, suggest, sure, t, toast, today, undoable, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { requestsBox } from './requests.js';
 import { arrows, historyDialog, lendDialog, loanDays, loanTable, status, wireLoans } from './rest.js';
@@ -46,9 +46,14 @@ function choose(el, items) {
     tutti: () => { ticks.forEach(c => { c.checked = true; on.add(+c.dataset.scegli); }); draw(); }, niente: () => { ticks.forEach(c => { c.checked = false; }); on.clear(); draw(); },
     proroga: () => renewDialog(open()).then(r => r && render()), promemoria: () => remindDialog(open()).then(r => r && render()), ricevuta: () => receipt([...on]),
     rientro: async () => {
-      const l = open();
-      if (!await ask({ title: t('Segnare come restituiti?'), body: h`<ul>${l.map(x => h`<li>${x.titolo}, ${x.persona}</li>`)}</ul>${field('data', t('Restituiti il'), today(), { type: 'date' })}`, ok: t('Restituiti'), submit: async v => { for (const x of l) await api('POST', `/loans/${x.id}/return`, v); } })) return;
-      toast(t('Restituzioni registrate: {n}', { n: count(l.length) })); render();
+      const l = open(), back = new Set(); let n = 0;
+      // one request each: after one that fails, the ones already back leave the list and are not sent again (the core would refuse them)
+      const one = async (x, v, f) => { try { await api('POST', `/loans/${x.id}/return`, v); n++; } catch (e) { if (e.status !== 409) throw e; } back.add(x.id); $(`[data-l="${x.id}"]`, f)?.remove(); };
+      await ask({ title: t('Segnare come restituiti?'), body: h`<ul>${l.map(x => h`<li data-l="${x.id}">${x.titolo}, ${x.persona}</li>`)}</ul>${field('data', t('Restituiti il'), today(), { type: 'date' })}`, ok: t('Restituiti'), submit: async (v, f) => { for (const x of l) if (!back.has(x.id)) await one(x, v, f); } });
+      // whichever way the window was closed, the table says what came back
+      if (!back.size) return;
+      if (n) toast(t('Restituzioni registrate: {n}', { n: count(n) }));
+      render();
     },
   };
   ticks.forEach(c => c.onchange = () => { c.checked ? on.add(+c.dataset.scegli) : on.delete(+c.dataset.scegli); draw(); });
@@ -90,7 +95,10 @@ export async function remindDialog(l) {
   return r || did.size > 0;
 }
 /** Once something is back: whoever waits for it is said at once. */
-export const comeBack = (r, l, after) => r.attesa ? toast(t('Restituzione registrata. Prenotato da {p}.', { p: r.attesa.persona }), false, [t('Presta a {p}', { p: r.attesa.persona }), async () => { try { if (await lendDialog(await get(`/books/${r.attesa.libro_id}`), undefined, r.attesa)) render(); } catch (e) { fail(e); } }]) : toast(t('Restituzione registrata.'), false, [t('Com’è tornato?'), () => after(l)]);
+export const comeBack = (r, l, after) => {
+  // one click gave it back and one takes that back, beside what the notice already offered
+  undoable(r.attesa ? t('Restituzione registrata. Prenotato da {p}.', { p: r.attesa.persona }) : t('Restituzione registrata.'), [['POST', `/loans/${l.id}/reopen`]], undefined, r.attesa ? [t('Presta a {p}', { p: r.attesa.persona }), async () => { try { if (await lendDialog(await get(`/books/${r.attesa.libro_id}`), undefined, r.attesa)) render(); } catch (e) { fail(e); } }] : [t('Com’è tornato?'), () => after(l)]);
+};
 
 // ---- one loan ----------------------------------------------------------------
 export async function loan(el, m) {
@@ -128,7 +136,8 @@ export function wireQueue(el, b, items) {
   const all = async () => items ?? (await get('/bookings', { libro: b.id })).items, one = async i => (await all()).find(x => x.id == i);
   $('[data-aspetta]', el)?.addEventListener('click', async () => { if (await waitDialog(b)) render(); });
   $$('[data-dai]', el).forEach(k => k.onclick = async () => { try { const x = await one(k.dataset.dai); if (await lendDialog(await get(`/books/${x.libro_id}`), undefined, x)) render(); } catch (e) { fail(e); } });
-  $$('[data-lascia]', el).forEach(k => k.onclick = () => api('DELETE', `/bookings/${k.dataset.lascia}`).then(() => { toast(t('Prenotazione eliminata.')); render(); }, fail));
+  // the day of the booking does not come back with a new one: asked first, saying what is lost
+  $$('[data-lascia]', el).forEach(k => k.onclick = async () => { try { const x = await one(k.dataset.lascia); if (!await sure(t('Eliminare la prenotazione di {p}?', { p: x.persona }), t('{p} perde il posto in coda per «{t}».', { p: x.persona, t: x.titolo }), t('Elimina'))) return; await api('DELETE', `/bookings/${x.id}`); toast(t('Prenotazione eliminata.')); render(); } catch (e) { fail(e); } });
   $$('[data-cambia]', el).forEach(k => k.onclick = async () => { const x = await one(k.dataset.cambia); if (await ask({ title: x.persona, body: h`${field('dal', t('A partire dal'), x.dal, { type: 'date' })}${field('nota', t('Nota'), x.nota, { area: 1 })}`, submit: v => api('PUT', `/bookings/${x.id}`, v) })) render(); });
   // an arrow changes places inside the queue of the same item
   $$('.attese [data-su],.attese [data-giu]', el).forEach(k => { k.type = 'button'; const r = k.closest('tr'), up = 'su' in k.dataset, same = $$(`tr[data-libro="${r.dataset.libro}"]`, r.parentNode), i = same.indexOf(r), j = up ? i - 1 : i + 1; k.disabled = !same[j]; k.onclick = () => { const l = same.map(x => +x.dataset.id); [l[i], l[j]] = [l[j], l[i]]; api('PUT', '/bookings/order', { ids: l }).then(render, fail); }; });

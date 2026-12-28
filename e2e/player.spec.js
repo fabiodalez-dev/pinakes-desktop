@@ -63,3 +63,26 @@ test('a format the system does not play is said', async ({ app, lib }) => {
   await expect(app.locator('#toasts')).toContainText('Riproduzione non riuscita');
   await expect(bar(app)).toHaveCount(0);
 });
+
+test('when the computer changes hands the listening stops, and the place stays with who was listening', async ({ app, lib }) => {
+  const { id, f } = await book(lib, 'zeno.m4b'), bea = (await lib.api('POST', '/readers', { nome: 'Bea' })).id;
+  const order = [];
+  app.on('request', r => { const u = new URL(r.url()).pathname; if (r.method() === 'PUT' && /\/place$|\/readers\/now$/.test(u)) order.push(u.endsWith('/now') ? 'now' : 'place'); });
+  try {
+    await app.open(`/libro/${id}`);
+    await app.locator('#digitali').getByRole('button', { name: /^Ascolta/ }).click();
+    await bar(app).getByRole('button', { name: 'Capitoli e opzioni' }).click();
+    await bar(app).getByRole('button', { name: 'Il fumo' }).click();
+    await app.keyboard.press('Escape');
+    await expect(bar(app).getByRole('button', { name: 'Pausa' })).toBeVisible();
+    await app.getByLabel('Chi usa la biblioteca adesso').selectOption('Bea');
+    await expect(app.getByLabel('Chi usa la biblioteca adesso')).toBeFocused();
+    await expect(bar(app)).toHaveCount(0);
+    // the last word on where it got to is said before the person changes, and none after
+    expect(order.at(-1)).toBe('now');
+    expect(order.at(-2)).toBe('place');
+    expect((await lib.api('GET', `/digital/${f[0]}/marks`)).punto ?? null).toBeNull();
+    await lib.api('PUT', '/readers/now', { id: null });
+    expect((await lib.api('GET', `/digital/${f[0]}/marks`)).punto.secondo).toBeGreaterThanOrEqual(20);
+  } finally { await lib.api('PUT', '/readers/now', { id: null }); await lib.api('DELETE', `/readers/${bea}`); }
+});

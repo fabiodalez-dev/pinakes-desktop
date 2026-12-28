@@ -9,7 +9,7 @@ test('a key is made in the settings, a program uses it, and once revoked it open
   await lib.api('PUT', '/net', { porta: at + 10 });
   await lib.api('POST', '/books', { titolo: 'Emma', autori: [{ nome: 'Jane Austen' }] });
   const call = (key, path, o = {}) => fetch(door + path, { ...o, headers: { authorization: `Bearer ${key}` } });
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=programmi');
   const box = app.locator('#programmi');
   await box.getByRole('button', { name: 'Attiva l’accesso', exact: true }).click();
   await app.locator('dialog').getByLabel('Porta').fill(String(at));

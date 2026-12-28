@@ -1,5 +1,5 @@
 // A box with the choices of one filter and how many items each would give: short lists come with the page, long ones when it is opened.
-import { $, $$, count, get, h, icon, put, rtl, t } from './lib.js';
+import { $, $$, count, fail, get, h, icon, put, rtl, t } from './lib.js';
 
 const rows = (k, list, on) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === on)}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
 export const pickBox = (k, label, on, list) => h`<details class="tendina" data-f="${k}"><summary class="${on ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list, on) : ''}</ul></div></details>`;
@@ -23,10 +23,10 @@ export function wirePicks(el, { asked, now, choose }) {
       const r = d.getBoundingClientRect(), wide = document.documentElement.clientWidth;
       panel.style.insetInlineStart = Math.min(0, wide - 16 - (rtl() ? wide - r.right : r.left) - panel.offsetWidth) + 'px';
       // the arrows may already have gone into the list; one already there is still right: any choice draws the page again
-      if (input) { if (!$('ul', d).contains(document.activeElement)) input.focus(); if (!$('li', d)) fill(d, input.value.trim()); }
+      if (input) { if (!$('ul', d).contains(document.activeElement)) input.focus(); if (!$('li', d)) fill(d, input.value.trim()).catch(fail); }
     };
     let wait;
-    if (input) input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => fill(d, input.value.trim()), 150); };
+    if (input) input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => fill(d, input.value.trim()).catch(fail), 150); };
     d.onkeydown = e => {
       if (e.key === 'Escape') { e.preventDefault(); d.open = false; $('summary', d).focus(); }
       const list = $$('li button', d), i = list.indexOf(document.activeElement);

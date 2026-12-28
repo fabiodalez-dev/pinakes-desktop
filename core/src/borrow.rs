@@ -87,16 +87,18 @@ fn said(v: &Value) -> Res<Option<String>> {
 
 // ---- for who has the link ------------------------------------------------------
 
-/// What the outside knows of an item: what is on its cover, and whether it is at home.
-const PUBLIC: &str = "SELECT l.id, l.titolo, l.sottotitolo, l.anno_pubblicazione, l.tipo_media, l.copertina, \
+/// What the outside knows of an item: what is on its cover, and whether it is at home, counted as the catalogue counts it.
+fn public() -> String {
+    format!("SELECT l.id, l.titolo, l.sottotitolo, l.anno_pubblicazione, l.tipo_media, l.copertina, \
     (SELECT group_concat(nome, ', ') FROM (SELECT a.nome FROM libri_autori j JOIN autori a ON a.id = j.autore_id WHERE j.libro_id = l.id AND j.ruolo IN ('principale', 'co-autore') ORDER BY j.ordine)) AS autori, \
-    (NOT l.non_prestare AND l.copie_totali > (SELECT count(*) FROM prestiti y WHERE y.libro_id = l.id AND y.data_restituzione IS NULL)) AS disponibile";
+    (NOT l.non_prestare AND {}) AS disponibile", catalog::available())
+}
 
 fn page(app: &App, k: &Link) -> Res<Value> {
     let (c, id) = (app.db(), k.person["id"].as_i64().unwrap_or(0));
     let mine = [Sql::Integer(id), Sql::Text(catalog::today())];
     Ok(json!({ "nome": k.person["nome"], "biblioteca": db::setting(&c, "nome")?, "lingua": db::setting(&c, "lingua")?, "catalogo": k.searches,
-        "prestiti": rows(&c, &format!("{PUBLIC}, x.id AS prestito, x.data_prestito, x.data_scadenza, coalesce(x.data_scadenza < ?2, 0) AS scaduto FROM prestiti x JOIN libri l ON l.id = x.libro_id WHERE x.persona_id = ?1 AND x.data_restituzione IS NULL AND l.deleted_at IS NULL ORDER BY coalesce(x.data_scadenza, '9999'), x.id"), &mine)?,
+        "prestiti": rows(&c, &format!("{}, x.id AS prestito, x.data_prestito, x.data_scadenza, coalesce(x.data_scadenza < ?2, 0) AS scaduto FROM prestiti x JOIN libri l ON l.id = x.libro_id WHERE x.persona_id = ?1 AND x.data_restituzione IS NULL AND l.deleted_at IS NULL ORDER BY coalesce(x.data_scadenza, '9999'), x.id", public()), &mine)?,
         "richieste": rows(&c, "SELECT r.id, r.tipo, r.prestito_id, r.testo, r.fino, r.stato, r.risposta, r.created_at, l.titolo FROM richieste r LEFT JOIN libri l ON l.id = r.libro_id WHERE r.persona_id = ? ORDER BY r.stato <> 'aperta', r.id DESC LIMIT 30", &mine[..1])? }))
 }
 fn search(app: &App, r: &Req) -> Res<Value> {
@@ -104,7 +106,7 @@ fn search(app: &App, r: &Req) -> Res<Value> {
     for (a, b) in [("q", "q"), ("page", "page")] { q.query.insert(b.into(), r.q(a).chars().take(200).collect()); }
     let c = app.db();
     let found = catalog::list(&c, &q, false)?;
-    let items = found["items"].as_array().into_iter().flatten().filter_map(|b| rows(&c, &format!("{PUBLIC} FROM libri l WHERE l.id = ?"), &[Sql::Integer(b["id"].as_i64()?)]).ok()?.pop()).collect::<Vec<_>>();
+    let items = found["items"].as_array().into_iter().flatten().filter_map(|b| rows(&c, &format!("{} FROM libri l WHERE l.id = ?", public()), &[Sql::Integer(b["id"].as_i64()?)]).ok()?.pop()).collect::<Vec<_>>();
     Ok(json!({ "items": items, "total": found["total"], "page": found["page"], "per": found["per"] }))
 }
 /// Whether this link shows this item: one of theirs, or any that can be searched.
@@ -143,7 +145,7 @@ pub fn door(app: &App, k: &Link, r: Req) -> Reply {
     let said = match (r.method.as_str(), &p[..]) {
         ("GET", ["borrower"]) => page(app, k),
         ("GET", ["borrower", "books"]) if k.searches => search(app, &r),
-        ("GET", ["borrower", "covers", id]) if id.parse().is_ok_and(|i| sees(app, k, i)) => return app.handle_as(readers::OWNER, Req::new("GET", &format!("/api/covers/{id}?mini=1"), vec![])),
+        ("GET", ["borrower", "covers", id]) if id.parse().is_ok_and(|i| sees(app, k, i)) => return match app.handle_as(readers::OWNER, Req::new("GET", &format!("/api/covers/{id}?mini=1"), vec![])) { Reply::Json(s, mut v) => { if s >= 500 { v["data"] = Value::Null; } Reply::Json(s, v) } f => f },
         ("POST", ["borrower", "ask"]) => r.json().and_then(|b| ask(app, k, &b)),
         // a question nobody has answered yet can be taken back
         ("DELETE", ["borrower", "ask", id]) => app.db().execute("DELETE FROM main.richieste WHERE id = ? AND persona_id = ? AND stato = 'aperta'", params![id.parse::<i64>().unwrap_or(0), k.person["id"].as_i64()]).map_err(Error::from).and_then(|n| if n == 0 { Err(gone()) } else { Ok(json!({})) }),

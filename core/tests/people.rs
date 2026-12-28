@@ -113,6 +113,31 @@ fn a_card_then_the_items() {
 }
 
 #[test]
+fn a_return_is_undone_only_while_a_copy_is_at_home() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "Due copie", "copie_totali": 2 }));
+    let k: Vec<i64> = l.get(&format!("/api/books/{b}"))["esemplari"].as_array().unwrap().iter().map(|k| k["id"].as_i64().unwrap()).collect();
+    let open = || l.get("/api/loans?stato=aperti")["items"].as_array().unwrap().len();
+    let old = l.post("/api/loans", json!({ "libro_id": b, "copia_id": k[1], "persona": "Anna" }))["id"].as_i64().unwrap();
+    l.post(&format!("/api/loans/{old}/return"), json!({}));
+    // its copy has gone since: the loan no longer says which one it was
+    l.del(&format!("/api/exemplars/{}", k[1]));
+    let new = lend(&l, b, "Bruno", "");
+    assert_eq!(l.no("POST", &format!("/api/loans/{old}/reopen"), json!({})), (409, "Tutte le copie sono già in prestito.".into()));
+    assert_eq!(open(), 1, "one copy, one loan");
+    // with the copy at home again it is as before
+    l.post(&format!("/api/loans/{new}/return"), json!({}));
+    l.post(&format!("/api/loans/{old}/reopen"), json!({}));
+    assert!(open() == 1 && l.titles("/api/books?disponibili=1").is_empty());
+    // and what is in the trash is not out with anybody
+    l.post(&format!("/api/loans/{old}/return"), json!({}));
+    l.del(&format!("/api/books/{b}"));
+    assert_eq!(l.no("POST", &format!("/api/loans/{old}/reopen"), json!({})).0, 404);
+    l.post(&format!("/api/books/{b}/restore"), json!({}));
+    assert_eq!(open(), 0);
+}
+
+#[test]
 fn of_several_copies_the_desk_takes_the_right_one() {
     let l = lib();
     let (anna, bruno) = (person(&l, "Anna"), person(&l, "Bruno"));

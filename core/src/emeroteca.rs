@@ -57,14 +57,15 @@ fn issn_end(seven: &str) -> char {
 }
 /// "1234567x" -> "1234-567X", when its last figure is right.
 pub fn issn(s: &str) -> Option<String> {
-    let m = re!(r"\A(?i:issn(?:-l)?:?\s*)?(\d{4})[\s\-–]?(\d{3})([\dXx])\z").captures(text::trim(s))?;
+    let m = re!(r"\A(?i:issn(?:-l)?:?\s*)?([0-9]{4})[\s\-–]?([0-9]{3})([0-9Xx])\z").captures(text::trim(s))?;
     let seven = format!("{}{}", &m[1], &m[2]);
     m[3].eq_ignore_ascii_case(&issn_end(&seven).to_string()).then(|| format!("{}-{}{}", &m[1], &m[2], m[3].to_uppercase()))
 }
-fn ean_ok(s: &str) -> bool { s.len() >= 13 && s.bytes().take(13).enumerate().map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 }).sum::<u32>() % 10 == 0 }
+/// Thirteen figures, the last one right. Anything else is no barcode: a letter has no weight in the sum, and half a letter cannot be cut.
+fn ean_ok(s: &str) -> bool { s.as_bytes().get(..13).is_some_and(|d| d.iter().all(u8::is_ascii_digit) && d.iter().enumerate().map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 }).sum::<u32>() % 10 == 0) }
 /// The barcode the ISSN has when no issue is told by it.
 fn ean_of(issn: &str) -> String {
-    let twelve = format!("977{}00", issn.replace('-', "").chars().take(7).collect::<String>());
+    let twelve = format!("977{}00", issn.chars().filter(char::is_ascii_digit).take(7).collect::<String>());
     let n = twelve.bytes().enumerate().map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 }).sum::<u32>();
     format!("{twelve}{}", (10 - n % 10) % 10)
 }
@@ -109,7 +110,7 @@ fn value(c: &Connection, k: &Kind, id: Option<i64>, name: &str, is: &Is, v: &Val
         Doi => Sql::Text(doi(&s).ok_or_else(|| bad("Codice DOI non valido.", name))?),
         Code => {
             let d: String = s.chars().filter(|x| !x.is_whitespace() && !['-', '+'].contains(x)).collect();
-            if !re!(r"\A\d{8,18}\z").is_match(&d) || d.len() >= 13 && !ean_ok(&d) { return Err(bad("Codice a barre non valido.", name)); }
+            if !re!(r"\A[0-9]{8,18}\z").is_match(&d) || d.len() >= 13 && !ean_ok(&d) { return Err(bad("Codice a barre non valido.", name)); }
             Sql::Text(d)
         }
         Dewey => Sql::Text(Some(s).filter(|s| crate::dewey::is_valid(s)).ok_or_else(|| bad("Codice Dewey non valido.", name))?),
@@ -206,6 +207,8 @@ const HOME: &str = "('posseduto', 'prestato')";
 /// An issue that should be here and is not: said to be missing, or its day is past.
 const LATE: &str = "(f.stato = 'atteso' AND coalesce(f.data_pubblicazione, a.anno || '-12-31') < date('now', 'localtime'))";
 fn gap() -> String { format!("(f.stato IN ('mancante', 'smarrito', 'reclamato') OR {LATE})") }
+/// The same two for a day that is given (`?1`), for who must not ask the clock: what is missing, and what is late.
+pub(crate) fn gap_on() -> (String, String) { let late = LATE.replace("date('now', 'localtime')", "?1"); debug_assert!(late.contains("?1")); (gap().replace(LATE, &late), late) }
 
 fn publishers(c: &Connection, id: i64) -> Res<Vec<Value>> { rows(c, "SELECT e.id, e.nome FROM emeroteca_testate_editori j JOIN editori e ON e.id = j.editore_id WHERE j.testata_id = ? ORDER BY j.ordine, e.id", &[int(id)]) }
 

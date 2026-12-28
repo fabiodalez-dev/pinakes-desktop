@@ -357,3 +357,21 @@ fn codes_and_holdings() {
     assert_eq!(h(&[("1", true), ("2", true), ("4", true), ("3", false), ("Extra", true), ("", true)]), "1-2, 4, Extra, s.n.; lac. 3");
     assert_eq!(h(&[]), "");
 }
+
+/// What is typed where one searches may begin like a barcode and not be one: it is words to look for, never a fault.
+#[test]
+fn what_only_looks_like_a_barcode_is_looked_for_as_words() {
+    let l = lib();
+    let m = mast(&l, json!({ "titolo": "Onde", "issn": "1234-5679" }));
+    // a letter with an accent after twelve figures, signs, figures of other alphabets
+    for q in ["977123456702é", "977-----------", "９７７１２３４５６７００５", "97712345670٠٥", "977123456700\u{1F4D6}"] {
+        let (s, v) = l.call("GET", &format!("/api/periodicals?q={q}"), Value::Null);
+        assert_eq!((s, v["items"].as_array().map(Vec::len)), (200, Some(0)), "{q}: {v}");
+        assert_ne!(l.call("GET", &format!("/api/periodicals/code?v={q}"), Value::Null).0, 500, "{q}");
+    }
+    assert_eq!(l.titles(&format!("/api/periodicals?q={}", ean("977123456700"))), ["Onde"]);
+    // nor are they the bars of an issue
+    for code in ["９７７１２３４５６７００５", "٩٧٧١٢٣٤٥٦٧٠٠٥"] {
+        assert_eq!(field(&l, "POST", "/api/periodicals/issues", json!({ "testata_id": m, "anno": 2020, "numero": "1", "codice": code })), (422, "codice".into()), "{code}");
+    }
+}

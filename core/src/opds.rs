@@ -92,10 +92,13 @@ pub fn route(app: &App, p: &[&str], r: &Req) -> Res<Reply> {
     }
     let c = app.db();
     let w = Words::of(&c)?;
+    // who only looks is told here what their phone is told (home.rs): no tags, and nothing found by what somebody wrote for themselves
+    let looks = crate::readers::who().limited;
+    let ways = || WAYS.iter().filter(|g| !looks || g.at != "tags");
     // a list of items, as the pages of the program would find it
     let books = |at: &str, title: &str, filter: &[(&str, &str)]| -> Res<Reply> {
         let mut ask = Req::new("GET", "", vec![]);
-        for (k, v) in filter.iter().chain(&[("per_lettore", "1"), ("per", &*PER.to_string()), ("page", &*page.to_string())]) { ask.query.insert(k.to_string(), v.to_string()); }
+        for (k, v) in filter.iter().chain(&[("per_lettore", "1"), ("riservati", if looks { "0" } else { "" }), ("per", &*PER.to_string()), ("page", &*page.to_string())]) { ask.query.insert(k.to_string(), v.to_string()); }
         let v = catalog::list(&c, &ask, false)?;
         let mut inside = String::new();
         for b in v["items"].as_array().into_iter().flatten() { inside += &entry(&c, b)?; }
@@ -106,7 +109,7 @@ pub fn route(app: &App, p: &[&str], r: &Req) -> Res<Reply> {
         [] => {
             let name = crate::db::setting(&c, "nome")?.filter(|n| !n.is_empty()).unwrap_or_else(|| "Pinakes".into());
             let mut inside = door("/opds/recent", &w.say("Ultimi arrivi"), BOOKS) + &door("/opds/books", &w.say("Tutti i titoli"), BOOKS);
-            for g in &WAYS { inside += &door(&format!("/opds/{}", g.at), &w.say(g.name), FOLDER); }
+            for g in ways() { inside += &door(&format!("/opds/{}", g.at), &w.say(g.name), FOLDER); }
             Ok(feed(&w, "/opds", &name, FOLDER, None, &inside))
         }
         ["recent"] => books("/opds/recent", &w.say("Ultimi arrivi"), &[]),
@@ -116,14 +119,14 @@ pub fn route(app: &App, p: &[&str], r: &Req) -> Res<Reply> {
             books(&format!("/opds/books?q={}", url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()), &q, &[("q", &q), ("sort", "titolo")])
         }
         [at] => {
-            let g = WAYS.iter().find(|g| g.at == *at).ok_or_else(home::gone)?;
+            let g = ways().find(|g| g.at == *at).ok_or_else(home::gone)?;
             let l = rows(&c, &format!("SELECT DISTINCT x.id, x.{0} AS nome FROM {1} WHERE l.deleted_at IS NULL AND {HAS} ORDER BY in_ordine(x.{0}), x.id LIMIT ? OFFSET ?", g.called, g.from), &[Sql::Integer(PER + 1), Sql::Integer((page - 1) * PER)])?;
             let inside: String = l.iter().take(PER as usize).map(|v| door(&format!("/opds/{at}/{}", v["id"]), v["nome"].as_str().unwrap_or(""), BOOKS)).collect();
             let here = format!("/opds/{at}");
             Ok(feed(&w, &here, &w.say(g.name), FOLDER, (l.len() as i64 > PER).then(|| format!("{here}?page={}", page + 1)), &inside))
         }
         [at, id] => {
-            let (g, id) = (WAYS.iter().find(|g| g.at == *at).ok_or_else(home::gone)?, num(id)?);
+            let (g, id) = (ways().find(|g| g.at == *at).ok_or_else(home::gone)?, num(id)?);
             let table = g.from.split(' ').next().unwrap_or("");
             let v = rows(&c, &format!("SELECT {} AS nome FROM {table} WHERE id = ?", g.called), &[Sql::Integer(id)])?.pop().ok_or_else(home::gone)?;
             books(&format!("/opds/{at}/{id}"), v["nome"].as_str().unwrap_or(""), &[(g.filter, &id.to_string()), ("sort", g.sort)])

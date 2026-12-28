@@ -4,6 +4,7 @@ const { test, expect } = require('./lib.js');
 test('what the catalogues say stands beside what is written, and only what is chosen is taken', async ({ app: page, lib }) => {
   const b = await lib.api('POST', '/books', { titolo: 'Titolo mio', isbn13: '9788806219352' });
   await page.open(`/libro/${b.id}`);
+  await page.locator('#altro').click();
   await page.getByRole('button', { name: 'Confronta' }).click();
   const box = page.getByRole('dialog', { name: 'Confronta con i cataloghi' });
   const title = box.getByRole('group', { name: 'Titolo', exact: true });
@@ -13,6 +14,9 @@ test('what the catalogues say stands beside what is written, and only what is ch
   const house = box.getByRole('group', { name: 'Editore' });
   await expect(house.getByRole('checkbox')).toBeChecked();
   await expect(house).toContainText('Niente');
+  // the plot the catalogues have for this Italian edition is in English: that is said beside it, before it is taken
+  await expect(box.getByRole('group', { name: 'Descrizione', exact: true })).toContainText('Nei cataloghi · English');
+  await expect(house).not.toContainText('·');
   await box.getByRole('group', { name: 'Anno' }).getByRole('checkbox').uncheck();
   await box.getByRole('button', { name: 'Prendi i campi scelti' }).click();
   await expect(box).toHaveCount(0);
@@ -21,6 +25,7 @@ test('what the catalogues say stands beside what is written, and only what is ch
   expect(now.editori).toHaveLength(1);
   expect(now.anno_pubblicazione).toBeNull();
   // the second time the title is wanted too
+  await page.locator('#altro').click();
   await page.getByRole('button', { name: 'Confronta' }).click();
   await title.getByRole('checkbox').check();
   await box.getByRole('button', { name: 'Prendi i campi scelti' }).click();

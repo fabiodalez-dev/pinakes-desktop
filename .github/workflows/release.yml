@@ -22,7 +22,7 @@ jobs:
         with: { key: '${{ matrix.target }}' }
       - name: Libraries of the system
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf file libfuse2 rpm
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf file libfuse2 rpm
       - name: The tag is the version
         if: github.ref_type == 'tag'
         shell: bash

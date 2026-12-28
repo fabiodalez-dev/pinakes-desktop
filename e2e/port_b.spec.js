@@ -101,7 +101,7 @@ test('a late loan with a new date is late no more', async ({ app, lib }) => {
   await expect(app.locator('tbody')).toContainText('Scaduto');
   await expect(app.locator('#late')).toHaveText('1');
   const d = app.getByRole('dialog');
-  await app.locator('[data-mod]').click();
+  await app.locator('[data-menu]').click(); await app.locator('[data-mod]').click();
   await expect(d.getByLabel('Rientro previsto')).toHaveValue('2026-01-10');
   await expect(d.getByLabel('Rientro previsto')).toHaveAttribute('type', 'date');
   await d.getByLabel('Rientro previsto').fill('2999-01-01');
@@ -245,6 +245,7 @@ test('from the wish list to the shelf', async ({ app, lib }) => {
   await app.open('/desideri');
   await app.locator('.volume a', { hasText: 'Desiderato' }).click();
   await app.getByRole('button', { name: 'L’ho comprato' }).click();
+  await app.locator('dialog').getByRole('button', { name: 'Aggiungi alla collezione' }).click();
   await app.toast('Ora è nella tua collezione.');
   await app.open('/libri?q=desiderato');
   await hits(app, 1);
@@ -254,8 +255,8 @@ test('settings stay after a reload', async ({ app }) => {
   await app.open('/impostazioni');
   await app.locator('[name=giorni_prestito]').fill('21');
   await app.locator('[name=nome]').fill('Casa "Rossi" & <b>figli</b>');
-  await app.locator('form button.p').click();
-  await app.toast('Salvato.');
+  await app.locator('#generali button.p').click();
+  await expect(app.locator('#generali .azioni .accanto')).toHaveText('Salvato');
   await app.open('/impostazioni');
   await expect(app.locator('[name=giorni_prestito]')).toHaveValue('21');
   await expect(app.locator('[name=nome]')).toHaveValue('Casa "Rossi" & <b>figli</b>');

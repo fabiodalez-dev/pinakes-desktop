@@ -127,3 +127,24 @@ test('an archive goes out and comes back', async ({ app, lib }) => {
   await expect(app.locator('.fondi li')).toHaveCount(1);
   await expect(app.locator('.fondi li')).toContainText('Carte Rossi');
 });
+
+test('the form of a unit left with something written asks first, and once saved lets go', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/archives/units', { constructed_title: 'Carte da non perdere', reference_code: 'G9', level: 'fonds', soggetti: [{ nome: 'Anna Guardi', role: 'creator', type: 'person' }] });
+  const asks = async () => { await expect(app.locator('dialog')).toContainText('Uscire senza salvare?'); await app.locator('dialog').getByRole('button', { name: 'Annulla' }).click(); };
+  await app.open(`/archivi/${id}/modifica`);
+  await app.locator('#scheda [name=extent]').fill('7 scatole');
+  await app.locator('#scheda').getByRole('link', { name: 'Annulla' }).click();
+  await asks();
+  await expect(app.locator('#scheda [name=extent]')).toHaveValue('7 scatole');
+  await app.getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Salvato.');
+  await expect(app.locator('main')).toContainText('7 scatole');
+  // a person taken off is a change like any other
+  await app.open(`/archivi/${id}/modifica`);
+  await app.locator('#ruoli .ruolo').getByRole('button', { name: 'Togli' }).click();
+  await app.locator('#side a[href="#/libri"]').click();
+  await asks();
+  await app.getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', `/archives/units/${id}`)).soggetti).toEqual([]);
+});

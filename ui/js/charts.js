@@ -2,13 +2,13 @@
 import { $, $$, count, fail, h, savePicture, t, toast } from './lib.js';
 
 let seq = 0;
-const wide = () => Math.max(320, Math.min(760, innerWidth - 48));
+export const wide = () => Math.max(320, Math.min(760, innerWidth - 48));
 const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
 /** A round number not smaller than the largest one, which halves well. */
 const ceiling = n => { const p = 10 ** Math.floor(Math.log10(Math.max(n, 2))); return [2, 4, 6, 10].map(k => k * p).find(k => k >= n); };
 /** The words for who does not see the drawing: what it is, how much in all, where the most is. */
-const spoken = (name, cells) => { const top = cells.reduce((a, b) => b[1] > a[1] ? b : a, ['', 0]); return `${name}. ${t('In tutto {n}; il massimo è {m}, {q}.', { n: count(cells.reduce((a, b) => a + b[1], 0)), m: count(top[1]), q: top[0] })}`; };
-const frame = (name, words, W, H, body, head, rows, links) => h`<figure class="grafico" data-nome="${name}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${words}">${body}</svg>
+export const spoken = (name, cells) => { const top = cells.reduce((a, b) => b[1] > a[1] ? b : a, ['', 0]); return `${name}. ${t('In tutto {n}; il massimo è {m}, {q}.', { n: count(cells.reduce((a, b) => a + b[1], 0)), m: count(top[1]), q: top[0] })}`; };
+export const frame = (name, words, W, H, body, head, rows, links) => h`<figure class="grafico" data-nome="${name}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${words}" direction="ltr">${body}</svg>
   <figcaption><details><summary>${t('Numeri in tabella')}</summary><div class="tabw" tabindex="0" role="group" aria-label="${name}"><table class="tab"><caption class="sr">${name}</caption><thead><tr>${head.map(x => h`<th scope="col">${x}</th>`)}</tr></thead><tbody>${rows.map(([a, ...r], i) => h`<tr><th scope="row">${links?.[i] ? h`<a href="${links[i]}">${a}</a>` : a}</th>${r.map(x => h`<td class="num">${typeof x === 'number' ? count(x) : x}</td>`)}</tr>`)}</tbody></table></div></details>
   <button type="button" class="link" data-disegno>${t('Salva l’immagine')}<span class="sr">: ${name}</span></button></figcaption></figure>`;
 

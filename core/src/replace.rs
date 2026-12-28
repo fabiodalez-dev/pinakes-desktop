@@ -35,6 +35,7 @@ pub fn run(app: &App, b: &Value) -> Res<Value> {
     let trial = on("prova");
     if !trial { copies::make(app, &c, "modifica")?; }
     let t = c.unchecked_transaction()?;
+    crate::story::from("sostituzione");
     let r = each(&t, field, own, b["ids"].as_array(), |s| re.replace_all(s, regex::NoExpand(put)).into_owned())?;
     if trial { t.rollback()? } else { t.commit()? }
     Ok(r)

@@ -63,6 +63,7 @@ test('shelves: create, put, order by hand, sort', async ({ app, lib }) => {
 test('labels: one book, a sheet for the shelf, the shelves', async ({ app }) => {
   await app.open('/libri?q=alfa');
   await app.locator('.volume a').first().click();
+  await app.locator('#altro').click();
   await app.getByRole('button', { name: 'Etichetta' }).click();
   const make = () => app.save_(() => app.getByRole('dialog').getByRole('button', { name: 'Crea il PDF' }).click());
   await expect(app.getByRole('dialog').getByLabel('Etichette già usate')).toBeHidden();
@@ -85,7 +86,9 @@ test('a loan: out, late, back; one copy is lent once', async ({ app }) => {
   await d.getByLabel('A chi').fill('Marta'); await d.getByLabel('Dal').fill('2024-01-01'); await d.getByLabel('Rientro previsto').fill('2024-02-01');
   await d.getByRole('button', { name: 'Presta' }).click();
   await expect(app.getByRole('dialog')).toHaveCount(0);
-  await expect(app.locator('#presta')).toBeDisabled();
+  // the only copy is out: what is in sight is taking it back
+  await expect(app.locator('#presta')).toHaveCount(0);
+  await expect(app.locator('#riprendi')).toHaveText('Riprendi da Marta');
   await expect(app.locator('#late')).toHaveText('1');
   await app.open('/prestiti?stato=scaduti');
   await expect(app.locator('tbody')).toContainText('Marta');
@@ -104,6 +107,8 @@ test('a wish is no book until it is bought', async ({ app }) => {
   await app.open('/desideri');
   await app.locator('.volume a').first().click();
   await app.getByRole('button', { name: 'L’ho comprato' }).click();
+  // what it cost and where may be said, or not
+  await app.locator('dialog').getByRole('button', { name: 'Aggiungi alla collezione' }).click();
   await expect(app.getByRole('button', { name: 'L’ho comprato' })).toHaveCount(0);
   await app.open('/libri?q=subito');
   await expect(app.locator('.volume')).toHaveCount(1);
@@ -153,36 +158,51 @@ test('a backup brings everything back', async ({ app, lib }) => {
 test('the Discogs token: where to get it, and whether it is good', async ({ app }) => {
   await app.open('/aggiungi?tipo=disco');
   await app.getByRole('link', { name: 'Aggiungi il token' }).click();
+  await app.locator('[data-sezione=servizi]').click();
   await app.evaluate(() => { window.open = u => { window.opened = u; }; });
   await app.getByRole('button', { name: 'Crea il token sul sito di Discogs' }).click();
   expect(await app.evaluate(() => window.opened)).toBe('https://www.discogs.com/settings/developers');
   let stato, asked = 0;
   await app.route('**/api/settings/discogs', r => { asked++; return r.fulfill({ json: { stato } }); });
-  for (const [k, w] of [['rifiutato', 'Discogs rifiuta il token'], ['muto', 'Discogs non risponde'], ['ok', 'Discogs accetta il token.']]) {
+  const card = app.locator('[data-fonte=discogs]');
+  for (const [k, w] of [['rifiutato', 'Chiave rifiutata'], ['muto', 'Non risponde'], ['ok', 'Collegato']]) {
     stato = k;
     await app.getByLabel('Token di Discogs').fill('prova-' + k);
-    await app.locator('form button.p').click();
-    await app.toast(w);
+    await card.getByRole('button', { name: 'Salva e prova' }).click();
+    // kept in any case; what Discogs says of it is the state of the service
+    await expect(card.locator('.stato')).toHaveText(w);
+    await expect(card.locator('.azioni .accanto')).toHaveText('Salvato');
     await expect(app.getByLabel('Token di Discogs')).toHaveValue('prova-' + k);
   }
   // a token that did not change is not tried again
   await app.getByLabel('Nome della biblioteca').fill('Casa');
-  await app.locator('form button.p').click();
-  await expect(app.locator('#toasts')).toContainText('Salvato.');
+  await app.locator('#generali button.p').click();
+  await expect(app.locator('#generali .azioni .accanto')).toHaveText('Salvato');
   expect(asked).toBe(3);
   await app.open('/aggiungi?tipo=disco');
   await expect(app.getByRole('link', { name: 'Aggiungi il token' })).toHaveCount(0);
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=servizi');
   await app.getByLabel('Token di Discogs').fill('');
-  await app.locator('form button.p').click();
-  await app.toast('Salvato.');
+  await card.getByRole('button', { name: 'Salva e prova' }).click();
+  await expect(card.locator('.azioni .accanto')).toHaveText('Salvato');
 });
 test('settings and the other languages', async ({ app }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=servizi');
   await app.getByLabel('Token di Discogs').fill('abc'); await app.getByLabel('Nome della biblioteca').fill('Casa Rossi');
+  // another language draws the whole window again: what was being written stays, still to be saved, and the keyboard is on the choice
+  await app.locator('[name=lingua]').selectOption('da');
+  await expect(app.locator('html')).toHaveAttribute('lang', 'da');
+  await expect(app.locator('[name=lingua]')).toBeFocused();
+  await expect(app.locator('[name=discogs_token]')).toHaveValue('abc');
+  await expect(app.locator('[name=nome]')).toHaveValue('Casa Rossi');
+  await expect(app.locator('.f:has([name=nome]) > label .accanto')).toBeVisible();
+  await expect(app.getByRole('dialog')).toHaveCount(0);
+  await app.locator('[data-prova=discogs]').click();
+  await expect(app.locator('[data-fonte=discogs] .azioni .accanto')).toBeVisible();
+  await app.locator('#generali button.p').click();
+  await expect(app.locator('#generali .azioni .accanto')).toBeVisible();
   for (const [l, w] of [['de', 'Bibliothek'], ['fr', 'bibliothèque'], ['da', 'bibliotek'], ['es', 'biblioteca'], ['ca', 'biblioteca'], ['en', 'library'], ['it', 'biblioteca']]) {
     await app.locator('[name=lingua]').selectOption(l);
-    await app.locator('form button.p').click();
     await expect(app.locator('html')).toHaveAttribute('lang', l);
     await app.open('/');
     await expect(app.locator('h1')).toContainText(new RegExp(w, 'i'));
@@ -199,8 +219,8 @@ test('every page stands on a narrow window, with nothing cut off', async ({ app 
 });
 
 test('the services of import are named, and each says how it stands', async ({ app }) => {
-  await app.open('/impostazioni');
-  await expect(app.getByRole('group', { name: 'Servizi di importazione' })).toBeVisible();
+  await app.open('/impostazioni?s=servizi');
+  await expect(app.getByRole('heading', { name: 'Servizi di importazione' }).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
   await expect(app.locator('.fonti')).toContainText('MusicBrainz');
   for (const [id, name, field] of [['discogs', 'Discogs', 'Token di Discogs'], ['google', 'Google Books', 'Chiave Google Books']]) {
     const card = app.locator('.servizio', { has: app.getByRole('heading', { name }) });
@@ -211,7 +231,7 @@ test('the services of import are named, and each says how it stands', async ({ a
       await expect(card.locator('.stato')).toHaveText(word);
       await app.unroute(`**/api/settings/${id}`);
     }
-    await app.open('/impostazioni');
+    await app.open('/impostazioni?s=servizi');
     await expect(card.getByLabel(field)).toHaveValue('prova-ok');
     await expect(card.locator('.stato')).toHaveText('Configurato');
     await card.getByLabel(field).fill('');
@@ -221,7 +241,7 @@ test('the services of import are named, and each says how it stands', async ({ a
 });
 
 test('a server of one’s own is set, tried, and says what it gave', async ({ app, lib }) => {
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=servizi');
   const card = app.locator('.servizio', { has: app.getByRole('heading', { name: 'Server API personale' }) }), go = () => card.getByRole('button', { name: 'Salva e prova' }).click();
   await card.getByLabel('Indirizzo del server').fill('https://libri.example.org:8443/{isbn}'); await go();
   await expect(card.locator('.err')).toHaveText('Serve un indirizzo pubblico, senza porta né password.');

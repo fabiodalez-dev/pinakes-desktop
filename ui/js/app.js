@@ -1,4 +1,5 @@
-import { $, $$, api, by, count, cover, day, direction, fail, frameTheme, get, h, icon, inside, LANGS, loadTypes, put, scanButton, setLocale, shelf, statesOf, t, toast, TYPES, waitFocus } from './lib.js';
+import { $, $$, afterUndo, api, by, count, cover, day, direction, fail, forget, frameTheme, get, h, icon, inside, LANGS, loadTypes, plural, put, scanButton, setLocale, shelf, statesOf, sweep, t, toast, TYPES, waitFocus } from './lib.js';
+import { forgetRecent, key, lastOperations, MOD, palette, setup } from './palette.js';
 import * as books from './books.js';
 import { desktop, personalPage } from './shelf.js';
 import * as rest from './rest.js';
@@ -13,6 +14,8 @@ import { group, groups, serie, seriesList } from './groups.js';
 import { namesList, oneName } from './names.js';
 import { genreList, oneGenre } from './genres.js';
 import { fromCalibre } from './calibre.js';
+import { fromReaders } from './clippings.js';
+import { textSearch } from './fulltext.js';
 import { fromFiles } from './digital.js';
 import { editBook } from './edit.js';
 import { filePage } from './file.js';
@@ -23,13 +26,15 @@ import { reader } from './reader.js';
 import { view } from './view.js';
 import { covers, paint, turn } from './motion.js';
 import { desk, people, person } from './people.js';
-import { move, shelves, oneShelf } from './places.js';
+import { check, move, shelves, oneShelf } from './places.js';
+import { arrival, box, moved, moving } from './moving.js';
 import { batch, tidy } from './tidy.js';
 import { loan, loans, month, taken, waits } from './loans.js';
 import { figures } from './figures.js';
 import { entrance } from './home.js';
 import { kinds as kindsPage } from './kinds.js';
 import { point, timer } from './sessions.js';
+import { daily, wireDaily } from './habit.js';
 import { chooser, wishes } from './readers.js';
 import { pocket } from './pocket.js';
 import { site } from './site.js';
@@ -37,6 +42,14 @@ import { friends } from './friends.js';
 import { extensions } from './extensions.js';
 import { spines } from './spines.js';
 import { jellyfin, linked, propose } from './linked.js';
+import { bell, notices } from './notices.js';
+import { line as copiesLine } from './copies.js';
+import { door, locked } from './lock.js';
+import { quickPage } from './quick.js';
+import { releases, releasesLine } from './releases.js';
+import { left, leftOne } from './left.js';
+import { ordersLine } from './orders.js';
+import { spendingLine } from './budget.js';
 
 const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi ha i tuoi libri')], ['/persone', 'gente', t('Persone'), t('A chi presti')], ['/banco', 'camera', t('Presta e riprendi'), t('Leggi i codici')]] : [
   ['/', 'casa', t('Panoramica'), t('Letture e novità')], ['/libri', 'libri', t('Collezione'), t('Libri, dischi e film')], ['/aggiungi', 'piu', t('Aggiungi'), t('Codice, titolo o a mano')],
@@ -47,11 +60,17 @@ const MENU = () => inside.lends ? [['/prestiti', 'mano', t('Prestiti'), t('Chi h
 ];
 
 function side() {
-  put($('#side'), h`<div class="brand"><a href="#/" aria-label="Pinakes"><img class="logo" src="logo.png" alt=""><img class="segno" src="icon.png" alt=""></a><button id="stringi" class="b q ico" type="button">${icon('barra')}</button><button id="menu" class="b ico" aria-label="${t('Menu')}" aria-expanded="false">${icon('menu')}</button></div>
-    ${MENU().map(m => m ? h`<a class="voce" href="#${m[0]}">${icon(m[1])}<span>${m[2]}<small>${m[3]}</small></span>${m[0] === '/prestiti' ? h`<span class="n" id="late"></span>` : ''}</a>` : h`<hr>`)}`);
+  // the last group, files and settings, never leaves: what is above it scrolls when the window is low
+  const groups = MENU().reduce((l, m) => { if (m) l.at(-1).push(m); else l.push([]); return l; }, [[]]).filter(g => g.length), last = groups.length > 2 ? groups.pop() : null;
+  const voce = m => h`<a class="voce" href="#${m[0]}">${icon(m[1])}<span>${m[2]}<small>${m[3]}</small></span>${m[0] === '/prestiti' ? h`<span class="n" id="late"></span>` : ''}</a>`;
+  put($('#side'), h`<div class="brand"><a href="#/" aria-label="Pinakes"><img class="logo" src="logo.png" alt=""><img class="segno" src="icon.png" alt=""></a>${inside.is ? '' : h`<a id="campana" class="b q ico" href="#/avvisi" aria-label="${t('Avvisi')}">${icon('campana')}<span class="n"></span></a>`}<button type="button" class="b q ico" id="ultime" aria-haspopup="dialog" aria-label="${t('Ultime operazioni')}" title="${t('Ultime operazioni')}">${icon('annulla')}</button><button id="stringi" class="b q ico" type="button">${icon('barra')}</button>
+      <button type="button" class="b" id="vai" aria-haspopup="dialog" aria-keyshortcuts="${MOD === '⌘' ? 'Meta' : 'Control'}+K">${icon('cerca')}<span>${t('Cerca o vai a…')}</span><kbd aria-hidden="true">${MOD}K</kbd></button>
+      <button id="menu" class="b ico" aria-label="${t('Menu')}" aria-expanded="false">${icon('menu')}</button></div>
+    <div class="voci">${groups.map((g, i) => h`${i ? h`<hr>` : ''}${g.map(voce)}`)}</div>${last ? h`<div class="fisse"><hr>${last.map(voce)}</div>` : ''}`);
   fillStatus();
   $('#side').setAttribute('aria-label', t('Menu'));
   $('#menu').onclick = () => $('#menu').setAttribute('aria-expanded', String($('#side').classList.toggle('aperto')));
+  $('#vai').onclick = e => palette(e.currentTarget); $('#ultime').onclick = e => lastOperations(e.currentTarget);
 }
 /** The menu with its words, or with the icons alone: remembered, the same on every page. */
 function narrow(on) {
@@ -59,20 +78,23 @@ function narrow(on) {
   const b = $('#stringi'), words = on ? t('Mostra i nomi nel menu') : t('Lascia solo le icone nel menu');
   b.setAttribute('aria-label', words); b.title = `${words} (m)`;
   $$('#side a.voce').forEach(a => { a.title = on ? $('span', a).firstChild.textContent : ''; });
+  $('#vai').title = `${t('Cerca o vai a…')} (${MOD}K)`;
 }
 const fold = () => { const on = !document.body.classList.contains('stretta'); narrow(on); api('PUT', '/settings', { barra: on ? 'icone' : '' }).catch(fail); };
 export async function late() {
   const n = (await get('/loans', { stato: 'scaduti' })).items.length;
   if ($('#late')) { $('#late').textContent = n || ''; $('#late').title = n ? t('Prestiti scaduti: {n}', { n }) : ''; }
+  await bell();
 }
 
-/** The kinds of item: name, icon, where to add one, and the words for "done" and "to do". */
+const read = n => plural(n, 'letto', 'letti'), heard = n => plural(n, 'ascoltato', 'ascoltati'), seen = n => plural(n, 'visto', 'visti'), played = n => plural(n, 'giocato', 'giocati');
+/** The kinds of item: name, icon, where to add one, and the words for "done", which follow how many they are, and for "to do". */
 export const KINDS = () => ({
-  '': [t('Tutto'), 'griglia', t('Aggiungi un libro'), t('letti'), t('da leggere')], libro: [t('Libri'), 'libri', t('Aggiungi un libro'), t('letti'), t('da leggere')],
-  disco: [t('Dischi'), 'disco', t('Aggiungi un disco'), t('ascoltati'), t('da ascoltare')], dvd: [t('Film'), 'film', t('Aggiungi un film'), t('visti'), t('da vedere')],
-  audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), t('ascoltati'), t('da ascoltare')], fumetto: [t('Fumetti'), 'fumetto', t('Aggiungi un fumetto'), t('letti'), t('da leggere')],
-  videogioco: [t('Videogiochi'), 'pad', t('Aggiungi un videogioco'), t('giocati'), t('da giocare')], gioco: [t('Giochi da tavolo'), 'dado', t('Aggiungi un gioco da tavolo'), t('giocati'), t('da giocare')],
-  altro: [t('Altro'), 'scatola', t('Aggiungi'), t('letti'), t('da leggere')], ...Object.fromEntries(Object.values(TYPES).filter(x => !x.di_serie).map(x => [x.codice, [x.nome, x.icona, t('Aggiungi'), t('letti'), t('da leggere')]])),
+  '': [t('Tutto'), 'griglia', t('Aggiungi un libro'), read, t('da leggere')], libro: [t('Libri'), 'libri', t('Aggiungi un libro'), read, t('da leggere')],
+  disco: [t('Dischi'), 'disco', t('Aggiungi un disco'), heard, t('da ascoltare')], dvd: [t('Film'), 'film', t('Aggiungi un film'), seen, t('da vedere')],
+  audiolibro: [t('Audiolibri'), 'cuffie', t('Aggiungi un audiolibro'), heard, t('da ascoltare')], fumetto: [t('Fumetti'), 'fumetto', t('Aggiungi un fumetto'), read, t('da leggere')],
+  videogioco: [t('Videogiochi'), 'pad', t('Aggiungi un videogioco'), played, t('da giocare')], gioco: [t('Giochi da tavolo'), 'dado', t('Aggiungi un gioco da tavolo'), played, t('da giocare')],
+  altro: [t('Altro'), 'scatola', t('Aggiungi'), read, t('da leggere')], ...Object.fromEntries(Object.values(TYPES).filter(x => !x.di_serie).map(x => [x.codice, [x.nome, x.icona, t('Aggiungi'), read, t('da leggere')]])),
 });
 const CHOICES = ['q', 'stato', 'genere', 'posizione', 'lingua', 'anno_da', 'anno_a', 'preferiti', 'prestati'];
 
@@ -96,6 +118,9 @@ async function home(el, _m, q) {
   // copies next to the library do not survive the disk they are on
   const old = s.totali.libri >= 20 && !(Date.now() - new Date(set_.ultimo_backup || 0) < 30 * 864e5);
   const ends = await papers.warning();
+  const kept = await copiesLine(), fresh = await releasesLine();
+  // what is on its way, and what the month has cost of what was meant: said only when there is something to say
+  const lines = [await ordersLine(), await spendingLine(set_)].filter(Boolean), buying = lines.length ? h`<div class="avviso" id="acquisti">${lines}</div>` : '';
   const kinds = KINDS(), [, , addOne, done, todo] = kinds[media] ?? kinds[''];
   const addTo = '#/aggiungi' + (media && media !== 'libro' ? '?tipo=' + media : '');
   const T = o.totali, add = h`<a class="b p" href="${addTo}">${icon('piu')}${addOne}</a>`;
@@ -122,17 +147,19 @@ async function home(el, _m, q) {
   const bars = (l, k, name) => { const max = Math.max(1, ...l.map(x => x.n)); return h`<ul class="barre">${l.slice(0, 8).map(x => h`<li><span><a class="link" href="#${to({ [k]: x.id })}">${name(x)}</a></span><i style="width:${x.n / max * 100}%"></i><span>${count(x.n)}</span></li>`)}</ul>`; };
   // a room whose things all stand in one place inside it would only say the same twice
   const rooms = o.posizioni.filter(x => !o.posizioni.some(y => y.parent_id === x.id && y.n === x.n));
+  // the reading of today and this day in other years: of who is here, on the page of the whole library
+  const cards = shows || media || !T.libri ? '' : await daily(reading.items);
   put(el, h`<div class="testa"><div><h1>${t('La tua biblioteca')}</h1></div>${add}</div>
-    ${steps}${old && !steps ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}${ends}
+    ${steps}${old && !steps ? h`<p class="avviso" id="vecchia">${set_.ultimo_backup ? t('L’ultima copia completa è del {d}.', { d: day(set_.ultimo_backup) }) : t('Non hai ancora una copia completa della biblioteca.')} <a href="#/scambio">${t('Salvane una')}</a></p>` : ''}${ends}${kept}${buying}${fresh}
     <nav class="tipi" aria-label="${t('Tipo')}">${tabs.map(([k, [name, i]]) => h`<a href="#${to({ media: k })}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${name}</span><b>${count(k ? here[k] ?? 0 : o.tipi.reduce((a, x) => a + x.n, 0))}</b></a>`)}</nav>
-    <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${t('titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(T.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${t('desideri')}</a></li></ul>
+    <ul class="cifre"><li><a href="#${to({}, '/libri')}"><b>${count(T.libri)}</b>${plural(T.libri, 'titolo', 'titoli')}</a></li><li><a href="#${to({ stato: 'letto' }, '/libri')}"><b>${count(T.letti)}</b>${done(T.letti)}</a></li><li><a href="#${to({ stato: 'da_leggere' }, '/libri')}"><b>${count(T.da_leggere)}</b>${todo}</a></li><li><a href="#${media || chosen ? to({ prestati: 1 }, '/libri') : '/prestiti'}"><b>${count(media || chosen ? T.prestati : s.prestati)}</b>${t('in prestito')}</a></li><li><a href="#/desideri${media ? '?media=' + media : ''}"><b>${count(T.desiderata)}</b>${plural(T.desiderata, 'desiderio', 'desideri')}</a></li></ul>
     ${T.libri || chosen ? h`<form class="barra scegli-casa" role="search"><label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca')}</span><input type="search" name="q" value="${p.q}" placeholder="${t('Titolo, autore, ISBN, parola chiave')}"></label>${scanButton('cerca')}
       ${lists.map(([k, l, v]) => h`<label><span class="sr">${l}</span><select name="${k}" class="${p[k] ? 'on' : ''}"><option value="">${l}</option>${v.map(([id, name, n]) => h`<option value="${id}" ${String(id) === p[k] ? h`selected` : ''}>${name} (${count(n)})</option>`)}</select></label>`)}
       ${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('prestati', t('In prestito'), T.prestati)}
       ${shows ? h`<label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['voto', t('Voto')]].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label><a class="link" href="#/${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</form>` : ''}
     ${shows ? h`<section id="trovati"><div class="testa"><h2 role="status">${t('Risultati: {n}', { n: count(last.total) })}</h2>${last.total ? h`<a class="link" href="#${to({}, '/libri')}">${last.total > 24 ? t('Vedi tutti') : t('Apri nella collezione')}</a>` : ''}</div>
-      ${last.items.length ? books.shelfGrid(last.items) : h`<div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}<div class="quasi"></div></section>`
-    : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`
+      ${last.items.length ? h`${books.shelfGrid(last.items)}<div class="quasi"></div>` : h`<div class="quasi"></div><div class="vuoto"><h2>${t('Nessun libro corrisponde')}</h2><p>${t('Prova con meno parole o togli qualche filtro.')}</p></div>`}</section>`
+    : !T.libri ? h`<div class="vuoto"><h2>${t('Qui non c’è ancora niente')}</h2><p>${t('Bastano un codice o un titolo.')}</p><div class="azioni">${add}</div></div>` : h`${cards}
     ${reading.items.length ? h`<section><h2>${t(words.in_lettura)}</h2><br><div class="lettura">${reading.items.map(b => h`<article data-id="${b.id}"><a href="#/libro/${b.id}">${cover(b, true)}</a><div><a href="#/scheda/${b.id}">${b.titolo}</a><p>${by(b)}</p>
       ${point(b)[1] ? h`<progress max="${point(b)[1]}" value="${b.pagina_corrente ?? 0}" aria-label="${t('Avanzamento')}"></progress>` : ''}
       <form><label for="punto-${b.id}">${point(b)[0]}</label><input id="punto-${b.id}" name="p" type="number" min="0" ${point(b)[1] ? h`max="${point(b)[1]}"` : ''} value="${b.pagina_corrente ?? ''}">${point(b)[1] ? h`<span>/ ${count(point(b)[1])}</span>` : ''}<button class="b">${t('Segna')}</button></form></div></article>`)}</div></section>` : ''}
@@ -140,13 +167,14 @@ async function home(el, _m, q) {
     ${first.items.length ? h`<section class="sez" id="attesa"><div class="testa"><h2>${t('Ti aspettano da più tempo')}</h2><a class="link" href="#${to({ stato: 'da_leggere' })}">${t('Vedi tutti')}</a></div>${books.shelfGrid(first.items)}</section>` : ''}
     ${o.generi.length || o.posizioni.length ? h`<div class="duecol sez">${o.generi.length ? h`<section><h2>${t('Generi')}</h2><br>${bars(o.generi, 'genere', x => x.nome)}</section>` : ''}${o.posizioni.length ? h`<section><h2>${t('Scaffali')}</h2><br>${bars(rooms, 'posizione', shelf)}</section>` : ''}</div>` : ''}
     ${out.items.length ? h`<section class="sez"><div class="testa"><h2>${t('Fuori casa')}</h2><a class="link" href="#/prestiti">${t('Vedi tutti')}</a></div>${rest.loanTable(out.items.slice(0, 6), true)}</section>` : ''}`}`);
-  hide();
+  hide(); rest.wireLoans(el); wireDaily(el, () => home(el, _m, q), reading?.items);
   if (p.q) books.nearly($('.quasi', el), { ...p, desiderata: 0 }, to, books.shelfGrid);
   const bar = $('.scegli-casa', el);
   if (bar) {
     // the page is drawn again after a choice: whoever uses the keyboard stays where they were
     const set = (n, focus) => { go(to(n)); waitFocus(focus); };
     let timer;
+    // only the address is trimmed: who is writing keeps the field as it is, and `render` hands it to the page that comes
     bar.onsubmit = e => { e.preventDefault(); clearTimeout(timer); set({ q: bar.q.value.trim() }, '.cerca input'); };
     bar.q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (bar.isConnected) set({ q: bar.q.value.trim() }, '.cerca input'); }, 350); };
     $$('select', bar).forEach(x => x.onchange = () => set({ [x.name]: x.value, ...(x.name === 'anno_da' ? { anno_a: x.value && +x.value + 9 } : {}), ...(x.name === 'sort' ? { dir: ['voto', 'anno'].includes(x.value) ? 'desc' : '' } : {}) }, `.scegli-casa [name=${x.name}]`));
@@ -216,6 +244,8 @@ function follow(path, target, qs) {
   document.body.classList.toggle('pieno', front);
   desktop(front, path === '/catalogo' && books.view === 'scaffale');
   document.body.classList.toggle('leggi', path.startsWith('/leggi/'));
+  // the page of the small window stands alone, without the menu
+  document.body.classList.toggle('rapida', path === '/rapida');
   if (path.startsWith('/leggi/')) return;
   if (front) { if (path === '/catalogo') last.consulta = target; } else last.gestione = target;
   const twin = path.match(/^(?:\/catalogo)?(\/(?:raccolte|collane|raccolta\/\d+|serie\/\d+|genere\/\d+|archivi(?:\/(?:soggetti|attivita|luoghi))?(?:\/\d+)?|emeroteca(?:\/(?:articoli|(?:(?:fascicolo|articolo)\/)?\d+))?))$/)?.[1];
@@ -242,14 +272,17 @@ async function lead(_el, m) {
 }
 const ROUTES = [
   [/^\/catalogo\/(prossimi|citazioni|pausa|scopri)$/, personalPage],
-  [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(-?\d+)$/, reader], [/^\/notizie$/, news], [/^\/dispositivi$/, devices], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/libro\/(\d+)\/file\/(\d+)\/modifica$/, editBook], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
+  [/^\/c\/([^/]+)$/, lead], [/^\/aggiungi\/file$/, fromFiles], [/^\/aggiungi\/calibre$/, fromCalibre], [/^\/aggiungi\/evidenziazioni$/, fromReaders], [/^(?:\/catalogo)?\/testo$/, textSearch], [/^\/aggiungi\/cartelle$/, followed], [/^\/leggi\/(-?\d+)$/, reader], [/^\/notizie$/, news], [/^\/dispositivi$/, devices], [/^\/libro\/(\d+)\/file\/(\d+)$/, filePage], [/^\/libro\/(\d+)\/file\/(\d+)\/modifica$/, editBook], [/^\/persone$/, people], [/^\/persone\/(\d+)$/, person], [/^\/banco$/, desk], [/^\/scaffali\/sposta$/, move],
+  [/^\/rapida$/, quickPage],
   [/^\/$/, home], [/^\/scheda\/(\d+)$/, view], [/^\/catalogo$/, catalogue], [/^\/catalogo\/desideri$/, wishes], [/^\/catalogo\/tasca$/, pocket], [/^(?:\/catalogo)?\/raccolte$/, groups], [/^(?:\/catalogo)?\/collane$/, seriesList], [/^(?:\/catalogo)?\/raccolta\/(\d+)$/, group], [/^(?:\/catalogo)?\/serie\/(\d+)$/, serie], [/^(?:\/catalogo|\/archivio)\/(autori|editori)$/, namesList], [/^(?:\/catalogo)?\/(autore|editore)\/(\d+)$/, oneName], [/^(?:\/catalogo|\/archivio)\/generi$/, genreList], [/^(?:\/catalogo)?\/genere\/(\d+)$/, oneGenre], [/^\/archivio$/, el => namesList(el, [0, 'autori'], new URLSearchParams())], [/^\/libri$/, books.list], [/^\/desideri$/, (el, m, q) => books.list(el, m, q, true)], [/^\/aggiungi$/, books.add], [/^\/aggiungi\/raffica$/, batch], [/^\/sistemare$/, tidy], [/^\/libro\/(\d+)$/, books.show], [/^\/libro\/(\d+)\/modifica$/, books.edit], [/^\/nuovo$/, books.create],
   [/^(?:\/catalogo)?\/archivi(?:\/(soggetti|attivita|luoghi))?$/, archives], [/^(?:\/catalogo)?\/archivi\/(\d+)$/, unit], [/^(?:\/catalogo)?\/archivi\/(soggetti|attivita|luoghi)\/(\d+)$/, around], [/^\/archivi\/nuova$/, editUnit], [/^\/archivi\/(\d+)\/modifica$/, editUnit],
   [/^(?:\/catalogo)?\/emeroteca$/, papers.mastheads], [/^(?:\/catalogo)?\/emeroteca\/(\d+)$/, papers.masthead], [/^(?:\/catalogo)?\/emeroteca\/fascicolo\/(\d+)$/, papers.issue], [/^(?:\/catalogo)?\/emeroteca\/articoli$/, papers.articles], [/^(?:\/catalogo)?\/emeroteca\/articolo\/(\d+)$/, papers.article],
   [/^\/emeroteca\/mancano$/, papers.gaps], [/^\/emeroteca\/abbonamenti$/, papers.subscriptions], [/^\/emeroteca\/(?:nuova|(\d+)\/modifica)$/, papers.editMasthead], [/^\/emeroteca\/fascicolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editIssue], [/^\/emeroteca\/articolo\/(?:nuovo|(\d+)\/modifica)$/, papers.editArticle],
-  [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|prestiti|schede|collane|resoconto))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, settings], [/^\/cestino$/, rest.trash], [/^\/tipi$/, kindsPage],
+  [/^\/avvisi$/, notices], [/^\/novita$/, releases], [/^\/prestiti$/, loans], [/^\/prestiti\/(\d+)$/, loan], [/^\/prestiti\/attese$/, waits], [/^\/prestiti\/calendario$/, month], [/^\/prestiti\/presi$/, taken], [/^\/archivio\/(collane|tag)$/, rest.archive], [/^\/scaffali$/, shelves], [/^\/scaffali\/(\d+)$/, oneShelf], [/^\/trasloco$/, moving], [/^\/trasloco\/arrivo$/, arrival], [/^\/trasloco\/scatola\/(\d+)$/, box], [/^\/trasloco\/(\d+)$/, moved], [/^\/scaffali\/(\d+)\/riscontro$/, check], [/^\/statistiche\/letture$/, rest.stats], [/^\/statistiche(?:\/(arrivi|spesa|prestiti|schede|collane|resoconto))?$/, figures], [/^\/scambio$/, rest.files], [/^\/pagina$/, site], [/^\/amici$/, friends], [/^\/estensioni$/, extensions], [/^\/aggiungi\/scaffale$/, spines], [/^\/collegati$/, linked], [/^\/collegati\/jellyfin$/, jellyfin], [/^\/impostazioni$/, settings], [/^\/cestino$/, rest.trash], [/^\/usciti$/, left], [/^\/usciti\/(\d+)$/, leftOne], [/^\/tipi$/, kindsPage],
 ];
 let here = null, shown = 0;
+/** Whether the page at `path` stands under the entry `p` of the menu: the entry lit while one is there, and what the palette says beside the page. */
+const under = (p, path) => p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/libri' && path.startsWith('/usciti')) || (p === '/prestiti' && /^\/(persone|banco)/.test(path)) || (p === '/scaffali' && path.startsWith('/trasloco')) || (p === '/raccolte' && path.startsWith('/raccolta/')) || (p === '/collane' && (path === '/archivio/collane' || path.startsWith('/serie/'))) || (p === '/archivio/autori' && (path === '/archivio')) || (p === '/archivio/generi' && path.startsWith('/genere/'));
 
 // The way back. The window of the computer has no arrows of its own: the pages gone through are kept here, each at its place in the history.
 const trail = [];
@@ -272,7 +305,7 @@ function above(target) {
   if (own && target === here) return own;
   const [path, qs] = target.split('?'), look = path.startsWith('/catalogo') || path.startsWith('/scheda'), whose = ['autore', 'editore', 'genere'].find(k => new URLSearchParams(qs).get(k));
   if (whose && ['/catalogo', '/libri'].includes(path)) return (look ? '/catalogo/' : '/archivio/') + { autore: 'autori', editore: 'editori', genere: 'generi' }[whose];
-  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', estensioni: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche', pagina: '/scambio', amici: '/prestiti', collegati: path === '/collegati' ? '/impostazioni' : '/collegati' }[p.split('/')[1]];
+  const p = path.replace(/^\/catalogo(?=\/)/, ''), up = p.match(/^(\/libro\/\d+)\/./)?.[1] ?? p.match(/^(\/archivi(?:\/(?:soggetti|attivita|luoghi))?)\/./)?.[1] ?? p.match(/^(\/emeroteca)\/./)?.[1] ?? { scheda: '/catalogo', libro: '/libri', serie: '/collane', raccolta: '/raccolte', genere: look ? '/generi' : '/archivio/generi', scaffali: '/scaffali', trasloco: '/scaffali', nuovo: '/aggiungi', aggiungi: '/aggiungi', cestino: '/impostazioni', estensioni: '/impostazioni', prestiti: '/prestiti', statistiche: '/statistiche', pagina: '/scambio', amici: '/prestiti', collegati: path === '/collegati' ? '/impostazioni' : '/collegati' }[p.split('/')[1]];
   return up ? (look && up !== '/catalogo' ? '/catalogo' : '') + up : look ? '/catalogo' : '/';
 }
 export function back() {
@@ -282,45 +315,78 @@ export function back() {
   while (n > 0 && trail[n] !== undefined && (page(trail[n]) === now || form(trail[n]))) n--;
   if (n < place && trail[n] !== undefined && page(trail[n]) !== now && !form(trail[n])) history.go(n - place); else go(above(here));
 }
-export async function render() {
+/** The library did not answer: what has happened, and a button to ask again. */
+const away = () => h`<div class="vuoto"><h2>${t('La biblioteca non è raggiungibile')}</h2><p>${t('Il computer che la ospita è spento, oppure questo dispositivo non è collegato alla stessa rete.')}</p><button type="button" class="b p">${t('Riprova')}</button></div>`;
+/** The address of the page that is in the window now: not the one asked for last, which may still be on its way. */
+let inWindow = null;
+/**
+ * Draws the page of the address. A page that asks to be drawn again after a save may give `unless`: it is asked when the new page is ready,
+ * and if somebody has gone back to writing in the old one meanwhile the new one is thrown away, the old one stays, and the answer is false.
+ */
+export async function render(unless) {
+  // behind the screen of the lock nothing is drawn: the page asks again once it is opened
+  if (locked()) return;
   const target = location.hash.slice(1) || '/';
   if (books.dirty() && target !== here && !await books.leave()) { history.replaceState({ n: place }, '', '#' + here); return; }
   // who may only look finds nothing else, also by writing the address
   if (!allowed(target.split('?')[0]) && !target.startsWith('/leggi/')) return void instead(inside.lends && target.startsWith('/libro/') ? target.replace(/^\/libro\/(\d+).*/, '/scheda/$1') : '/catalogo');
   step(target);
   const same = here?.split('?')[0] === target.split('?')[0], before = here;
+  if (before != null && page(target) !== page(before)) sweep();
   here = target;
   const [path, qs] = target.split('?');
   const el = document.createElement('div'), me = ++shown;
   el.current = () => me === shown;
-  $$('#side a.voce').forEach(a => {
-    const p = a.getAttribute('href').slice(1);
-    const on = p === '/' ? path === '/' : path === p || path.startsWith(p + '/') || (p === '/libri' && path.startsWith('/libro/')) || (p === '/aggiungi' && path === '/nuovo') || (p === '/impostazioni' && ['/cestino', '/tipi'].includes(path)) || (p === '/prestiti' && /^\/(persone|banco)/.test(path)) || (p === '/raccolte' && path.startsWith('/raccolta/')) || (p === '/collane' && (path === '/archivio/collane' || path.startsWith('/serie/'))) || (p === '/archivio/autori' && (path === '/archivio')) || (p === '/archivio/generi' && path.startsWith('/genere/'));
-    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  });
+  $$('#side a.voce').forEach(a => { if (under(a.getAttribute('href').slice(1), path)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  path === '/avvisi' ? $('#campana')?.setAttribute('aria-current', 'page') : $('#campana')?.removeAttribute('aria-current');
   $('#side').classList.remove('aperto');
   const hit = ROUTES.find(([r]) => r.test(path));
   try {
     if (hit) await hit[1](el, path.match(hit[0]), new URLSearchParams(qs));
     else put(el, h`<div class="vuoto"><h2>${t('Pagina non trovata')}</h2><p></p><a class="b" href="#/">${t('Panoramica')}</a></div>`);
   } catch (e) {
-    if (me === shown) put(el, h`<div class="vuoto"><h2>${e.message}</h2><p></p><a class="b" href="#/">${t('Panoramica')}</a></div>`);
-    console.error(e);
+    // shut while the page was on its way: the screen of the lock is being drawn (lib.js), and the page is asked again once it is opened
+    if (e.status === 423) return el.dispose?.();
+    if (me === shown) put(el, e.away ? away() : h`<div class="vuoto"><h2>${e.message}</h2><p></p><a class="b" href="#/">${t('Panoramica')}</a></div>`);
+    // the keyboard stays on the button, for who tries again and again
+    if (e.away) $('button', el)?.addEventListener('click', () => render().then(() => $('#main > div > .vuoto > button')?.focus())); else console.error(e);
   }
   if (me !== shown) return el.dispose?.();
-  const top = $('#main').scrollTop, front = looks(path), move = same && front ? covers($('#main')) : null;
+  const front = looks(path), move = same && front ? covers($('#main')) : null;
   const item = [target, before].map(x => x?.match(/^\/scheda\/(\d+)/)?.[1]).find(Boolean);
+  let kept = false;
   const swap = () => {
     if (me !== shown) return el.dispose?.();
+    if (same && typeof unless === 'function' && unless()) {
+      // the page in the window goes on being the one shown, until another is asked
+      const old = $('#main').firstElementChild;
+      if (old) old.current = () => me === shown && old.isConnected;
+      kept = true; el.current = () => false;
+      return el.dispose?.();
+    }
+    // where the page stands now, read when it is replaced: the new one may have taken seconds to be ready, and somebody may have scrolled meanwhile.
+    // The page of this very address may still be the one in the window, when one came back before the page one had gone to was drawn: it stays where it is
+    const top = $('#main').scrollTop, never = !same && inWindow === target;
     $('#main').firstElementChild?.dispose?.();
-    $('#main').replaceChildren(el);
+    // who is writing in a search field of the page goes on writing: the same field of the new page takes its text and its caret, as they are now
+    const typed = same && document.activeElement?.matches?.('#main input[type=search]') ? document.activeElement : null, twin = typed && $$('input[type=search]', el)[$$('#main input[type=search]').indexOf(typed)];
+    $('#main').replaceChildren(el); inWindow = target;
+    if (twin && twin.name === typed.name) {
+      const asked = twin.value;
+      twin.value = typed.value; twin.focus({ preventScroll: true }); twin.setSelectionRange(typed.selectionStart, typed.selectionEnd);
+      // more was written while the page was on its way: the field asks again
+      if (typed.value.trim() !== asked.trim()) twin.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     follow(path, target, qs);
     $('#indietro').hidden = atTop(target);
     const newSearch = path === '/catalogo' && target !== before;
-    $('#main').scrollTop = same && !newSearch ? top : +(el.dataset.top || 0);
+    $('#main').scrollTop = never || same && !newSearch ? top : +(el.dataset.top || 0);
+    // the page is told where it stands: the scroll that brought it here was seen, if at all, by the one it takes the place of
+    if (never) $('#main').dispatchEvent(new Event('scroll'));
   };
   if (before && target !== before && (front || looks(before.split('?')[0])) && !(same && path === '/catalogo')) await turn(item, swap); else swap();
   if (me !== shown) return;
+  if (kept) return false;
   move?.(el);
   document.title = ($('h1', el)?.textContent ? $('h1', el).textContent + ' · ' : '') + 'Pinakes Desktop';
   // not `autofocus`, which a browser may follow late; and never away from who is already writing
@@ -354,6 +420,9 @@ async function letIn() {
   }
 }
 async function start() {
+  // a library behind its lock is opened first: until then nothing else is asked of it, and nothing of it is drawn
+  await door();
+  document.body.classList.toggle('rapida', location.hash.split('?')[0] === '#/rapida');
   const s = await letIn();
   inside.is = !!s.rete; inside.lends = s.rete === 'presta'; inside.looks = inside.lends || s.rete === 'guarda'; inside.name = s.persona ?? '';
   if (inside.lends) last.gestione = '/prestiti';
@@ -406,20 +475,18 @@ async function start() {
   autoFill(s).catch(fail);
   autoMetadata(s).catch(fail);
 }
-export const restart = start;
-document.addEventListener('keydown', e => {
-  if ((e.metaKey && e.key === '[' || e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft' && !e.target.closest?.('input,textarea,select')) && !$('dialog[open]') && $('#indietro')) { e.preventDefault(); back(); return; }
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input,textarea,select,dialog') || $('dialog[open]') || $('#side').hidden) return;
-  if (document.body.classList.contains('pieno')) { if (e.key === '/') { e.preventDefault(); $('#trova input').focus(); } if (e.key !== '?') return; }
-  if (e.key === '/') { e.preventDefault(); const s = $('.cerca input'); if (s) s.focus(); else { go('/libri'); setTimeout(() => $('.cerca input')?.focus(), 200); } }
-  if (e.key === '?') {
-    e.preventDefault();
-    const d = put(document.createElement('dialog'), h`<h2>${t('Tasti rapidi')}</h2><dl class="tasti"><dt><kbd>/</kbd></dt><dd>${t('Cerca nella collezione')}</dd><dt><kbd>n</kbd></dt><dd>${t('Aggiungi un libro')}</dd><dt><kbd>m</kbd></dt><dd>${t('Menu con i nomi o solo icone')}</dd><dt><kbd>${/Mac/.test(navigator.platform) ? '⌘ [' : 'Alt ←'}</kbd></dt><dd>${t('Torna alla pagina di prima')}</dd><dt><kbd>?</kbd></dt><dd>${t('Mostra questo elenco')}</dd><dt><kbd>Esc</kbd></dt><dd>${t('Chiudi')}</dd></dl><div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);
-    document.body.append(d); d.showModal(); d.onclose = () => d.remove(); $('button', d).onclick = () => d.close();
-  }
-  if (e.key === 'm' && $('#stringi').getClientRects().length) { e.preventDefault(); fold(); }
-  if (e.key === 'n') { e.preventDefault(); go('/aggiungi'); }
-});
+/** The library, the person in front of it or the language is another: what was done and looked for before goes. */
+export const restart = () => { forget(); forgetRecent(); return start(); };
+// the keys of the whole program are in the table of the palette, with the help that lists them: the two cannot part
+const redraw = () => { if (!books.dirty()) render(); };
+setup({ routes: ROUTES, menu: MENU, kinds: KINDS, parts: () => parts, go, back, fold, under, looks, allowed, redraw });
+afterUndo(redraw);
+// the lock was opened again: what was asked meanwhile was refused, and a notice of the system may have asked for another page
+window.addEventListener('pinakes-aperto', () => { if (window.onhashchange !== render) return; timer().catch(() => {}); if ((location.hash.slice(1) || '/') !== here || !books.dirty()) render(); });
+// from the menu of the icon beside the clock: the timer was started there, or it was stopped and here one says where one got to
+window.addEventListener('pinakes-cronometro', () => { timer().catch(() => {}); });
+window.addEventListener('pinakes-ferma', async () => { await timer().catch(() => {}); $('#crono [data-c=ferma]')?.click(); });
+document.addEventListener('keydown', key);
 window.addEventListener('beforeunload', e => { if (books.dirty()) e.preventDefault(); });
-start().catch(e => put($('#main'), h`<div class="vuoto"><h2>${e.message}</h2></div>`));
+start().catch(e => { put($('#main'), e.away ? away() : h`<div class="vuoto"><h2>${e.message}</h2></div>`); $('#main .vuoto button')?.addEventListener('click', () => location.reload()); });
 export { day };

@@ -1,9 +1,10 @@
 // Authors and publishers: the whole list, to search and put in order or only to look at, and a page for each one.
-import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, portrait, put, ROLES, shown, sure, t, toast, upload, waitFocus } from './lib.js';
+import { $, $$, api, ask, count, cover, fail, field, get, h, icon, locale, plural, portrait, put, ROLES, shown, sure, t, toast, upload, waitFocus } from './lib.js';
 import { instead, go, render } from './app.js';
 import { genreOf } from './genres.js';
 import { outside } from './services.js';
 import { askWikipedia, origin } from './authors.js';
+import { followButton, followState, wireFollow } from './releases.js';
 
 const KIND = { autori: ['authors', 'Autori', 'autore', 'Autori, traduttori, illustratori e interpreti della collezione.'], editori: ['publishers', 'Editori', 'editore', 'Case editrici, etichette e distributori della collezione.'] };
 const looking = () => location.hash.startsWith('#/catalogo/');
@@ -28,7 +29,8 @@ const signature = (k, x) => {
   return h`<span class="sigla ${author ? 'monogramma' : 'edizione'} tinta${x.id % 5}" aria-hidden="true">${initials}</span>`;
 };
 
-function directory(out, k, list, p, set) {
+/** The first names of the list, and the lines of any others for when they are wanted. */
+function directory(out, k, list, p, set, upto) {
   const letters = [...new Set(list.map(x => x.iniziale))];
   const initial = letters.includes(p.lettera) ? p.lettera : '';
   const shown = initial ? list.filter(x => x.iniziale === initial) : list;
@@ -36,7 +38,7 @@ function directory(out, k, list, p, set) {
   const item = (x, i) => {
     const books = (x.opere ?? []).slice(0, x.in_casa);
     const facts = author ? [did(x), life(x), x.nazionalita].filter(Boolean).join(' · ') : '';
-    const n = x.in_casa === 1 ? t('1 titolo') : t('{n} titoli', { n: count(x.in_casa) });
+    const n = plural(x.in_casa, '{n} titolo', '{n} titoli');
     return h`<li>${!p.sort && shown[i - 1]?.iniziale !== x.iniziale ? h`<div class="lettera sr"><h2>${x.iniziale}</h2></div>` : ''}
       <a href="#/catalogo?${one}=${x.id}">
         ${signature(k, x)}
@@ -47,14 +49,16 @@ function directory(out, k, list, p, set) {
         <span class="esempi" aria-hidden="true">${books.map(b => cover(b))}</span>${icon('giu')}
       </a></li>`;
   };
+  const lines = (a, b) => h`<ul class="nomi">${shown.slice(a, b).map((x, i) => item(x, a + i))}</ul>`;
   put(out, h`${letters.length > 1 ? h`<div class="alfabeto" role="group" aria-label="${t('Iniziale')}">${['', ...letters].map((l, i) => h`<button type="button" data-iniziale="${i}" aria-pressed="${String(initial === l)}">${l || t('Tutti')}</button>`)}</div>` : ''}
-    <ul class="nomi">${shown.map(item)}</ul>`);
+    ${lines(0, upto)}`);
   $('[role=status]', out.parentElement).textContent = t('Risultati: {n}', { n: count(shown.length) });
   $$('[data-iniziale]', out).forEach(b => b.onclick = () => {
     const i = +b.dataset.iniziale;
     set({ lettera: i ? letters[i - 1] : '' });
     waitFocus(`main [data-iniziale="${i}"]`);
   });
+  return [shown.length, lines];
 }
 
 const uploadLabel = k => k === 'autori' ? t('Carica ritratto') : t('Carica logo');
@@ -97,6 +101,9 @@ export const join = (kind, l, label) => ask({
   submit: v => api('POST', `/${kind}/merge`, { tieni: +v.tieni, altri: l.map(x => x.id).filter(i => i !== +v.tieni) }),
 }).then(o => { if (o) { toast(t('Voci unite.')); render(); } });
 
+// How far down a list one had gone: who comes back from a name finds as many, at the same place.
+const STEP = 60;
+let left = {};
 export async function namesList(el, m, q) {
   const k = m[1], [kind, title, one, words] = KIND[k], look = looking(), p = Object.fromEntries(q);
   const all = (await get('/' + kind, { q: p.q || '' })).items, people = look ? all.filter(x => x.in_casa) : all;
@@ -115,7 +122,7 @@ export async function namesList(el, m, q) {
       ${from.length || p.paese ? pick('paese', t('Nazionalità'), [['', t('Ogni nazionalità')], ...from.map(x => [x, x])]) : ''}
       ${many ? pick('quanti', t('Libri'), [['', t('Tutti')], ['1', t('Con qualcosa in catalogo')], ['0', t('Senza niente in catalogo')]]) : ''}
       ${pick('sort', t('Ordina per'), [['', t('Nome')], ['libri', t('Più presenti')]])}</form>
-    <div id="esito"></div>${look ? '' : h`<div class="scelti" hidden></div>`}</div>`);
+    <div id="esito"></div><div class="altri" hidden><button type="button" class="b">${t('Mostra altri')}</button></div>${look ? '' : h`<div class="scelti" hidden></div>`}</div>`);
   const bar = $('.barra', el), out = $('#esito', el);
   let timer;
   bar.onsubmit = e => { e.preventDefault(); clearTimeout(timer); set({ q: bar.q.value.trim() }); };
@@ -124,21 +131,36 @@ export async function namesList(el, m, q) {
   $('#n', el)?.addEventListener('click', async () => { if (await edit(k)) render(); });
   if (!list.length) return void put(out, h`<div class="vuoto"><h2>${t('Nessun risultato')}</h2><p>${all.length ? '' : t('Arrivano da soli quando aggiungi qualcosa.')}</p></div>`);
 
-  if (look) return directory(out, k, list, p, set);
-  const STEP = 300, chosen = new Set(), box = $('.scelti', el);
-  let upto = STEP;
-  const table = () => put(out, h`<div class="tabw"><table class="tab nomi-tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th>${k === 'autori' ? h`<th>${t('Vita')}</th><th>${t('Nazionalità')}</th>` : h`<th>${t('Sito web')}</th>`}<th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${list.slice(0, upto).map(x => h`<tr><td><input type="checkbox" value="${x.id}" ${chosen.has(x.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${x.nome}"></td><td><div class="chi-e">${x.ritratto || x.logo ? signature(k, x) : fan(x)}<div><a href="#/libri?${one}=${x.id}">${called(k, x)}</a><small>${[did(x), works(x)].filter(Boolean).join(' · ')}</small></div></div></td>${k === 'autori' ? h`<td>${life(x)}</td><td>${x.nazionalita}</td>` : h`<td>${x.sito_web ? outside(x.sito_web, x.sito_web.replace(/^https?:\/\/|\/$/g, '')) : ''}</td>`}<td class="num">${count(x.in_casa)}${x.libri > x.in_casa ? h`<br><small>${t('Desideri')} ${count(x.libri - x.in_casa)}</small>` : ''}</td><td><div class="azioni" style="justify-content:flex-end">${photoButton(k, x, true)}<button type="button" class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button type="button" class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>
-    ${list.length > upto ? h`<div class="altri"><button type="button" class="b" id="altri">${t('Mostra altri')}</button></div>` : ''}`);
+  // sixty names at a time: the rest arrives while one scrolls, or with the button for who does not
+  const at = `${path}?${q}`, main = $('#main'), more = $('.altri', el), mine = left = { at, n: left.at === at ? left.n : STEP, top: left.at === at ? left.top : 0 };
+  let upto = mine.n, total, lines;
+  el.dataset.top = mine.top;
+  const scroll = () => { if (el.isConnected) mine.top = main.scrollTop; };
+  main.addEventListener('scroll', scroll);
+  const grow = focus => {
+    if (more.hidden) return;
+    const fresh = [...$(look ? 'ul' : 'tbody', put(document.createElement('div'), lines(upto, upto + STEP))).children];
+    $(look ? '.nomi' : 'tbody', out).append(...fresh);
+    mine.n = upto += STEP; more.hidden = upto >= total;
+    if (focus) $('a', fresh[0])?.focus();
+    watch.unobserve(more); if (!more.hidden) watch.observe(more);
+  };
+  const watch = new IntersectionObserver(x => { if (x[0].isIntersecting) grow(); }, { root: main, rootMargin: '900px' });
+  const begin = () => { more.hidden = upto >= total; $('button', more).onclick = () => grow(true); if (!more.hidden) watch.observe(more); el.dispose = () => { watch.disconnect(); main.removeEventListener('scroll', scroll); }; };
+  if (look) { [total, lines] = directory(out, k, list, p, set, upto); return begin(); }
+  const chosen = new Set(), box = $('.scelti', el);
+  total = list.length;
+  lines = (a, b) => h`<div class="tabw"><table class="tab nomi-tab"><thead><tr><th><span class="sr">${t('Seleziona')}</span></th><th>${t('Nome')}</th>${k === 'autori' ? h`<th>${t('Vita')}</th><th>${t('Nazionalità')}</th>` : h`<th>${t('Sito web')}</th>`}<th class="num">${t('Libri')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>${list.slice(a, b).map(x => h`<tr><td><input type="checkbox" value="${x.id}" ${chosen.has(x.id) ? h`checked` : ''} aria-label="${t('Seleziona')} ${x.nome}"></td><td><div class="chi-e">${x.ritratto || x.logo ? signature(k, x) : fan(x)}<div><a href="#/libri?${one}=${x.id}">${called(k, x)}</a><small>${[did(x), works(x)].filter(Boolean).join(' · ')}</small></div></div></td>${k === 'autori' ? h`<td>${life(x)}</td><td>${x.nazionalita}</td>` : h`<td>${x.sito_web ? outside(x.sito_web, x.sito_web.replace(/^https?:\/\/|\/$/g, '')) : ''}</td>`}<td class="num">${count(x.in_casa)}${x.libri > x.in_casa ? h`<br><small>${t('Desideri')} ${count(x.libri - x.in_casa)}</small>` : ''}</td><td><div class="azioni" style="justify-content:flex-end">${photoButton(k, x, true)}<button type="button" class="b ico" data-mod="${x.id}" aria-label="${t('Modifica')} ${x.nome}">${icon('matita')}</button><button type="button" class="b ico" data-del="${x.id}" aria-label="${t('Elimina')} ${x.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div>`;
+  const table = () => put(out, lines(0, upto));
   const picked = () => list.filter(x => chosen.has(x.id));
   const draw = () => {
     box.hidden = !chosen.size;
     put(box, h`<span role="status">${t('Selezionati: {n}', { n: chosen.size })}</span><button type="button" class="b" data-a="tutti">${t('Tutti i {n} risultati', { n: count(list.length) })}</button>${chosen.size > 1 ? h`<button type="button" class="b" data-a="unisci">${t('Unisci')}</button>` : ''}<button type="button" class="b d" data-a="elimina">${t('Elimina')}</button><button type="button" class="b" data-a="niente">${t('Annulla')}</button>`);
   };
-  table();
+  table(); begin();
   out.onchange = e => { if (e.target.type !== 'checkbox') return; e.target.checked ? chosen.add(+e.target.value) : chosen.delete(+e.target.value); draw(); };
   out.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'altri') { upto += STEP; table(); $$('tbody tr', out)[upto - STEP]?.querySelector('a').focus(); return; }
     const x = list.find(i => i.id == (b.dataset.mod ?? b.dataset.del ?? b.dataset.immagine));
     if (b.dataset.immagine) return changePhoto(k, x);
     if (b.dataset.mod ? await edit(k, x) : await remove(k, [x])) render();
@@ -159,7 +181,7 @@ export async function heading(p, look, wish) {
   const one = p.autore ? 'autore' : p.editore ? 'editore' : '', id = p[one];
   if (!one) return p.genere ? genreOf(+p.genere, look, wish) : null;
   const k = one === 'autore' ? 'autori' : 'editori', other = one === 'autore' ? 'editore' : 'autore', base = look ? '/catalogo' : wish ? '/desideri' : '/libri';
-  const [x, near, there] = await Promise.all([get(`/${KIND[k][0]}/${id}`).catch(() => null), get('/overview/' + other, { [one]: id, desiderata: wish ? 1 : 0 }), get('/books', { [one]: id, desiderata: wish ? 0 : 1, per: look ? 12 : 1 })]);
+  const [x, near, there, seen] = await Promise.all([get(`/${KIND[k][0]}/${id}`).catch(() => null), get('/overview/' + other, { [one]: id, desiderata: wish ? 1 : 0 }), get('/books', { [one]: id, desiderata: wish ? 0 : 1, per: look ? 12 : 1 }), one === 'autore' && !look ? followState({ autore: id }) : null]);
   if (!x) return null;
   const facts = [did(x), life(x), x.nazionalita].filter(Boolean).join(', '), words = x.biografia || !look && x.note;
   // how to reach a publisher: only where one manages
@@ -168,8 +190,9 @@ export async function heading(p, look, wish) {
   const html = h`<section class="filtrato${look ? ' profilo' : ''}" aria-labelledby="di-chi">${look || x.ritratto || x.logo ? signature(k, x) : ''}<div>${look ? h`<a class="ritorno-indice" href="#/catalogo/${k}">${icon('su')}${t(KIND[k][1])}</a>` : ''}<p class="${look ? 'sr' : ''}">${one === 'autore' ? wrote(x) ? t('Filtrato per autore') : t('Filtrato per collaboratore') : t('Filtrato per editore')}</p><h2 id="di-chi">${called(k, x)}</h2>${facts ? h`<p>${facts}</p>` : ''}${reach.map(r => h`<p>${r}</p>`)}${words ? h`<p class="testo breve">${words}</p>` : ''}${words?.length > 260 ? h`<button type="button" class="link" id="di-piu" aria-expanded="false">${t('Leggi tutto')}</button>` : ''}
       ${from.length ? h`<p class="origine"><small>${from.map((s, i) => h`${i ? '. ' : ''}${s}`)}</small></p>` : ''}${!p[other] && near.items.length > 1 ? h`<div class="vicini" role="group" aria-label="${other === 'editore' ? t('Pubblicato da') : t('Autori pubblicati')}">${near.items.slice(0, 12).map(o => h`<a class="chip" href="#${base}?${one}=${id}&${other}=${o.id}">${o.pseudonimo || o.nome} <small>${count(o.n)}</small></a>`)}</div>` : ''}
       ${look && there.total ? h`<p>${t('Desideri')}: ${there.items.map((b, i) => h`${i ? ', ' : ''}<a href="#/scheda/${b.id}">${b.titolo}</a>`)}${there.total > there.items.length ? '…' : ''}</p>` : ''}</div>
-    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`${one === 'autore' ? h`<button type="button" class="b" id="wiki">${icon('rete')}${t('Cerca su Wikipedia')}</button>` : ''}${photoButton(k, x, false)}${x.ritratto || x.logo ? h`<button type="button" class="b" id="di-foto">${icon('foto')}${x.logo ? t('Togli il logo') : t('Togli il ritratto')}</button>` : ''}<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
+    <div class="azioni"><button type="button" class="b" data-off="${one}">${icon('x')}${t('Togli il filtro')}</button>${there.total && !look ? h`<a class="b" href="#${wish ? '/libri' : '/desideri'}?${one}=${id}">${icon(wish ? 'libri' : 'cuore')}${wish ? t('In casa') : t('Desideri')} ${count(there.total)}</a>` : ''}${x.sito_web ? outside(x.sito_web, t('Sito web')) : ''}${look ? '' : h`${followButton(seen)}${one === 'autore' ? h`<button type="button" class="b" id="wiki">${icon('rete')}${t('Cerca su Wikipedia')}</button>` : ''}${photoButton(k, x, false)}${x.ritratto || x.logo ? h`<button type="button" class="b" id="di-foto">${icon('foto')}${x.logo ? t('Togli il logo') : t('Togli il ritratto')}</button>` : ''}<button type="button" class="b" id="di-mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b d" id="di-via">${icon('cestino')}${t('Elimina')}</button>`}</div></section>`;
   const wire = el => {
+    wireFollow(el, seen, { autore_id: +id }, called(k, x));
     $('#di-mod', el)?.addEventListener('click', async () => { if (await edit(k, x)) render(); });
     $('#di-via', el)?.addEventListener('click', async () => { if (await remove(k, [x])) go('/archivio/' + k); });
     const wait = async (b, f) => { b.disabled = true; try { await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };

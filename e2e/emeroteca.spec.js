@@ -220,6 +220,15 @@ test('a weekly says the day, and a bound year is seen even without its single nu
   await lib.api('DELETE', `/periodicals/${w}`);
 });
 
+test('one issue is said as one, when it goes away with its masthead', async ({ app, lib }) => {
+  const w = (await lib.api('POST', '/periodicals', { titolo: 'Numero unico' })).id;
+  await lib.api('POST', '/periodicals/issues', { testata_id: w, anno: 1970, numero: '1' });
+  await app.open(`/emeroteca/${w}`);
+  await app.locator('#via').click();
+  await expect(dialog(app)).toContainText('Viene eliminato anche 1 fascicolo, con copertina e PDF.');
+  await dialog(app).getByRole('button', { name: 'Annulla' }).click();
+  await lib.api('DELETE', `/periodicals/${w}`);
+});
 test('on a narrow window nothing sticks out', async ({ app }) => {
   await app.setViewportSize({ width: 420, height: 800 });
   for (const p of ['/emeroteca', `/emeroteca/${m}`, `/emeroteca/fascicolo/${five}`, '/emeroteca/mancano', '/emeroteca/abbonamenti', '/emeroteca/articoli', '/emeroteca/articolo/1', '/emeroteca/articolo/1/modifica', '/catalogo/emeroteca', `/catalogo/emeroteca/${m}`]) {
@@ -263,4 +272,65 @@ test('mastheads and issues go out as a sheet and come back; the articles outlive
     await app.toast(`Importati: ${n}.`);
   }
   await expect(app.locator('.scaffale li')).toContainText('9 fascicoli');
+});
+
+test('a form left with something written asks first, and once saved lets go', async ({ app, lib }) => {
+  const id = (await lib.api('POST', '/periodicals', { titolo: 'Da non perdere' })).id;
+  const asks = async () => { await expect(dialog(app)).toContainText('Uscire senza salvare?'); await dialog(app).getByRole('button', { name: 'Annulla' }).click(); };
+  await app.open(`/emeroteca/${id}/modifica`);
+  await field(app, 'sottotitolo').fill('Scritto e non salvato');
+  await app.locator('#side a[href="#/libri"]').click();
+  await asks();
+  await expect(field(app, 'sottotitolo')).toHaveValue('Scritto e non salvato');
+  await app.getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Salvato.');
+  await expect(app.locator('main')).toContainText('Scritto e non salvato');
+  // the form of an issue, left by its own link
+  await app.open(`/emeroteca/fascicolo/nuovo?testata=${id}`);
+  await field(app, 'numero').fill('77');
+  await app.locator('#scheda').getByRole('link', { name: 'Annulla' }).click();
+  await asks();
+  await app.getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Salvato.');
+  // in the one of an article, a person taken off is a change like any other
+  const art = (await lib.api('POST', '/periodicals/articles', { titolo: 'Con due firme', testata_id: id, autori: [{ nome: 'Ada Prima' }, { nome: 'Ugo Secondo' }] })).id;
+  await app.open(`/emeroteca/articolo/${art}/modifica`);
+  await app.locator('#ruoli .ruolo').last().getByRole('button', { name: 'Togli' }).click();
+  await app.locator('#side a[href="#/libri"]').click();
+  await asks();
+  await app.getByRole('button', { name: 'Salva' }).click();
+  await app.toast('Salvato.');
+  expect((await lib.api('GET', `/periodicals/articles/${art}`)).autori.map(a => a.nome)).toEqual(['Ada Prima']);
+});
+
+test('renewing twice in a hurry is one renewal, and one that fails can be asked again', async ({ app, lib }) => {
+  const id = (await lib.api('POST', '/periodicals', { titolo: 'Con abbonamento' })).id;
+  await lib.api('POST', '/periodicals/subscriptions', { testata_id: id, fornitore: 'Edicola', inizio: day(-300), scadenza: day(10) });
+  let sent = 0, free; const held = new Promise(ok => { free = ok; });
+  // the first is refused (as for a field: nothing for the console), the second waits: what is pressed meanwhile must not become another request
+  await app.route('**/api/periodicals/subscriptions/*/renew', async r => { if (++sent === 1) return r.fulfill({ status: 422, json: { error: 'Errore di prova.', data: { field: 'scadenza' } } }); await held; await r.continue(); });
+  await app.open(`/emeroteca/${id}`);
+  const renew = app.getByRole('button', { name: /^Rinnova/ });
+  await renew.click();
+  await app.toast('Errore di prova.');
+  await expect(renew).toBeEnabled();
+  await renew.evaluate(b => { b.click(); b.click(); });
+  await expect(renew).toBeDisabled();
+  free();
+  await app.toast('Rinnovato');
+  await expect(app.locator('.righe li', { hasText: 'Edicola' })).toHaveCount(2);
+  expect(sent).toBe(2);
+});
+
+test('while a masthead is being deleted its button does not start again', async ({ app, lib }) => {
+  const id = (await lib.api('POST', '/periodicals', { titolo: 'Da eliminare una volta' })).id;
+  let sent = 0, free; const held = new Promise(ok => { free = ok; });
+  await app.route(`**/api/periodicals/${id}`, async r => { if (r.request().method() !== 'DELETE') return r.continue(); sent++; await held; await r.continue(); });
+  await app.open(`/emeroteca/${id}`);
+  await app.locator('#via').click();
+  await dialog(app).getByRole('button', { name: 'Elimina' }).click();
+  await expect(app.locator('#via')).toBeDisabled();
+  free();
+  await app.toast('Eliminato.');
+  expect(sent).toBe(1);
 });

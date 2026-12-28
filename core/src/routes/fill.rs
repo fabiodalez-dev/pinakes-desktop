@@ -392,6 +392,8 @@ pub(super) fn one(app: &App, id: i64, body: &Value) -> Res<Value> {
         let need_text = desc && blank(&now["descrizione"]);
         let need_cover = cover && now["copertina"].is_null();
         let added = need_text && !data.description.trim().is_empty();
+        // the history of the item says which catalogue each of the two came from
+        crate::story::found([Some(&data.source).filter(|_| added), Some(&data.cover_source).filter(|_| need_cover && data.picture.is_some())].into_iter().flatten().map(String::as_str));
         if added {
             catalog::save(c, Some(id), &json!({"descrizione":data.description}))?;
         }
@@ -401,7 +403,7 @@ pub(super) fn one(app: &App, id: i64, body: &Value) -> Res<Value> {
             let mut file = std::fs::File::create_new(app.dir.join("copertine").join(&name))?;
             created = Some(name.clone());
             file.write_all(bytes)?;
-            if c.execute("UPDATE main.libri SET copertina=?, updated_at=datetime('now') WHERE id=? AND deleted_at IS NULL AND copertina IS NULL",params![name,id])?!=1{
+            if crate::story::around(c, id, || Ok(c.execute("UPDATE main.libri SET copertina=?, updated_at=datetime('now') WHERE id=? AND deleted_at IS NULL AND copertina IS NULL",params![name,id])?))?!=1{
                 return Err(Error::new(409,"La scheda è cambiata. Riaprila e riprova."));
             }
         }

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { check, languages, read } from '../tools/translations.mjs';
 
-for (const l of languages) test(`all sentences are in ${l}`, () => assert.deepEqual(check(JSON.parse(read(`ui/i18n/${l}.json`))), { missing: [], blanks: [], unused: [] }));
+for (const l of languages) test(`all sentences are in ${l}`, () => assert.deepEqual(check(JSON.parse(read(`ui/i18n/${l}.json`)), l), { missing: [], blanks: [], unused: [] }));
 
 test('a language is everywhere, not only in its file', () => {
   const said = [...read('ui/js/lib.js').match(/LANGS = \[(.*)\];/)[1].matchAll(/\['(\w+)'/g)].map(m => m[1]);

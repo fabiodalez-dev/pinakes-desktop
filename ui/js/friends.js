@@ -1,6 +1,6 @@
 // The libraries of others who gave a way in: searched together with this one, and asked for a loan.
-import { $, $$, api, ask, copy, count, day, fail, field, get, h, icon, openLink, native, put, sure, t, toast } from './lib.js';
-import { render } from './app.js';
+import { $, $$, api, ask, copy, count, day, fail, field, get, h, icon, openLink, native, put, sure, t, toast, waitFocus } from './lib.js';
+import { go, render } from './app.js';
 
 const by = x => [x.autori, x.editore, x.anno].filter(Boolean).join(', ');
 
@@ -15,11 +15,12 @@ export async function friends(el, _m, q) {
       <p>${t('Con l’indirizzo della pagina pubblica: funziona da ovunque, anche a computer spento, ma mostra i titoli del giorno in cui è stata scritta.')}</p></section>`}`);
   $('#nuova', el).onclick = () => ask({ title: t('Aggiungi una biblioteca'), ok: t('Aggiungi'), body: h`${field('indirizzo', t('Collegamento o indirizzo della pagina'), '', { ph: 'https://' })}${field('nome', t('Nome'), '', { attrs: 'maxlength="100"', help: t('Vuoto: viene usato quello della biblioteca.') })}`,
     submit: async v => { await api('POST', '/friends', v); toast(t('Biblioteca aggiunta.')); render(); } });
-  $('#cerco', el)?.addEventListener('submit', e => { e.preventDefault(); location.hash = '#/amici?q=' + encodeURIComponent(e.target.q.value.trim()); });
+  // the same words again are a new search (the other library may have come back), and the field stays the place to write
+  $('#cerco', el)?.addEventListener('submit', e => { e.preventDefault(); waitFocus('#cerco [name=q]'); go('/amici?q=' + encodeURIComponent(e.target.q.value.trim())); });
   $$('[data-togli]', el).forEach((b, i) => b.onclick = async () => { if (await sure(t('Togliere «{t}»?', { t: items[i].nome }), t('Non viene più cercata da qui. Per aggiungerla di nuovo serve il collegamento o l’indirizzo.'), t('Togli'))) { try { await api('DELETE', '/friends/' + b.dataset.togli); render(); } catch (x) { fail(x); } } });
   $$('[data-stato]', el).forEach(b => b.onclick = async () => { b.disabled = true; try { state(items.find(f => f.id == b.dataset.stato), await get('/friends/' + b.dataset.stato)); } catch (x) { fail(x); } b.disabled = false; });
   // the page is there at once: another library may take its time
-  if (items.length && text) results($('#esito', el), text).catch(fail);
+  if (items.length && text) results($('#esito', el), text).catch(x => { put($('#esito', el), ''); fail(x); });
 }
 
 async function results(box, q) {

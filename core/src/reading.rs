@@ -1,6 +1,7 @@
 //! Sittings with an item: pages and minutes of a day, the timer that counts them, the pace of who reads,
-//! how long an item takes at that pace, and what the years of reading look like.
-use crate::{catalog, db, diary, readers, text, Error, Res};
+//! how long an item takes at that pace, what the years of reading look like, and the habit of every day.
+use crate::{catalog, db, diary, readers, text, words::Words, Error, Req, Res};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::{params, types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 
@@ -177,4 +178,156 @@ pub fn figures(c: &Connection, year: i32) -> Res<Value> {
         "autori": over("a.id AS id, coalesce(nullif(a.pseudonimo, ''), a.nome) AS nome", "JOIN libri_autori j ON j.libro_id = e.libro_id AND j.ruolo = 'principale' JOIN autori a ON a.id = j.autore_id")?,
         "generi": over("t.root AS id, t.nome AS nome", "JOIN libri b ON b.id = e.libro_id JOIN (WITH RECURSIVE t(id, root, nome) AS (SELECT id, id, nome FROM generi WHERE parent_id IS NULL UNION ALL SELECT g.id, t.root, t.nome FROM generi g JOIN t ON g.parent_id = t.id) SELECT * FROM t) t ON t.id = b.genere_id")?,
     }))
+}
+
+// ---- the habit: so much a day, and the days in a row ----
+
+/// What somebody means to read a day, with the day each goal began (`mete`), and the hour they want to be
+/// reminded at (`promemoria`): a setting of each one, that goes with the library.
+const HABIT: &str = "abitudine";
+/// The weeks the calendar of the habit shows.
+const WEEKS: i64 = 26;
+
+fn habit_of(c: &Connection) -> Res<Value> { Ok(db::setting(c, &readers::mine(c, HABIT)?)?.and_then(|s| serde_json::from_str(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))) }
+/// The goal a day had: the last one begun by then. A day before any, or after one was put away, has none.
+fn goal_of<'a>(h: &'a Value, day: &str) -> Option<(&'a str, i64)> {
+    let g = h["mete"].as_array()?.iter().rfind(|g| g["dal"].as_str().is_some_and(|d| d <= day))?;
+    Some((g["unita"].as_str()?, g["quanto"].as_i64().filter(|n| *n > 0)?))
+}
+fn hour(s: &str) -> Option<NaiveTime> { NaiveTime::parse_from_str(s, "%H:%M").ok() }
+
+/// A day of sittings: what was written, and what it is worth in pages and in minutes; `rough` when part of that is reckoned.
+struct Day { day: String, pages: i64, mins: i64, in_pages: i64, in_mins: i64, rough_pages: bool, rough_mins: bool, with_pages: i64, with_mins: i64 }
+impl Day {
+    fn worth(&self, unit: &str) -> (i64, bool) { if unit == "minuti" { (self.in_mins, self.rough_mins) } else { (self.in_pages, self.rough_pages) } }
+    /// With a goal a day counts when the goal was reached, without one when something was read.
+    fn counts(&self, h: &Value) -> bool { goal_of(h, &self.day).is_none_or(|(unit, n)| self.worth(unit).0 >= n) }
+}
+
+/// Every day somebody read, the oldest first. All that the program records ends in the sittings: those written by
+/// hand, those of the timer, and the one a day the reader and the player keep for each file, which stand still
+/// while the timer goes; so a minute is here once. A sitting says pages, minutes or both: what it does not say is
+/// reckoned at the pace measured until that day (forty pages an hour before half an hour was measured), and a
+/// pace learnt later does not judge again a day that is over.
+fn days(c: &Connection) -> Res<Vec<Day>> {
+    let mut st = c.prepare("SELECT s.giorno, coalesce(sum(s.pagine), 0), coalesce(sum(s.minuti), 0), \
+        coalesce(sum(CASE WHEN s.pagine > 0 AND s.minuti > 0 THEN s.pagine END), 0), coalesce(sum(CASE WHEN s.pagine > 0 AND s.minuti > 0 THEN s.minuti END), 0), \
+        coalesce(sum(CASE WHEN coalesce(s.minuti, 0) = 0 THEN s.pagine END), 0), coalesce(sum(CASE WHEN coalesce(s.pagine, 0) = 0 THEN s.minuti END), 0), \
+        coalesce(sum(s.pagine > 0), 0), coalesce(sum(s.minuti > 0), 0) \
+        FROM sedute s JOIN libri l ON l.id = s.libro_id AND l.deleted_at IS NULL GROUP BY s.giorno ORDER BY s.giorno")?;
+    let (mut measured, mut out) = ((0i64, 0i64), vec![]);
+    for x in st.query_map([], |r| <(String, i64, i64, i64, i64, i64, i64, i64, i64)>::try_from(r))? {
+        let (day, pages, mins, both_pages, both_mins, only_pages, only_mins, with_pages, with_mins) = x?;
+        measured = (measured.0 + both_pages, measured.1 + both_mins);
+        let pace = if measured.1 >= 30 { measured.0 as f64 / measured.1 as f64 } else { USUAL / 60.0 };
+        out.push(Day { day, pages, mins: mins.min(1440), in_pages: pages + (only_mins as f64 * pace).round() as i64, in_mins: (mins + (only_pages as f64 / pace).round() as i64).min(1440), rough_pages: only_mins > 0, rough_mins: only_pages > 0, with_pages, with_mins });
+    }
+    Ok(out)
+}
+
+/// The habit of who reads: today against the goal, the days in a row, the longest run with its dates, the last
+/// weeks day by day and what each day of the week is worth. Today does not break a run until it is over, and
+/// every day is judged by the goal it had.
+pub fn habit(c: &Connection, today: NaiveDate) -> Res<Value> {
+    let (h, now) = (habit_of(c)?, today.to_string());
+    // what is written for tomorrow is not read yet
+    let all: Vec<Day> = days(c)?.into_iter().filter(|d| d.day <= now).collect();
+    let goal = goal_of(&h, &now);
+    let from = today - Duration::days(today.weekday().num_days_from_monday() as i64 + 7 * (WEEKS - 1));
+    let shown = || all.iter().filter(|d| d.day >= from.to_string());
+    // without a goal the figures are in what most sittings say
+    let unit = goal.map_or_else(|| if shown().map(|d| d.with_mins).sum::<i64>() > shown().map(|d| d.with_pages).sum() { "minuti" } else { "pagine" }, |g| g.0);
+    let mut runs: Vec<(NaiveDate, NaiveDate)> = vec![];
+    for d in all.iter().filter(|d| d.counts(&h)).filter_map(|d| d.day.parse::<NaiveDate>().ok()) {
+        match runs.last_mut() { Some(r) if r.1.succ_opt() == Some(d) => r.1 = d, _ => runs.push((d, d)) }
+    }
+    let length = |r: &(NaiveDate, NaiveDate)| (r.1 - r.0).num_days() + 1;
+    let run = |r: Option<&(NaiveDate, NaiveDate)>| r.map_or_else(|| json!({ "giorni": 0, "dal": null, "al": null }), |r| json!({ "giorni": length(r), "dal": r.0.to_string(), "al": r.1.to_string() }));
+    let mine = all.last().filter(|d| d.day == now);
+    let (done, rough) = mine.map_or((0, false), |d| d.worth(unit));
+    // the averages are over the days there have been, read or not, since the first sitting or the first week shown
+    let first = all.first().and_then(|d| d.day.parse::<NaiveDate>().ok()).map_or(from, |d| d.max(from));
+    let mut week = [(0i64, 0i64, 0i64); 7];
+    for d in first.iter_days().take_while(|d| *d <= today) { week[d.weekday().num_days_from_monday() as usize].2 += 1; }
+    for d in shown() { if let Ok(x) = d.day.parse::<NaiveDate>() { let w = &mut week[x.weekday().num_days_from_monday() as usize]; *w = (w.0 + d.worth(unit).0, w.1 + 1, w.2); } }
+    Ok(json!({
+        "meta": goal.map(|g| json!({ "unita": g.0, "quanto": g.1 })), "promemoria": h["promemoria"].as_str(), "ricorda": readers::id().is_none(), "unita": unit, "letto": !all.is_empty(),
+        "oggi": { "giorno": now, "pagine": mine.map_or(0, |d| d.pages), "minuti": mine.map_or(0, |d| d.mins), "fatto": done, "circa": rough, "manca": goal.map(|g| (g.1 - done).max(0)), "conta": mine.is_some_and(|d| d.counts(&h)) },
+        // the run of now ends today, or yesterday as long as today is not over
+        "serie": run(runs.last().filter(|r| r.1 >= today - Duration::days(1))),
+        // of two as long as each other, the later
+        "record": run(runs.iter().max_by_key(|r| length(r))),
+        "dal": from.to_string(), "al": now, "medie_dal": first.to_string(),
+        "giorni": shown().map(|d| { let (n, rough) = d.worth(unit); json!({ "giorno": d.day, "fatto": n, "circa": rough, "conta": d.counts(&h) }) }).collect::<Vec<_>>(),
+        "feriali": week.iter().enumerate().map(|(i, w)| json!({ "n": i + 1, "totale": w.0, "letti": w.1, "su": w.2, "media": if w.2 > 0 { (w.0 as f64 * 10.0 / w.2 as f64).round() / 10.0 } else { 0.0 } })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Writes what somebody means to read a day (`unita` and `quanto`: nothing, or zero, puts the goal away) and
+/// the hour of the reminder (`promemoria`). A goal begins today: the days before keep the one they had.
+pub fn aim(c: &Connection, b: &Value, today: NaiveDate) -> Res<()> {
+    let (key, mut h, now) = (readers::mine(c, HABIT)?, habit_of(c)?, today.to_string());
+    if b.get("quanto").is_some() {
+        let unit = b["unita"].as_str().unwrap_or("pagine");
+        if !["pagine", "minuti"].contains(&unit) { return Err(bad("Valore non valido.", "unita")); }
+        let n = number(b, "quanto", if unit == "minuti" { 1440 } else { 2000 })?.unwrap_or(0);
+        let mut goals: Vec<Value> = h["mete"].as_array().map(|l| l.iter().filter(|g| g["dal"].as_str().is_some_and(|d| d < now.as_str())).cloned().collect()).unwrap_or_default();
+        // what yesterday already had does not begin again
+        let same = goals.last().and_then(|g| Some((g["unita"].as_str()?, g["quanto"].as_i64().filter(|n| *n > 0)?))) == Some((unit, n)).filter(|_| n > 0);
+        if !same { goals.push(json!({ "dal": now, "unita": unit, "quanto": n })); }
+        h["mete"] = json!(goals);
+    }
+    if b.get("promemoria").is_some() {
+        let s = b["promemoria"].as_str().map(text::trim).unwrap_or("");
+        h["promemoria"] = if s.is_empty() { Value::Null } else { json!(hour(s).ok_or_else(|| bad("Ora non valida.", "promemoria"))?.format("%H:%M").to_string()) };
+    }
+    if h["mete"].as_array().is_none_or(Vec::is_empty) && h["promemoria"].is_null() { c.execute("DELETE FROM main.impostazioni WHERE chiave = ?", [&key])?; Ok(()) } else { db::set_setting(c, &key, &h.to_string()) }
+}
+
+/// The sentence for `n` things, as `plural` of ui/js/lib.js says it: `one` and `many` are the two Italian ones, and
+/// a language with more cases has them as `many` followed by ` [zero]`, ` [two]`, ` [few]`, ` [many]`.
+fn counted(w: &Words, n: i64, one: &str, many: &str) -> String {
+    let case = match (w.lang.as_str(), n, n % 100) { ("zh", ..) => "other", ("fr", 0 | 1, _) | (_, 1, _) => "one", ("ar", 0, _) => "zero", ("ar", 2, _) => "two", ("ar", _, 3..=10) => "few", ("ar", _, 11..=99) => "many", _ => "other" };
+    let own = format!("{many} [{case}]");
+    let said = if case == "one" { w.say(one) } else { Some(w.say(&own)).filter(|s| *s != own).unwrap_or_else(|| w.say(many)) };
+    said.replace("{n}", &n.to_string())
+}
+
+/// The reminder of the day, when it is due: the key of the day, by which it is said once, and its words. From the
+/// hour somebody chose, as long as the goal of today is not reached, and only for who keeps the library: the
+/// others of the house are not at this computer. It says what is left, and nothing else.
+pub fn reminder(c: &Connection, now: NaiveDateTime) -> Res<Option<(String, String)>> {
+    if readers::id().is_some() { return Ok(None); }
+    let (h, day) = (habit_of(c)?, now.date());
+    if h["promemoria"].as_str().and_then(hour).is_none_or(|at| now.time() < at) || goal_of(&h, &day.to_string()).is_none() { return Ok(None); }
+    let v = habit(c, day)?;
+    let left = v["oggi"]["manca"].as_i64().unwrap_or(0);
+    if left == 0 { return Ok(None); }
+    let w = Words::of(c)?;
+    let words = if v["meta"]["unita"] == "minuti" { counted(&w, left, "Oggi manca {n} minuto", "Oggi mancano {n} minuti") } else { counted(&w, left, "Oggi manca {n} pagina", "Oggi mancano {n} pagine") };
+    Ok(Some((format!("lettura:{day}"), words)))
+}
+
+/// The sittings of a day, of a period, of one day of the week, of an item: what a figure of the habit counts,
+/// the newest first, with their sums.
+pub fn list(c: &Connection, r: &Req) -> Res<Value> {
+    let (mut w, mut p): (Vec<String>, Vec<Sql>) = (vec!["l.deleted_at IS NULL".into()], vec![]);
+    for (k, op) in [("giorno", "="), ("dal", ">="), ("al", "<=")] {
+        let d = r.q(k);
+        if d.is_empty() { continue; }
+        if !catalog::is_date(d) { return Err(bad("Data non valida.", k)); }
+        w.push(format!("s.giorno {op} ?")); p.push(Sql::Text(d.into()));
+    }
+    let whole = |k: &str, most: i64| -> Res<Option<i64>> { let s = r.q(k); if s.is_empty() { Ok(None) } else { s.parse().ok().filter(|n| (1..=most).contains(n)).map(Some).ok_or_else(|| bad("Valore non valido.", k)) } };
+    // Monday is the first day, as in the weeks of the other figures
+    if let Some(n) = whole("feriale", 7)? { w.push("(strftime('%w', s.giorno) + 6) % 7 = ?".into()); p.push(Sql::Integer(n - 1)); }
+    if let Some(n) = whole("libro", i64::MAX)? { w.push("s.libro_id = ?".into()); p.push(Sql::Integer(n)); }
+    let from = format!("FROM sedute s JOIN libri l ON l.id = s.libro_id WHERE {}", w.join(" AND "));
+    let mut v = catalog::rows(c, &format!("SELECT count(*) AS total, coalesce(sum(s.pagine), 0) AS pagine, coalesce(sum(s.minuti), 0) AS minuti, count(DISTINCT s.giorno) AS giorni {from}"), &p)?.remove(0);
+    let (per, page) = (r.q("per").parse().unwrap_or(50i64).clamp(1, 200), r.q("page").parse().unwrap_or(1i64).max(1));
+    p.extend([Sql::Integer(per), Sql::Integer((page - 1) * per)]);
+    v["items"] = json!(catalog::rows(c, &format!("SELECT s.id, s.libro_id, s.giorno, s.pagine, s.minuti, s.nota, l.titolo, l.tipo_media {from} ORDER BY s.giorno DESC, s.id DESC LIMIT ? OFFSET ?"), &p)?);
+    v["page"] = json!(page);
+    v["per"] = json!(per);
+    Ok(v)
 }

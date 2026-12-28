@@ -69,6 +69,20 @@ test('a title found is asked for, and another is written and taken back', async 
   await expect(app.locator('table')).toContainText('Emma');
 });
 
+test('a request sent twice in a hurry is one request', async () => {
+  let sent = 0, free; const held = new Promise(ok => { free = ok; });
+  await p.route('**/api/borrower/ask', async r => { sent++; await held; await r.continue(); });
+  await p.getByLabel('Oppure scrivi un messaggio').fill('Qualcosa di Morante');
+  await p.locator('#scrivi').evaluate(f => { f.requestSubmit(); f.requestSubmit(); });
+  await expect(p.locator('#scrivi button')).toBeDisabled();
+  free();
+  await expect(p.locator('#richieste li', { hasText: 'Morante' })).toHaveCount(1);
+  expect(sent).toBe(1);
+  await p.unroute('**/api/borrower/ask');
+  await p.locator('#richieste li', { hasText: 'Morante' }).getByRole('button', { name: 'Ritira' }).click();
+  await expect(p.locator('#richieste')).not.toContainText('Morante');
+});
+
 test('a revoked link says so', async ({ app }) => {
   await app.open(`/persone/${marta}`);
   await app.getByRole('button', { name: 'La sua pagina' }).click();
@@ -78,4 +92,21 @@ test('a revoked link says so', async ({ app }) => {
   await app.toast('Collegamento revocato.');
   await p.reload();
   await expect(p.locator('main')).toContainText('Il collegamento non è più valido.');
+});
+
+test('a new link is made only after saying that the one in use stops working', async ({ app, lib }) => {
+  await lib.api('POST', `/people/${marta}/link`, { catalogo: true });
+  const made = async () => (await lib.api('GET', `/people/${marta}/link`)).collegamento.creato, first = await made();
+  await app.open(`/persone/${marta}`);
+  await app.getByRole('button', { name: 'La sua pagina' }).click();
+  await app.getByRole('button', { name: 'Crea un nuovo collegamento' }).click();
+  const ask = app.locator('dialog').last();
+  await expect(ask).toContainText('Creare un nuovo collegamento?');
+  await expect(ask).toContainText('smette subito di aprirsi');
+  await ask.getByRole('button', { name: 'Annulla' }).click();
+  await expect(app.locator('dialog .indirizzo')).toBeHidden();
+  expect(await made()).toBe(first);
+  await app.getByRole('button', { name: 'Crea un nuovo collegamento' }).click();
+  await app.locator('dialog').last().getByRole('button', { name: 'Crea', exact: true }).click();
+  await expect(app.locator('dialog .indirizzo')).toHaveText(/prestito\.html#[0-9a-f]{32}$/);
 });

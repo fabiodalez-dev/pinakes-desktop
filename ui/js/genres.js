@@ -1,5 +1,5 @@
 // Genres: the whole tree, to search and put in order or only to look at, and a page for each one.
-import { $, $$, api, ask, count, fail, field, genreTree, get, h, icon, put, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, count, fail, field, genreTree, get, h, icon, plural, put, sure, t, toast } from './lib.js';
 import { go, render } from './app.js';
 import { shelfGrid } from './books.js';
 import { fan } from './names.js';
@@ -121,7 +121,7 @@ export async function oneGenre(el, m) {
   const chip = x => h`<a class="chip" href="${at()}/genere/${x.id}">${x.nome} <small>${count(x.in_casa)}</small></a>`;
   const part = (name, r, to) => r.total ? h`<section class="sez"><div class="testa"><h2>${name} <small>${count(r.total)}</small></h2>${to && r.total > r.items.length ? h`<a class="link" href="#${to}">${t('Vedi tutti')}</a>` : ''}</div>${shelfGrid(r.items, null, look ? 'scheda' : 'libro')}</section>` : '';
   put(el, h`<div class="${look ? 'corpo' : ''}"><nav class="dove"><a href="${look ? '#/catalogo' : '#/archivio'}/generi">${icon('su')}${t('Generi')}</a>${over.map(x => h`<a href="${at()}/genere/${x.id}">${x.nome}</a>`)}</nav>
-    <div class="testa"><div><h1>${g.nome}</h1><p>${home.total === 1 ? t('1 elemento') : t('{n} elementi', { n: count(home.total) })}</p></div>
+    <div class="testa"><div><h1>${g.nome}</h1><p>${plural(home.total, '{n} elemento', '{n} elementi')}</p></div>
       <div class="azioni"><a class="b" href="#${whole}">${icon('filtro')}${look ? t('Filtra il catalogo') : t('Filtra la collezione')}</a>${look ? '' : h`<button type="button" class="b" id="mod">${icon('matita')}${t('Modifica')}</button><button type="button" class="b" id="uni">${icon('unisci')}${t('Unisci')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button>`}</div></div>
     ${sub.length || !look && g.path.length < 3 ? h`<section class="sez"><h2>${t('Sottogeneri')} ${sub.length ? h`<small>${count(sub.length)}</small>` : ''}</h2><br><div class="chips">${shown.map(chip)}${look ? '' : h`<button type="button" class="b" id="sub">${icon('piu')}${t('Aggiungi un sottogenere')}</button>`}</div>${rest.length ? h`<details class="vuoti"><summary>${t('Sottogeneri senza niente: {n}', { n: count(rest.length) })}</summary><div class="chips">${rest.map(chip)}</div></details>` : ''}</section>` : ''}
     ${who.items.length ? h`<section class="sez"><h2>${t('Autori')}</h2><br><div class="chips">${who.items.slice(0, 30).map(o => h`<a class="chip" href="${look ? '#/catalogo' : '#/libri'}?genere=${id}&autore=${o.id}">${o.pseudonimo || o.nome} <small>${count(o.n)}</small></a>`)}</div></section>` : ''}

@@ -317,3 +317,13 @@ fn settings_leave_the_index_alone_and_reject_invalid_loan_periods() {
     }
     assert_eq!(l.get("/api/settings")["giorni_prestito"], "14");
 }
+
+/// Figures of another alphabet are figures to a pattern and several bytes to a cut: the number is refused, not broken in two.
+#[test]
+fn an_issn_in_other_figures_is_refused() {
+    let l = lib();
+    for n in ["１２３４５６７９", "१२३४५६७९", "١٢٣٤٥٦٧٩"] {
+        assert_eq!(l.no("POST", "/api/books", json!({ "titolo": "Rivista", "issn": n })), (422, "ISSN non valido.".into()), "{n}");
+    }
+    assert_eq!(l.post("/api/books", json!({ "titolo": "Rivista", "issn": "1234 5679" }))["issn"], "1234-5679");
+}

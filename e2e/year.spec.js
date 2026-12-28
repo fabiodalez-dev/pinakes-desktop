@@ -27,7 +27,7 @@ test('a goal for the year, and what was read in it', async ({ app, lib }) => {
 test('the program looks for a newer version only when asked', async ({ app }) => {
   const asked = [];
   app.on('request', r => r.url().includes('/api/update') && asked.push(r.url()));
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=info');
   expect(asked).toEqual([]);
   await app.getByRole('button', { name: 'Controlla aggiornamenti' }).click();
   await expect(app.locator('#nuove')).toContainText('Le versioni non sono pubbliche');
@@ -62,11 +62,12 @@ test('native updates require consent and stop on backup failure', async ({ app }
       },
     } };
   });
-  await app.open('/impostazioni');
+  await app.open('/impostazioni?s=aggiornamenti');
   const area = app.locator('#aggiornamenti');
   await expect(area).toBeVisible();
   expect(await app.evaluate(() => window.updates.checks)).toBe(0);
   await area.getByRole('checkbox').check();
+  await expect(area.locator('.accanto')).toHaveText('Salvato');
   await app.reload();
   await expect(area).toContainText('0.6.1');
   expect(await app.evaluate(() => window.updates.checks)).toBe(1);

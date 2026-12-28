@@ -38,7 +38,10 @@ CREATE TABLE posizioni (
   tipo TEXT NOT NULL CHECK (tipo IN ('casa','stanza','scaffale','mensola','scatola')), nome TEXT NOT NULL CHECK (trim(nome) <> ''),
   genere_id INTEGER REFERENCES generi(id) ON DELETE SET NULL, ordine INTEGER NOT NULL DEFAULT 0,
   -- written by places::down whenever the tree changes: the way to here, and the same as room, bookcase and shelf
-  percorso TEXT NOT NULL DEFAULT '', stanza TEXT NOT NULL DEFAULT '', scaffale TEXT NOT NULL DEFAULT '', mensola TEXT NOT NULL DEFAULT ''
+  percorso TEXT NOT NULL DEFAULT '', stanza TEXT NOT NULL DEFAULT '', scaffale TEXT NOT NULL DEFAULT '', mensola TEXT NOT NULL DEFAULT '',
+  -- how many centimetres of spines it holds, when somebody measured it; and the last time what stands here was checked
+  -- against what should (places::conclude): the day, and the counts as a small JSON
+  larghezza_cm REAL CHECK (larghezza_cm IS NULL OR larghezza_cm > 0), riscontro_il TEXT, riscontro_esito TEXT
 );
 CREATE UNIQUE INDEX posizioni_nome ON posizioni(coalesce(parent_id, 0), tipo, nome);
 CREATE INDEX posizioni_parent ON posizioni(parent_id);
@@ -88,7 +91,9 @@ CREATE TABLE libri (
   proprietario TEXT, firmata INTEGER NOT NULL DEFAULT 0 CHECK (firmata IN (0,1)), dedica TEXT, non_prestare INTEGER NOT NULL DEFAULT 0 CHECK (non_prestare IN (0,1)),
   -- kept out of the pages made for others (site.rs)
   non_pubblicare INTEGER NOT NULL DEFAULT 0 CHECK (non_pubblicare IN (0,1)),
+  uscito INTEGER NOT NULL DEFAULT 0 CHECK (uscito IN (0,1)), acquisto TEXT NOT NULL DEFAULT '' CHECK (acquisto IN ('','ordinato','in_arrivo')), ordinato_il TEXT, atteso_il TEXT, nota_ordine TEXT, -- gone for good (leave.rs: put aside as the bin does, and never listed there); a wish that was ordered and is on its way (orders.rs)
   cercato_il TEXT, da_ricontrollare INTEGER NOT NULL DEFAULT 0 CHECK (da_ricontrollare IN (0,1)),
+  opera TEXT NOT NULL DEFAULT '', opera_fissa TEXT CHECK (opera_fissa IS NULL OR opera_fissa GLOB 'unita:????????' OR opera_fissa GLOB 'sola:????????'),
   cerca TEXT NOT NULL DEFAULT '', cerca_fold TEXT NOT NULL DEFAULT '', ordine_autore TEXT NOT NULL DEFAULT '', ordine_titolo TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
 );
@@ -100,7 +105,12 @@ CREATE INDEX libri_posizione ON libri(posizione_id, posizione_progressiva);
 CREATE INDEX libri_genere ON libri(genere_id);
 CREATE INDEX libri_collana ON libri(collana_id);
 CREATE INDEX libri_tipo ON libri(tipo_media);
+CREATE INDEX libri_opera ON libri(opera);
+CREATE INDEX libri_opera_fissa ON libri(opera_fissa) WHERE opera_fissa IS NOT NULL;
 CREATE INDEX libri_titolo ON libri(titolo COLLATE NOCASE);
+-- the lists by title and by author are read in their order, with no sorting of every item for one page
+CREATE INDEX libri_ordine_titolo ON libri(ordine_titolo, id);
+CREATE INDEX libri_ordine_autore ON libri(ordine_autore = '', ordine_autore, ordine_titolo, id);
 CREATE TABLE libri_autori (
   libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
   autore_id INTEGER NOT NULL REFERENCES autori(id) ON DELETE CASCADE,
@@ -132,10 +142,26 @@ CREATE TABLE copie (
   prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0), data_acquisizione TEXT, UNIQUE (libro_id, numero)
 );
 CREATE INDEX copie_posizione ON copie(posizione_id);
+-- What left the library for good: sold, given, donated, lost. A whole item is put aside as the bin does and marked `uscito`;
+-- of an item with several copies one may leave alone: `copia` keeps what was written of it, to put it back as it was, and
+-- `pagato` what it had cost, which goes on counting in what was spent. `copia` is NULL when the whole item left.
+CREATE TABLE uscite (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
+  motivo TEXT NOT NULL CHECK (motivo IN ('venduto','regalato','donato','perso','altro')), giorno TEXT NOT NULL,
+  -- to whom, as it was written that day, and the person when it is one of `persone`
+  a_chi TEXT, persona_id INTEGER REFERENCES persone(id) ON DELETE SET NULL,
+  prezzo REAL CHECK (prezzo IS NULL OR prezzo >= 0), nota TEXT, copia TEXT, pagato REAL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX uscite_libro ON uscite(libro_id);
+CREATE INDEX uscite_persona ON uscite(persona_id);
 -- Collections made by hand: an item may be in more than one, in the order one likes.
 CREATE TABLE raccolte (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (trim(nome) <> ''), nota TEXT,
-  ordine INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  ordine INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- a dynamic collection: the filters of the list of items, as its address writes them (stato=da_leggere&editore=12).
+  -- NULL is a list made by hand, whose items are in raccolte_libri
+  regole TEXT CHECK (regole IS NULL OR trim(regole) <> '')
 );
 CREATE TABLE raccolte_libri (
   raccolta_id INTEGER NOT NULL REFERENCES raccolte(id) ON DELETE CASCADE,
@@ -362,10 +388,13 @@ CREATE TABLE appunti (
   quando TEXT NOT NULL, pagina TEXT, testo TEXT NOT NULL CHECK (trim(testo) <> ''), citazione INTEGER NOT NULL DEFAULT 0 CHECK (citazione IN (0,1)),
   -- it comes from a highlight: it is said here, because it stays when the file and its marks are gone
   da_file INTEGER NOT NULL DEFAULT 0 CHECK (da_file IN (0,1)),
-  lettore_id INTEGER REFERENCES lettori(id) ON DELETE CASCADE
+  lettore_id INTEGER REFERENCES lettori(id) ON DELETE CASCADE,
+  -- what it was on the reader it came from (clippings.rs): the same highlight read again from a Kindle or a Kobo is not written twice
+  origine TEXT
 );
 CREATE INDEX appunti_libro ON appunti(libro_id);
 CREATE INDEX appunti_lettore ON appunti(lettore_id);
+CREATE UNIQUE INDEX appunti_origine ON appunti(libro_id, origine) WHERE origine IS NOT NULL;
 -- Photographs of the copy at home; some belong to a loan, taken as it left or as it came back.
 CREATE TABLE foto (
   id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
@@ -375,6 +404,9 @@ CREATE TABLE foto (
 CREATE INDEX foto_libro ON foto(libro_id);
 CREATE INDEX foto_prestito ON foto(prestito_id);
 CREATE TABLE impostazioni (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL) WITHOUT ROWID;
+-- What was said about a notice: when the system was told, when the person set it aside. The notices themselves are
+-- worked out each time; a key is kind, id and the day it is about.
+CREATE TABLE avvisi (chiave TEXT PRIMARY KEY, inviato_il TEXT, visto_il TEXT) WITHOUT ROWID;
 -- The number the item has on other sites: IMDb, Discogs, MusicBrainz...
 CREATE TABLE identificatori (
   libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE,
@@ -388,6 +420,15 @@ CREATE TABLE valutazioni (
   fonte TEXT NOT NULL, valore REAL NOT NULL, scala REAL NOT NULL, voti INTEGER, letto_il TEXT NOT NULL,
   PRIMARY KEY (libro_id, fonte)
 ) WITHOUT ROWID;
+-- What was changed in an item, a row for each field: how it was and how it is, in words and not in numbers of other rows.
+-- The rows of one operation share `gruppo`; `fonte` says where the change came from: mano, catalogo:<names>, sostituzione, importazione, fusione, ripristino.
+CREATE TABLE storia (
+  id INTEGER PRIMARY KEY, libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE, gruppo INTEGER NOT NULL,
+  campo TEXT NOT NULL, prima TEXT, dopo TEXT, fonte TEXT NOT NULL DEFAULT 'mano',
+  lettore_id INTEGER REFERENCES lettori(id) ON DELETE SET NULL, quando TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX storia_libro ON storia(libro_id, id);
+CREATE INDEX storia_gruppo ON storia(gruppo);
 -- Archives, after ISAD(G): a fonds holds series, a series files, a file items. The columns have the names Pinakes web gives them.
 CREATE TABLE archivio_unita (
   id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER REFERENCES archivio_unita(id) ON DELETE CASCADE CHECK (parent_id IS NULL OR parent_id <> id),
@@ -517,3 +558,45 @@ CREATE TABLE emeroteca_articoli_autori (
   ruolo TEXT NOT NULL DEFAULT 'principale' CHECK (ruolo IN ('principale','co-autore','traduttore','illustratore','curatore')), ordine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (articolo_id, autore_id)
 ) WITHOUT ROWID;
 CREATE INDEX emeroteca_articoli_autori_autore ON emeroteca_articoli_autori(autore_id);
+-- Moving house: a move, its boxes, and what went into each one. A box is a place of kind `scatola`: what is in it is
+-- what stands there, and a row of `traslochi_voci` remembers where it came from.
+CREATE TABLE traslochi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL CHECK (trim(nome) <> ''), iniziato TEXT NOT NULL, finito TEXT, nota TEXT,
+  -- how many centimetres of spines a box holds, to say how many boxes a shelf needs
+  larghezza_scatola INTEGER NOT NULL DEFAULT 35 CHECK (larghezza_scatola BETWEEN 5 AND 300),
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL
+);
+CREATE TABLE traslochi_scatole (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, trasloco_id INTEGER NOT NULL REFERENCES traslochi(id) ON DELETE CASCADE, numero INTEGER NOT NULL CHECK (numero > 0),
+  posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, destinazione TEXT, destinazione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL,
+  chiusa TEXT, arrivata TEXT, svuotata TEXT, UNIQUE (trasloco_id, numero)
+);
+CREATE INDEX traslochi_scatole_posizione ON traslochi_scatole(posizione_id);
+-- `copia_id` is always written; `da_percorso` is the way to the old place in words, for when the place is no longer there.
+CREATE TABLE traslochi_voci (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, scatola_id INTEGER NOT NULL REFERENCES traslochi_scatole(id) ON DELETE CASCADE,
+  libro_id INTEGER NOT NULL REFERENCES libri(id) ON DELETE CASCADE, copia_id INTEGER REFERENCES copie(id) ON DELETE CASCADE,
+  da_posizione_id INTEGER REFERENCES posizioni(id) ON DELETE SET NULL, da_progressiva INTEGER, da_percorso TEXT, tolta TEXT
+);
+CREATE INDEX traslochi_voci_scatola ON traslochi_voci(scatola_id);
+CREATE INDEX traslochi_voci_libro ON traslochi_voci(libro_id);
+CREATE INDEX traslochi_voci_copia ON traslochi_voci(copia_id);
+-- The authors and the series whose new titles one wants to hear of («Segui»), and what the catalogues said of them.
+-- `seguiti` is another thing: the files seen in the folders that are watched.
+CREATE TABLE osservati (
+  id INTEGER PRIMARY KEY,
+  autore_id INTEGER UNIQUE REFERENCES autori(id) ON DELETE CASCADE,
+  collana_id INTEGER UNIQUE REFERENCES collane(id) ON DELETE CASCADE,
+  dal TEXT NOT NULL DEFAULT (date('now')), lingue TEXT, controllato_il TEXT, provato_il TEXT, esito TEXT, noti TEXT,
+  CHECK ((autore_id IS NULL) <> (collana_id IS NULL))
+);
+-- `data` is as precise as the catalogue was: a year, a month or a day. `opera` is the key of `libri.opera`.
+CREATE TABLE novita (
+  id INTEGER PRIMARY KEY,
+  osservato_id INTEGER NOT NULL REFERENCES osservati(id) ON DELETE CASCADE,
+  opera TEXT NOT NULL, titolo TEXT NOT NULL, autori TEXT NOT NULL DEFAULT '', data TEXT, isbn TEXT, numero TEXT, lingua TEXT,
+  fonte TEXT NOT NULL, indirizzo TEXT,
+  stato TEXT NOT NULL DEFAULT 'nuova' CHECK (stato IN ('nuova','vista','ignorata','desiderata')),
+  libro_id INTEGER REFERENCES libri(id) ON DELETE SET NULL, trovata_il TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (osservato_id, opera)
+);

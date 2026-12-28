@@ -8,6 +8,7 @@ import { nearly, shelfGrid, table, view, views, switchView } from './books.js';
 import { heading } from './names.js';
 import { pickBox, wirePicks } from './pick.js';
 import { nearby } from './emeroteca.js';
+import { inBooks } from './fulltext.js';
 
 const LONG = { autore: 'authors', editore: 'publishers', collana: 'series', genere: 'genres', raccolta: 'collections', tag: 'tags' }, PER = 60;
 const FLAGS = ['preferiti', 'disponibili', 'prestati'], PICKS = ['q', 'stato', ...Object.keys(LONG), 'posizione', 'lingua', 'anno_da', 'anno_a', 'voto', 'ore', ...FLAGS];
@@ -47,7 +48,7 @@ export async function catalogue(el, _m, q) {
     get('/overview', p), Promise.all(Object.keys(LONG).filter(k => p[k]).map(async k => [k, await named(k)])),
     heading(p, true), p.q ? get('/archives/units', { q: p.q, per: 1, pubblici: 1 }) : null,
     p.q?.length >= 3 && (!inside.is || inside.name) ? get('/browse/quotes', { q: p.q, conta: 1 }).catch(() => null) : null,
-    nearby(p, '/catalogo'), ...Array.from({ length: pages }, (_, i) => load(i + 1)),
+    Promise.all([nearby(p, '/catalogo'), inBooks(p.q, '/catalogo')]), ...Array.from({ length: pages }, (_, i) => load(i + 1)),
   ]);
   const name = Object.fromEntries(names), papers = archive?.total;
   const items = [first, ...rest].flatMap(r => r.items);
@@ -93,8 +94,8 @@ export async function catalogue(el, _m, q) {
     ${quotes?.total ? h`<p class="rimando-frasi"><a class="link" href="#/catalogo/citazioni?q=${encodeURIComponent(p.q)}">${t('Citazioni')} · ${count(quotes.total)}</a></p>` : ''}
     ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}${press}
     ${wall ? h`<aside class="ispettore" aria-label="${t('Dettagli')}" hidden></aside>` : ''}
-    <div id="esito">${only ? single(only) : items.length ? draw(items) : proposal.hits ? '' : none}</div>
-    <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div><div class="quasi"></div></div>`);
+    ${items.length ? '' : h`<div class="quasi"></div>`}<div id="esito">${only ? single(only) : items.length ? draw(items) : proposal.hits ? '' : none}</div>
+    <div class="altri" ${items.length < first.total ? '' : h`hidden`}><button type="button" class="b">${t('Mostra altri')}</button></div>${items.length ? h`<div class="quasi"></div>` : ''}</div>`);
   nearly($('.quasi', el), query(at), to, draw);
   who?.wire(el);
   const selection = left.at === at ? left.selection : {};

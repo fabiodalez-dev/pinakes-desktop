@@ -25,6 +25,19 @@ test('in the collection, set apart from the results; quotes ask for just that', 
   expect(app.url()).not.toContain('q=');
 });
 
+test('what is near comes right under the line of the results, where a low window still shows it', async ({ app }) => {
+  await app.setViewportSize({ width: 1280, height: 620 });
+  const under = async line => (await near(app).boundingBox()).y - (b => b.y + b.height)(await app.locator(line).boundingBox());
+  await app.open('/catalogo');
+  await app.locator('#trova').getByRole('searchbox').fill('il nome dela rossa');
+  await expect(near(app).getByRole('link', { name: /Il nome della rosa/ })).toBeInViewport();
+  expect(await under('.cat-filtri')).toBeLessThan(90);
+  await app.open('/');
+  await app.locator('.scegli-casa').getByRole('searchbox').fill('barnoe');
+  await expect(near(app)).toContainText('Il barone rampante');
+  expect(await under('#trovati > .testa')).toBeLessThan(90);
+});
+
 test('in the catalogue and on the front page too', async ({ app }) => {
   await app.open('/catalogo');
   await app.locator('#trova').getByRole('searchbox').fill('il nome dela rossa');

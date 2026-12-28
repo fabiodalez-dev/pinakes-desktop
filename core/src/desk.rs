@@ -110,7 +110,11 @@ pub fn desk(c: &Connection, b: &Value) -> Res<Value> {
 pub fn reopen(c: &Connection, id: i64) -> Res<()> {
     let l = crate::diary::one(c, "prestiti", id)?;
     if l["data_restituzione"].is_null() { return Ok(()); }
-    if let Some(k) = l["copia_id"].as_i64() { exemplars::free(c, l["libro_id"].as_i64().unwrap_or(0), Some(k))?; }
+    // out again only what is still here: an item not in the trash, with a copy at home for one more loan
+    let book = l["libro_id"].as_i64().unwrap_or(0);
+    catalog::get(c, book)?;
+    exemplars::free(c, book, None)?;
+    if let Some(k) = l["copia_id"].as_i64() { exemplars::free(c, book, Some(k))?; }
     c.execute("UPDATE main.prestiti SET data_restituzione = NULL, stato_rientro = NULL, nota_rientro = NULL, chiuso_il = NULL WHERE id = ?", [id])?;
     Ok(())
 }

@@ -281,7 +281,7 @@ test('the details of a catalogue are written, shown and changed', async ({ app, 
   await app.open('/nuovo');
   await box(app, 'Titolo').fill('Con i dettagli');
   await box(app, 'Come è arrivato').fill('Regalo');
-  await app.getByText('Altri dati di catalogo').click();
+  await app.locator('#dettagli summary').click();
   const V = { 'Data di pubblicazione': '26 agosto 2025', 'Descrizione fisica': '312 p. ; 21 cm', 'Classificazione LC': 'PQ4835', 'Altra segnatura': 'B 7', LCCN: '2011934', OCLC: '99', 'Peso (kg)': '0,4', Fornitore: 'Libreria del corso', 'Commento pubblico': 'Da rileggere', 'Note varie': 'Copertina & <b>dorso</b>' };
   for (const [l, v] of Object.entries(V)) await box(app, l).fill(v);
   await box(app, 'Indirizzo del file digitale').fill('javascript:alert(1)');

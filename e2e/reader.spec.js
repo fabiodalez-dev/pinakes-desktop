@@ -189,3 +189,36 @@ test('a comic goes by its plates', async ({ app, lib }) => {
   await app.keyboard.press('ArrowLeft');
   await expect(app.locator('[data-dove]')).toHaveText('Pagina 3 di 4');
 });
+
+test('a panel drawn again leaves the focus on what was used', async ({ app, lib }) => {
+  await app.addInitScript(() => {
+    Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => [{ name: 'Prova', lang: 'it-IT', localService: true }], cancel() {}, speak() {} } });
+    window.SpeechSynthesisUtterance = class { constructor(s) { this.text = s; } };
+  });
+  await app.reload();
+  const { f } = await open(app, lib, 'pinocchio.epub');
+  const side = app.locator('.leggio aside');
+  // two bookmarks, taken away one after the other from the keyboard
+  for (const n of [1, 2]) { await app.getByRole('button', { name: 'Aggiungi un segnalibro' }).click(); await expect.poll(async () => (await lib.api('GET', `/digital/${f}/marks`)).segni.length).toBe(n); await next(app).click(); }
+  await app.getByRole('button', { name: 'Segnalibri ed evidenziazioni' }).click();
+  await expect(side.locator('[data-togli]')).toHaveCount(2);
+  await side.locator('[data-togli]').first().focus();
+  await app.keyboard.press('Enter');
+  await expect(side.locator('[data-togli]')).toHaveCount(1);
+  await expect(side.locator('[data-togli]')).toBeFocused();
+  await app.keyboard.press('Enter');
+  await expect(side).toContainText('Nessun segno');
+  await expect(side.getByRole('button', { name: 'Chiudi' })).toBeFocused();
+  // the button that starts the voice becomes the one that stops it
+  await app.getByRole('button', { name: 'Leggi ad alta voce' }).click();
+  await side.getByRole('button', { name: 'Leggi da qui' }).focus();
+  await app.keyboard.press('Enter');
+  await expect(side.getByRole('button', { name: 'Ferma' })).toBeFocused();
+  await app.keyboard.press('Enter');
+  await expect(side.getByRole('button', { name: 'Leggi da qui' })).toBeFocused();
+  // asked for again, the search takes the focus again
+  await app.getByRole('button', { name: 'Cerca nel libro' }).click();
+  await side.getByRole('button', { name: 'Chiudi' }).focus();
+  await app.keyboard.press('ControlOrMeta+f');
+  await expect(side.getByRole('searchbox')).toBeFocused();
+});

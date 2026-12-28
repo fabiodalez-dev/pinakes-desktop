@@ -44,6 +44,15 @@ fn connected(app: &App) -> Res<Vec<Reader>> {
     }
     Ok(all)
 }
+/// The file in which a Kindle or a Kobo on the cable keeps what was highlighted on it: the number of the reader, its name, the file.
+pub(crate) fn highlights(app: &App) -> Res<Vec<(String, String, PathBuf)>> {
+    Ok(connected(app)?.into_iter().filter_map(|r| {
+        let f = r.dir.join(match r.name.as_str() { "Kindle" => "My Clippings.txt", "Kobo" => ".kobo/KoboReader.sqlite", _ => return None });
+        // a link on the disk does not lead out of it
+        let f = digital::real(&f).ok().filter(|p| p.starts_with(&r.dir) && p.is_file())?;
+        Some((r.id, r.name, f))
+    }).collect())
+}
 fn addresses(c: &Connection) -> Res<Vec<Value>> { Ok(db::setting(c, POST)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()) }
 /// What an address takes: Amazon converts these by itself, elsewhere the one chosen comes first.
 fn by_mail(a: &Value) -> Vec<&'static str> {

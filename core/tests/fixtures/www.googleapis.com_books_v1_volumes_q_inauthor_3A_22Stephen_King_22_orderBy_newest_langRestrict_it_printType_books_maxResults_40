@@ -1,0 +1,87 @@
+{
+ "kind": "books#volumes",
+ "totalItems": 4,
+ "items": [
+  {
+   "kind": "books#volume",
+   "id": "pinakesFixt01",
+   "volumeInfo": {
+    "title": "Never Flinch",
+    "subtitle": "La lotteria degli innocenti",
+    "authors": [
+     "Stephen King"
+    ],
+    "publisher": "Sperling & Kupfer",
+    "publishedDate": "2025-05-27",
+    "industryIdentifiers": [
+     {
+      "type": "ISBN_10",
+      "identifier": "8820082071"
+     },
+     {
+      "type": "ISBN_13",
+      "identifier": "9788820082079"
+     }
+    ],
+    "printType": "BOOK",
+    "language": "it",
+    "canonicalVolumeLink": "https://books.google.com/books/about/Never_Flinch.html?hl=&id=pinakesFixt01"
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "pinakesFixt02",
+   "volumeInfo": {
+    "title": "Holly",
+    "authors": [
+     "Stephen King"
+    ],
+    "publisher": "Sperling & Kupfer",
+    "publishedDate": "2024",
+    "industryIdentifiers": [
+     {
+      "type": "ISBN_13",
+      "identifier": "9788855442954"
+     }
+    ],
+    "printType": "BOOK",
+    "language": "it",
+    "canonicalVolumeLink": "https://books.google.com/books/about/Holly.html?hl=&id=pinakesFixt02"
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "pinakesFixt03",
+   "volumeInfo": {
+    "title": "Shining",
+    "authors": [
+     "Stephen King"
+    ],
+    "publishedDate": "2017-03",
+    "industryIdentifiers": [
+     {
+      "type": "ISBN_13",
+      "identifier": "9788845295294"
+     }
+    ],
+    "printType": "BOOK",
+    "language": "it",
+    "canonicalVolumeLink": "https://books.google.com/books/about/Shining.html?hl=&id=pinakesFixt03"
+   }
+  },
+  {
+   "kind": "books#volume",
+   "id": "pinakesFixt04",
+   "volumeInfo": {
+    "title": "Guida ai romanzi di Stephen King",
+    "authors": [
+     "Un Altro Autore"
+    ],
+    "publishedDate": "2026-01-15",
+    "printType": "BOOK",
+    "language": "it",
+    "canonicalVolumeLink": "https://books.google.com/books/about/Guida.html?hl=&id=pinakesFixt04"
+   }
+  }
+ ]
+}

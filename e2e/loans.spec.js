@@ -107,3 +107,86 @@ test('from the page that only shows an item one can lend it', async ({ app, lib 
   await app.getByRole('link', { name: 'Dettagli del prestito' }).click();
   await expect(app.locator('#prestito')).toContainText('Marta');
 });
+
+test('several come back at once: after one that fails only the rest is sent again, and the table says what came back', async ({ app, lib }) => {
+  const out = {};
+  // due one day after the other: that is the order of the table
+  for (const [k, n] of ['uno', 'due', 'tre'].entries()) { const { id } = await lib.api('POST', '/books', { titolo: 'Rientro ' + n }); out[n] = (await lib.api('POST', '/loans', { libro_id: id, persona: 'Gino', data_scadenza: day(k + 1) })).id; }
+  const sent = []; let broken = 2;
+  await app.route('**/api/loans/*/return', async r => {
+    const id = +r.request().url().split('/').at(-2); sent.push(id);
+    if (id === out.due && broken-- > 0) return r.fulfill({ status: 502, json: { error: 'Errore di prova.' } });
+    await r.continue();
+  });
+  const start = async () => {
+    await app.open('/prestiti?q=Rientro');
+    for (const c of await app.getByRole('checkbox', { name: /^Seleziona: Rientro/ }).all()) await c.check();
+    await app.locator('.scelti').getByRole('button', { name: 'Restituiti' }).click();
+    await dlg(app).getByRole('button', { name: 'Restituiti' }).click();
+    await expect(dlg(app).getByRole('alert')).toHaveText('Errore di prova.');
+  };
+  await start();
+  // given up after the failure: what came back is no longer shown as out
+  await dlg(app).getByRole('button', { name: 'Annulla' }).click();
+  await app.toast('Restituzioni registrate: 1');
+  await expect(rows(app)).toHaveCount(2);
+  await expect(app.locator('main table.tab')).not.toContainText('Rientro uno');
+  // tried again in the same window: the ones already closed are left alone
+  await start();
+  await expect(dlg(app).locator('li')).toHaveCount(2);
+  await dlg(app).getByRole('button', { name: 'Restituiti' }).click();
+  await app.toast('Restituzioni registrate: 2');
+  await expect(rows(app)).toHaveCount(0);
+  expect(sent).toEqual([out.uno, out.due, out.due, out.due, out.tre]);
+  expect((await lib.api('GET', '/loans?q=Rientro')).items.every(l => l.data_restituzione)).toBe(true);
+});
+
+test('a return marked by mistake is taken back from its notice', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'Tornato per sbaglio' });
+  const loan = (await lib.api('POST', '/loans', { libro_id: id, persona: 'Gino' })).id;
+  await app.open('/prestiti?q=sbaglio');
+  await rows(app).getByRole('button', { name: 'Restituito' }).click();
+  await app.toast('Restituzione registrata.');
+  await expect(rows(app)).toHaveCount(0);
+  await app.locator('#toasts').getByRole('button', { name: 'Annulla' }).click();
+  await expect(rows(app)).toHaveCount(1);
+  await expect(rows(app)).toContainText('Fuori');
+  expect((await lib.api('GET', `/loans/${loan}`)).data_restituzione).toBeNull();
+});
+
+test('a booking is deleted only after saying who loses the place', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'Molto richiesto' });
+  await lib.api('POST', '/loans', { libro_id: id, persona: 'Gino' });
+  await lib.api('POST', '/bookings', { libro_id: id, persona: 'Bruno' });
+  await app.open('/prestiti/attese');
+  const line = app.locator('table.attese tbody tr').filter({ hasText: 'Molto richiesto' });
+  await line.getByRole('button', { name: 'Elimina la prenotazione: Bruno' }).click();
+  await expect(dlg(app)).toContainText('Bruno perde il posto in coda per «Molto richiesto».');
+  await dlg(app).getByRole('button', { name: 'Annulla' }).click();
+  await expect(line).toHaveCount(1);
+  await line.getByRole('button', { name: 'Elimina la prenotazione: Bruno' }).click();
+  await dlg(app).getByRole('button', { name: 'Elimina' }).click();
+  await app.toast('Prenotazione eliminata.');
+  await expect(line).toHaveCount(0);
+});
+
+test('every loan has its actions on one line: the main one in sight, the others behind one button', async ({ app, lib }) => {
+  const { id } = await lib.api('POST', '/books', { titolo: 'In ritardo da tanto' });
+  await lib.api('POST', '/loans', { libro_id: id, persona: 'Marta', data_prestito: day(-50), data_scadenza: day(-20) });
+  await app.open('/prestiti?stato=tutti');
+  await expect(app.locator('main table.tab [data-menu]')).toHaveCount(await rows(app).count());
+  const boxes = await rows(app).evaluateAll(l => l.map(r => [Math.round(r.querySelector('.azioni').getBoundingClientRect().height), Math.round(r.querySelector('[data-menu]').getBoundingClientRect().left)]));
+  expect(new Set(boxes.map(b => b[0])).size, 'one height').toBe(1);
+  expect(new Set(boxes.map(b => b[1])).size, 'one axis').toBe(1);
+  // the others open under their button, and Esc gives the keyboard back to it
+  const late = rows(app).filter({ hasText: 'In ritardo da tanto' }), more = late.getByRole('button', { name: 'Azioni per In ritardo da tanto' }), menu = app.getByRole('group', { name: 'Azioni per In ritardo da tanto' });
+  await more.click();
+  await expect(menu.getByRole('button')).toHaveText(['Promemoria', 'Proroga', 'Modifica', 'Elimina']);
+  await app.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await menu.getByRole('button', { name: 'Elimina' }).click();
+  await dlg(app).getByRole('button', { name: 'Elimina' }).click();
+  await expect(late).toHaveCount(0);
+});

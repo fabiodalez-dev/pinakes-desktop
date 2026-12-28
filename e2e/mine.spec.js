@@ -31,8 +31,8 @@ test('many at once: put and taken away', async ({ app, lib }) => {
 });
 test('in the form they are written, and in their page they have a colour and become one', async ({ app, lib }) => {
   await app.open(`/libro/${b}/modifica`);
-  await expect(box(app, 'I miei tag')).toHaveValue('Da regalare');
-  await box(app, 'I miei tag').fill('Da regalare; Regali');
+  await expect(box(app, 'Tag')).toHaveValue('Da regalare');
+  await box(app, 'Tag').fill('Da regalare; Regali');
   await app.getByRole('button', { name: 'Salva', exact: true }).click();
   await expect(app.locator('#tag')).toContainText('Regali');
   await app.open('/archivio/tag');

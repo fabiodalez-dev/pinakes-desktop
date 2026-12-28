@@ -15,9 +15,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[("digitali", "books and recordings weigh
     ("notizie_numeri", "news to read and throw away: their files are in no copy"),
     ("notizie_viste", "which articles were already taken: a feed tells them again"),
     ("digitali_lettori", "where each one got to in those files"),
-    ("segni", "places inside those files: the words highlighted and the notes are in the diary, which is here")];
+    ("segni", "places inside those files: the words highlighted and the notes are in the diary, which is here"),
+    ("avvisi", "what this computer already said and what was set aside on it: the notices are worked out again from the rest")];
 /// What is worked out again from the rest: (table, column), `*` for any table.
-pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("autori", "chiave"), ("persone", "chiave"),
+pub const DERIVED: &[(&str, &str)] = &[("*", "cerca"), ("*", "cerca_fold"), ("libri", "ordine_autore"), ("libri", "ordine_titolo"), ("libri", "opera"), ("autori", "chiave"), ("persone", "chiave"),
     ("posizioni", "percorso"), ("posizioni", "stanza"), ("posizioni", "scaffale"), ("posizioni", "mensola")];
 const NAME: &str = "pinakes-desktop";
 const FORMAT: i64 = 1;

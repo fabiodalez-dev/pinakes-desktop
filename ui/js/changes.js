@@ -4,7 +4,7 @@ import { detailNames } from './classify.js';
 import { names } from './special.js';
 import { siteName } from './services.js';
 
-const label = k => k.startsWith('extra.') ? ({ ...detailNames(), ...names() })[k.slice(6)] || k.slice(6) : ({
+export const label = k => k.startsWith('extra.') ? ({ ...detailNames(), ...names() })[k.slice(6)] || k.slice(6) : ({
   titolo: t('Titolo'), sottotitolo: t('Sottotitolo'), autori: t('Autori'), editori: t('Editore'), anno_pubblicazione: t('Anno'), collana: t('Collana'), numero_serie: t('Numero nella collana'), edizione: t('Edizione'),
   luogo_pubblicazione: t('Luogo di pubblicazione'), lingua: t('Lingua'), original_languages: t('Lingua originale'), numero_pagine: t('Pagine'), formato: t('Formato'), tipo_media: t('Tipo'), durata_minuti: t('Durata'), numero_catalogo: t('Numero di catalogo'),
   paese: t('Paese'), isbn13: 'ISBN-13', isbn10: 'ISBN-10', ean: 'EAN', classificazione_dewey: t('Dewey'), classificazione_eta: t('Età consigliata'), prezzo: t('Prezzo'), parole_chiave: t('Parole chiave'), interpreti: t('Interpreti'), tracce: t('Tracce'),
@@ -23,10 +23,10 @@ function say(k, v, mine) {
   return h`<p class="testo">${s}</p>`;
 }
 /** What was found beside what is there, field by field, to accept or to leave: what is empty is proposed, what is written is not.
- *  `now` gives the address of the picture there is. `submit` gets only the fields chosen. */
+ *  `now` gives the address of the picture there is. `submit` gets only the fields chosen. A text that says its language (`lingua`) shows it. */
 export const pickFields = ({ title, intro, campi, now, there, submit }) => ask({
   title, ok: t('Prendi i campi scelti'),
-  body: h`${intro}${campi.map((c, i) => h`<div class="confronto" role="group" aria-labelledby="cn${i}"><label class="check"><input type="checkbox" name="c${i}" ${empty(c.ora) ? h`checked` : ''}> <b id="cn${i}">${label(c.campo)}</b></label><div><small>${t('Adesso')}</small>${say(c.campo, c.ora, now(c.campo))}</div><div><small>${there}</small>${say(c.campo, c.trovato)}</div></div>`)}`,
+  body: h`${intro}${campi.map((c, i) => h`<div class="confronto" role="group" aria-labelledby="cn${i}"><label class="check"><input type="checkbox" name="c${i}" ${empty(c.ora) ? h`checked` : ''}> <b id="cn${i}">${label(c.campo)}</b></label><div><small>${t('Adesso')}</small>${say(c.campo, c.ora, now(c.campo))}</div><div><small>${there}${c.lingua ? ' · ' + c.lingua : ''}</small>${say(c.campo, c.trovato)}</div></div>`)}`,
   ready: d => d.classList.add('largo'),
   submit: v => {
     const set = Object.fromEntries(campi.filter((_, i) => v['c' + i]).map(c => [c.campo, c.trovato]));
@@ -40,7 +40,7 @@ export async function compareDialog(b) {
   if (!r.campi.length) return false;
   return pickFields({
     title: t('Confronta con i cataloghi'), there: t('Nei cataloghi'),
-    campi: r.campi.flatMap(c => c.campo === 'extra' ? Object.entries(c.trovato).map(([k, v]) => ({ campo: 'extra.' + k, ora: c.ora[k], trovato: v })) : [c]), now: k => k === 'copertina_url' ? coverUrl(b) : null,
+    campi: r.campi.flatMap(c => c.campo === 'extra' ? Object.entries(c.trovato).map(([k, v]) => ({ campo: 'extra.' + k, ora: c.ora[k], trovato: v, lingua: c.lingue?.[k] })) : [c]), now: k => k === 'copertina_url' ? coverUrl(b) : null,
     intro: h`<p>${t('Fonti')}: ${r.fonti.map(f => f === 'Fonte personale' ? t('Fonte personale') : f).join(', ')}. ${r.sicuro ? '' : t('Controlla che sia la tua edizione.')}</p>`,
     submit: async set => {
       const presi = Object.keys(set).length;
@@ -48,13 +48,13 @@ export async function compareDialog(b) {
         (set.extra ??= {})[k.slice(6)] = set[k];
         delete set[k];
       }
-      return { ...await api('PUT', `/books/${b.id}`, set), presi };
+      return { ...await api('PUT', `/books/${b.id}`, { ...set, fonti: r.fonti }), presi };
     },
   });
 }
 
 const FREE = ['titolo', 'sottotitolo', 'descrizione', 'parole_chiave', 'edizione', 'luogo_pubblicazione', 'formato', 'original_languages', 'paese', 'interpreti', 'tracce', 'sottotitoli', 'dimensioni', 'from_where', 'condition_lt', 'proprietario', 'dedica', 'review', 'private_comment', 'personaggi', 'arco', 'piattaforma', 'giocatori'];
-/** `ids`: only these items; without, the whole library. Gives back how many have changed, or null. */
+/** `ids`: only these items; without, the whole library. Gives back how many have changed (`n`) and the operation of their history that did it (`gruppo`), or null. */
 export async function replaceDialog(ids) {
   let v = { campo: 'titolo' };
   const mine = (await get('/fields')).items.filter(f => f.tipo === 'testo').map(f => ['campo_' + f.id, f.nome]);
@@ -85,6 +85,6 @@ export async function replaceDialog(ids) {
       },
       submit: (_, f) => api('POST', '/books/replace', { ...v, ids: $$('[data-id]:checked', f).map(c => +c.dataset.id) }),
     });
-    if (done) return done.cambiati.length;
+    if (done) return { n: done.cambiati.length, gruppo: done.gruppo };
   }
 }

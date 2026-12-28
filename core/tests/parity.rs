@@ -105,6 +105,20 @@ fn two_series_become_one_and_the_inner_ones_are_found_too() {
 // ---- loans -----------------------------------------------------------------------
 
 #[test]
+fn inside_a_series_the_order_is_the_one_it_has_there() {
+    let l = lib();
+    // each has a first series of its own: in «Tascabili» they stand by the number they have there
+    l.book(json!({ "titolo": "Uno", "collana": "Zeta", "numero_serie": "9", "altre_collane": [{ "nome": "Tascabili", "numero_serie": "1" }] }));
+    l.book(json!({ "titolo": "Due", "collana": "Tascabili", "numero_serie": "2" }));
+    l.book(json!({ "titolo": "Tre", "collana": "Alfa", "numero_serie": "7", "altre_collane": [{ "nome": "Tascabili", "numero_serie": "3" }] }));
+    let t = series(&l, "Tascabili");
+    assert_eq!(l.titles(&format!("/api/books?collana={t}&sort=collana")), ["Uno", "Due", "Tre"]);
+    assert_eq!(l.titles(&format!("/api/books?collana={t}&sort=collana&dir=desc")), ["Tre", "Due", "Uno"]);
+    // in the whole collection each stands under its first series
+    assert_eq!(l.titles("/api/books?sort=collana"), ["Tre", "Due", "Uno"]);
+}
+
+#[test]
 fn a_loan_is_moved_on_and_keeps_its_history() {
     let l = lib();
     let (a, b, c) = (l.book(json!({ "titolo": "Primo" })), l.book(json!({ "titolo": "Secondo" })), l.book(json!({ "titolo": "Terzo" })));
@@ -132,6 +146,15 @@ fn a_loan_is_moved_on_and_keeps_its_history() {
     assert_eq!(l.no("DELETE", &format!("/api/loans/{y}/renewals"), Value::Null).0, 409);
     l.post("/api/loans/reminded", json!({ "ids": [x, y] }));
     assert_eq!((&one(x)["sollecitato"], &one(y)["sollecitato"]), (&json!(day(0)), &Value::Null));
+}
+
+#[test]
+fn the_loans_are_searched_without_minding_accents_and_capitals() {
+    let l = lib();
+    let b = l.book(json!({ "titolo": "Élite" }));
+    l.post("/api/loans", json!({ "libro_id": b, "persona": "Émile Zola", "note": "È già suo" }));
+    for q in ["élite", "elite", "ÉLITE", "émile", "EMILE z", "è già", "e gia"] { assert_eq!(len(&l.get(&format!("/api/loans?q={}", enc(q)))["items"]), 1, "{q}"); }
+    assert_eq!(len(&l.get("/api/loans?q=elitz")["items"]), 0);
 }
 
 #[test]
@@ -207,6 +230,42 @@ fn two_records_of_the_same_item_have_one_queue() {
     for (b, who) in [(a, "Anna"), (b, "Anna"), (b, "Bruno")] { l.post("/api/bookings", json!({ "libro_id": b, "persona": who })); }
     l.post("/api/books/merge", json!({ "tieni": a, "altri": [b] }));
     assert_eq!(len(&l.get(&format!("/api/bookings?libro={a}"))["items"]), 2);
+}
+
+fn queue(l: &Lib, b: i64) -> Vec<(String, i64)> { l.get(&format!("/api/bookings?libro={b}"))["items"].as_array().unwrap().iter().map(|o| (o["persona"].as_str().unwrap().to_string(), o["posto"].as_i64().unwrap())).collect() }
+fn place(who: &str, n: i64) -> (String, i64) { (who.into(), n) }
+
+#[test]
+fn nobody_stops_waiting_when_two_records_become_one() {
+    let l = lib();
+    let (a, b) = (l.book(json!({ "titolo": "Stesso" })), l.book(json!({ "titolo": "Stesso" })));
+    let wait = |b: i64, who: &str, asked: i64| { let id = l.post("/api/bookings", json!({ "libro_id": b, "persona": who }))["id"].as_i64().unwrap(); l.0.db().execute("UPDATE main.prenotazioni SET giorno = ? WHERE id = ?", (day(asked), id)).unwrap(); };
+    // Anna waited for the first record and had it: that wait is over, the one for the second is not
+    wait(a, "Anna", -9);
+    let x = l.post("/api/loans", json!({ "libro_id": a, "persona": "Anna" }))["id"].as_i64().unwrap();
+    l.post(&format!("/api/loans/{x}/return"), json!({}));
+    for (b, who, asked) in [(a, "Carla", -5), (a, "Dario", -2), (b, "Bruno", -4), (b, "Anna", -3), (b, "Carla", -1)] { wait(b, who, asked); }
+    l.post("/api/books/merge", json!({ "tieni": a, "altri": [b] }));
+    // each queue as it was, and of the two in front the one who asked first; who waited twice waits once
+    assert_eq!(queue(&l, a), [place("Carla", 1), place("Bruno", 2), place("Anna", 3), place("Dario", 4)]);
+    assert_eq!(l.0.db().query_row("SELECT count(*) FROM main.prenotazioni WHERE libro_id = ?", [b], |r| r.get::<_, i64>(0)).unwrap(), 0, "nothing stays with the record that goes");
+}
+
+#[test]
+fn nobody_stops_waiting_when_two_names_become_one_person() {
+    let l = lib();
+    let (a, b) = (l.book(json!({ "titolo": "Uno" })), l.book(json!({ "titolo": "Due" })));
+    let wait = |b: i64, who: &str| { l.post("/api/bookings", json!({ "libro_id": b, "persona": who })); };
+    // under one name the wait ended with a loan, under the other it is still open
+    wait(a, "Anna");
+    let x = l.post("/api/loans", json!({ "libro_id": a, "persona": "Anna" }))["id"].as_i64().unwrap();
+    l.post(&format!("/api/loans/{x}/return"), json!({}));
+    for (b, who) in [(a, "Bruno"), (a, "Anna R."), (b, "Anna R."), (b, "Carla"), (b, "Anna")] { wait(b, who); }
+    let who = |n: &str| l.get("/api/people")["items"].as_array().unwrap().iter().find(|p| p["nome"] == n).unwrap()["id"].as_i64().unwrap();
+    l.post("/api/people/merge", json!({ "tieni": who("Anna"), "altri": [who("Anna R.")] }));
+    assert_eq!(queue(&l, a), [place("Bruno", 1), place("Anna", 2)]);
+    // twice in the same queue: once, at the better of the two places
+    assert_eq!(queue(&l, b), [place("Anna", 1), place("Carla", 2)]);
 }
 
 #[test]
@@ -302,6 +361,22 @@ fn every_number_of_the_collection_is_what_a_click_finds() {
     let f = String::from_utf8(l.file("/api/export/stats")).unwrap();
     assert!(f.contains("sezione;voce;numero;importo") && f.contains("autori;Ada Neri;2;") && f.contains("arrivi_anno;2024;2;14.5"), "{f}");
     assert!(l.file("/api/export/stats?formato=xlsx").starts_with(b"PK"));
+}
+
+#[test]
+fn what_came_in_around_midnight_came_in_on_the_day_of_this_house() {
+    use chrono::TimeZone as _;
+    let l = lib();
+    // the file writes the time of Greenwich: a library east or west of it has the new year at another hour
+    for (t, (y, m, d, h)) in [("Capodanno", (2026, 1, 1, 0)), ("San Silvestro", (2025, 12, 31, 23))] {
+        let at = chrono::Local.with_ymd_and_hms(y, m, d, h, 30, 0).unwrap().naive_utc().format("%Y-%m-%d %H:%M:%S").to_string();
+        let b = l.book(json!({ "titolo": t }));
+        l.0.db().execute("UPDATE main.libri SET created_at = ? WHERE id = ?", (at, b)).unwrap();
+    }
+    assert_eq!(l.titles("/api/books?entrati_da=2026-01-01&entrati_a=2026-01-01"), ["Capodanno"]);
+    assert_eq!(l.titles("/api/books?entrati_da=2025-12-31&entrati_a=2025-12-31"), ["San Silvestro"]);
+    let years: Vec<(Value, Value)> = l.get("/api/stats/collection")["arrivi_anno"].as_array().unwrap().iter().map(|x| (x["nome"].clone(), x["n"].clone())).collect();
+    assert_eq!(years, [(json!("2025"), json!(1)), (json!("2026"), json!(1))]);
 }
 
 #[test]

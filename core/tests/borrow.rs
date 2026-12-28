@@ -85,6 +85,10 @@ fn who_borrows_sees_what_they_have_and_nothing_else() {
     assert_eq!(ask(&app, "GET", "/api/requests", Value::Null)["items"].as_array().unwrap().len(), 20);
     // another site cannot ask in their name
     assert_eq!(send(18561, &p.cookie, "http://example.com", "POST", "/api/borrower/ask", json!({ "testo": "x" })).0, 403);
+    // when the library breaks they are told that it did, not which of its tables
+    app.db().execute("UPDATE libri SET copertina = x'00ff' WHERE id = ?", [a.as_i64()]).unwrap();
+    let (s, v) = p.get(&format!("/api/borrower/covers/{a}"));
+    assert!(s == 500 && v["data"].is_null() && !v.to_string().contains("copertina"), "{v}");
 }
 
 #[test]
@@ -95,6 +99,9 @@ fn a_link_that_searches_asks_for_what_it_finds_and_closes_when_told() {
     let book = |b: Value| ask(&app, "POST", "/api/books", b)["id"].clone();
     let (a, _) = (book(json!({ "titolo": "Dune", "private_comment": "Segreto", "tag": ["Segreto"], "prezzo": 5 })), book(json!({ "titolo": "Dune da comprare", "is_desiderata": 1 })));
     let kept = book(json!({ "titolo": "Dune prezioso", "non_prestare": 1 }));
+    // the only copy is lost: not at home here either, as in the catalogue
+    let lost = book(json!({ "titolo": "Dune perduto" }));
+    ask(&app, "PUT", &format!("/api/exemplars/{}", ask(&app, "GET", &format!("/api/books/{lost}"), Value::Null)["esemplari"][0]["id"]), json!({ "stato": "persa" }));
     let marta = ask(&app, "POST", "/api/people", json!({ "nome": "Marta" }))["id"].clone();
     let old = code(&app, &marta, false);
     let k = code(&app, &marta, true);
@@ -103,7 +110,8 @@ fn a_link_that_searches_asks_for_what_it_finds_and_closes_when_told() {
     assert!(enter(18562, &k).is_ok(), "it is not used up: they come back to it");
     let v = p.get("/api/borrower/books?q=dune").1;
     let of = |i: &Value| v["items"].as_array().unwrap().iter().find(|x| x["id"] == *i).cloned();
-    assert!(v["total"] == 2 && of(&a).unwrap()["disponibile"] == 1 && of(&kept).unwrap()["disponibile"] == 0, "{v}");
+    assert!(v["total"] == 3 && of(&a).unwrap()["disponibile"] == 1 && of(&kept).unwrap()["disponibile"] == 0 && of(&lost).unwrap()["disponibile"] == 0, "{v}");
+    assert_eq!(ask(&app, "GET", "/api/books?q=dune&disponibili=1", Value::Null)["items"].as_array().unwrap().iter().filter(|x| x["id"] == lost).count(), 0);
     assert!(!v.to_string().contains("Segreto") && !v.to_string().contains("prezzo"), "{v}");
     assert_eq!(p.get("/api/borrower/books?q=segreto").1["total"], 0);
     assert_eq!(p.send("POST", "/api/borrower/ask", json!({ "libro_id": a })).0, 200);

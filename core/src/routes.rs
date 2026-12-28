@@ -1,5 +1,5 @@
 //! One in-process entry point for the interface: method + path -> reply.
-use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collections, comicvine, copies, db, desk, digital, dewey, diary, discogs, europeana, exchange, exemplars, fields, figures, history, isbn, items, labels, lang, loans, near, people, pictures, print, readers, reading, replace, scan, scrape, services, tags, tidy, tmdb, types, whole, App, Error, Reply, Req, Res};
+use crate::{archive_xml, archives, attachments, authors, borrow, catalog, collections, comicvine, copies, db, desk, digital, dewey, diary, discogs, europeana, exchange, exemplars, fields, figures, history, isbn, items, labels, lang, loans, near, people, pictures, places, print, readers, reading, releases, replace, scan, scrape, services, story, tags, tidy, tmdb, types, whole, works, App, Error, Reply, Req, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -8,7 +8,7 @@ mod specific;
 
 const KINDS: [&str; 5] = ["authors", "publishers", "series", "shelves", "genres"];
 /// Settings the interface may write.
-const SETTINGS: [&str; 33] = ["librarything_key", "bgg_token", "metadati_automatici", "completa_automatico", "indici_automatici", "nome_lettore", "copia_digitali", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie"];
+const SETTINGS: [&str; 45] = [crate::budget::KEYS[0], crate::budget::KEYS[1], crate::fulltext::SETTING, "librarything_key", "bgg_token", "metadati_automatici", "completa_automatico", "indici_automatici", releases::AUTO, "nome_lettore", "copia_digitali", crate::markdown::FOLDER, "europeana_key", "tema", "testo", "copertine", "densita", "accento", "sotto_copertina", "tmdb_key", "omdb_key", "comicvine_key", services::OFF, "area", "barra", "primi_passi", "lingua", "vista", "nome", "discogs_token", "google_key", "custom_url", "custom_key", "custom_timeout", "giorni_prestito", "ultimo_backup", "cartella_copie", crate::notices::ON, crate::notices::KINDS_KEY, crate::notices::AHEAD, crate::notices::HOUR, crate::lock::AFTER, crate::lock::HIDDEN, crate::lock::ICON, crate::lock::STAYS];
 const UPDATES: &str = "https://api.github.com/repos/fabiodalez-dev/pinakes-desktop/releases/latest";
 fn version(s: &str) -> Vec<u64> { s.split('.').map(|n| n.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect() }
 /// How the pages look: what each choice may be. Nothing chosen is the empty word.
@@ -82,7 +82,7 @@ fn save_cover(app: &App, id: i64, bytes: &[u8], only_missing: bool) -> Res<Value
     let old = catalog::get(&app.db(), id)?;
     let name = format!("{id}-{}.{ext}", chrono::Utc::now().timestamp_micros());
     std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
-    let saved = tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL AND (NOT ? OR copertina IS NULL)", params![name, id, only_missing])?));
+    let saved = tx(app, |c| story::around(c, id, || Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL AND (NOT ? OR copertina IS NULL)", params![name, id, only_missing])?)));
     if !matches!(saved, Ok(1)) {
         drop_covers(app, &[&json!(name)]);
         saved?;
@@ -102,7 +102,10 @@ pub(crate) fn save_book(app: &App, id: Option<i64>, b: &Value) -> Res<Value> {
     if new && b["identificatori"]["imdb"].is_string() { let _ = votes(app, id); }
     let mut warn = Value::Null;
     if let Some(u) = b["copertina_url"].as_str().filter(|u| !u.is_empty()) {
-        if let Err(e) = scrape::cover(&*web(app)?, u).and_then(|i| set_cover(app, id, &i)) {
+        // an address that came from a catalogue was never seen by the person, who is told what is missing;
+        // of one they wrote themselves, as the form says with `copertina_scritta`, they are told what is wrong with it
+        let found = scrape::cover(&*web(app)?, u).map_err(|e| if e.status == 422 && b["copertina_scritta"] != true { Error::new(422, "Copertina non trovata.") } else { e });
+        if let Err(e) = found.and_then(|i| set_cover(app, id, &i)) {
             warn = json!(e.msg);
         }
     }
@@ -167,7 +170,7 @@ fn keys(app: &App) -> Res<scrape::Keys> {
     let off = db::setting(&c, services::OFF)?.unwrap_or_default();
     // the key of a service turned off stays written, and is not used
     let k = |n: &str| -> Res<Option<String>> { Ok(db::setting(&c, n)?.filter(|k| !k.is_empty() && !services::ALL.iter().any(|s| s.key == Some(n) && services::is_off(&off, s.id)))) };
-    Ok(scrape::Keys { bgg:k("bgg_token")?, discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), added: crate::extensions::sources(&c)?, google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
+    Ok(scrape::Keys { bgg:k("bgg_token")?, discogs: k("discogs_token")?, lingua: k("lingua")?.unwrap_or_default(), edizione: String::new(), added: crate::extensions::sources(&c)?, google: k("google_key")?, tmdb: k("tmdb_key")?, omdb: k("omdb_key")?, comicvine: k("comicvine_key")?, europeana: k("europeana_key")?, custom_url: k("custom_url")?, custom_key: k("custom_key")?, custom_timeout: k("custom_timeout")?.and_then(|n| n.parse().ok()) })
 }
 
 /// Fills the gaps of an item from the catalogues. What is already written stays.
@@ -217,7 +220,9 @@ fn merge(app: &App, b: &Value) -> Res<Value> {
 /// What the catalogues know of an item: from its number, its code, or its title when `by_title`.
 struct Found { item: Value, sure: bool, guessed: bool, same: bool }
 fn lookup(app: &App, b: &Value, by_title: bool) -> Res<Found> {
-    let (web, k) = (web(app)?, keys(app)?);
+    let (web, mut k) = (web(app)?, keys(app)?);
+    // the record knows which edition it is better than a catalogue that keeps them all under one number
+    k.edizione = b["lingua"].as_str().unwrap_or("").into();
     let web = &*web;
     let t = |f: &str| b[f].as_str();
     let kind = t("tipo_media").unwrap_or("libro");
@@ -286,7 +291,18 @@ fn compare(app: &App, id: i64) -> Res<Value> {
             _ => now == v,
         };
         if same || v == "" || v == json!([]) { continue; }
-        rows.push(json!({ "campo": k, "ora": now, "trovato": v }));
+        let mut row = json!({ "campo": k, "ora": now, "trovato": v });
+        // a text that is proposed says what it is written in, where its words make it clear: an English plot for an Italian edition is seen before it is taken
+        let named = |t: &Value| t.as_str().and_then(crate::lang::guess).and_then(crate::lang::native);
+        match k {
+            "descrizione" | "parole_chiave" => if let Some(l) = named(&row["trovato"]) { row["lingua"] = json!(l); },
+            "extra" => {
+                let l: serde_json::Map<String, Value> = row["trovato"].as_object().into_iter().flatten().filter_map(|(f, t)| Some((f.clone(), json!(named(t)?)))).collect();
+                if !l.is_empty() { row["lingue"] = json!(l); }
+            }
+            _ => {}
+        }
+        rows.push(row);
     }
     Ok(json!({ "campi": rows, "sicuro": f.sure, "fonti": f.item["fonti"] }))
 }
@@ -315,6 +331,11 @@ fn description(app: &App, id: i64) -> Res<Value> {
             }
         }
     }
+    // each says its language, and the ones in the language of the edition, or else of who reads, come first: the order they were found in is kept among equals
+    let wanted: Vec<String> = [&b["lingua"], result.as_ref().map_or(&Value::Null, |f| &f.item["libro"]["lingua"])].iter().flat_map(|l| crate::lang::codes(l.as_str().unwrap_or(""))).chain([keys(app)?.lingua]).collect();
+    let tongue = |x: &Value| x["descrizione"].as_str().and_then(crate::lang::guess);
+    for x in &mut choices { x["lingua"] = json!(tongue(x).and_then(crate::lang::native)); }
+    choices.sort_by_key(|x| tongue(x).and_then(|l| wanted.iter().position(|w| w == l)).unwrap_or(wanted.len()));
     if choices.is_empty() {
         if let Err(e) = result { if !matches!(e.status, 404 | 422) { return Err(e); } }
     }
@@ -325,10 +346,14 @@ fn description(app: &App, id: i64) -> Res<Value> {
 }
 
 fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
-    let b = catalog::get(&app.db(), id)?;
-    let Found { item: found, sure, guessed, same } = lookup(app, &b, by_title)?;
+    let asked = catalog::get(&app.db(), id)?;
+    let Found { item: found, sure, guessed, same } = lookup(app, &asked, by_title)?;
     // the lookup took seconds: read the item again, it may have been edited meanwhile
     let b = catalog::get(&app.db(), id)?;
+    // what was found is of the code it was asked with, or of the title when there was none: under another one it is another book
+    if ["isbn10", "isbn13", "ean", "numero_catalogo", "identificatori", "tipo_media"].iter().any(|k| asked[*k] != b[*k]) || guessed && (asked["titolo"] != b["titolo"] || asked["autori"] != b["autori"]) {
+        return Err(Error::new(409, "La scheda è cambiata. Riaprila e riprova."));
+    }
     let (book, nameless) = (code_of(&b), nameless(&b));
     let coded = ["isbn10", "isbn13", "ean"].iter().any(|k| !b[*k].is_null());
     let (mut set, mut filled) = (json!({}), vec![]);
@@ -349,7 +374,8 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
             }
             "extra" => {
                 if sure && same {
-                    let missing = services::missing(&b[k],v);
+                    let mut missing = services::missing(&b[k],v);
+                    if !scrape::same_year(&b["anno_pubblicazione"], &missing["data_pubblicazione"]) { missing.as_object_mut().unwrap().shift_remove("data_pubblicazione"); }
                     if let Some(fields)=missing.as_object().filter(|m|!m.is_empty()) {
                         filled.extend(fields.keys().map(|key|format!("extra.{key}")));
                         set[k]=missing;
@@ -361,6 +387,9 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
             "isbn10" | "isbn13" | "ean" => guessed && !coded && owned(app, v.as_str().unwrap_or(""))?.is_null(),
             // a list rarely says that a row is a record
             "tipo_media" => b[k] == "libro" && v != "libro" && book.is_none(),
+            // the record names its series and its printing: the number of another series, the year of another date are not its own
+            "numero_serie" => b[k].is_null() && (b["collana"].is_null() || scrape::same_series(&b["collana"], &found["libro"]["collana"])),
+            "anno_pubblicazione" => b[k].is_null() && scrape::same_year(v, &b["extra"]["data_pubblicazione"]),
             k => b[k].is_null(),
         };
         if empty && !v.is_null() {
@@ -379,6 +408,7 @@ fn complete(app: &App, id: i64, by_title: bool) -> Res<Value> {
     }
     // it stays marked until its owner says that this is the edition on the shelf
     if !sure { set["da_ricontrollare"] = json!(1); }
+    story::found(found["fonti"].as_array().into_iter().flatten().filter_map(Value::as_str));
     Ok(json!({ "libro": save_book(app, Some(id), &set)?, "completati": filled, "sicuro": sure }))
 }
 
@@ -415,9 +445,11 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
                 }
                 set["parole_chiave"] = json!(all.join(", "));
             }
-            catalog::save(&t, Some(id), &set)?;
-            tags::put(&t, id, &b["aggiungi_tag"])?;
-            tags::take(&t, id, &list_of(b, "togli_tag"))?;
+            story::around(&t, id, || {
+                catalog::save(&t, Some(id), &set)?;
+                tags::put(&t, id, &b["aggiungi_tag"])?;
+                tags::take(&t, id, &list_of(b, "togli_tag"))
+            })?;
             Ok(true)
         })();
         match r {
@@ -433,33 +465,72 @@ fn bulk(app: &App, b: &Value) -> Res<Value> {
     Ok(json!({ "fatti": done, "errori": errors }))
 }
 
+/// An answer says which operation of the history it wrote, for who wants to take it back.
+fn told(app: &App, mut v: Value) -> Value {
+    if let Some(g) = story::written(&app.db()) { v["gruppo"] = json!(g); }
+    v
+}
+
+/// Puts back a row of the history, or a whole operation: all of it or nothing.
+fn put_back(app: &App, book: Option<i64>, which: (&str, i64), r: &Req) -> Res<Reply> {
+    let anyway = r.json()?["comunque"] == true;
+    let (done, spare) = tx(app, |c| story::restore(c, &app.dir, book, which, anyway))?;
+    // a picture that has just lost its item is young again: the sweep leaves it an hour, for who takes this back
+    for n in spare.iter().filter(|n| exchange::safe_name(n)) {
+        let _ = std::fs::File::options().write(true).open(app.dir.join("copertine").join(n)).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
+    ok(told(app, json!({ "ripristinati": done })))
+}
+
 pub fn route(app: &App, r: &Req) -> Res<Reply> {
     let p = r.parts().ok_or_else(not_found)?;
     let m = r.method.as_str();
+    // all that one request changes in the items is one operation of their history
+    let _op = story::Op::new(if p.first() == Some(&"import") { "importazione" } else { "mano" });
     match (m, p.as_slice()) {
+        // ---- what left for good, the orders on their way, what was spent against what was meant to be
+        (_, ["books", _, "leave"] | ["left", ..] | ["stats", "left"]) => crate::leave::route(app, m, &p, r),
+        (_, ["books", _, "order"] | ["orders"]) => crate::orders::route(app, m, &p, r),
+        ("GET", ["stats", "budget"]) => ok(crate::budget::year(&app.db(), r)?),
         // ---- books
         ("GET", ["books"]) => ok(catalog::list(&app.db(), r, false)?),
-        ("POST", ["books"]) => Ok(Reply::Json(201, save_book(app, None, &r.json()?)?)),
-        ("POST", ["books", "replace"]) => ok(replace::run(app, &r.json()?)?),
-        ("POST", ["books", "bulk"]) => ok(bulk(app, &r.json()?)?),
+        ("POST", ["books"]) => {
+            let mut v = save_book(app, None, &r.json()?)?;
+            // what comes in may be a work that is already here in another edition
+            v["altre_edizioni"] = works::editions(&app.db(), v["id"].as_i64().unwrap_or(0))?["items"].take();
+            Ok(Reply::Json(201, v))
+        }
+        ("POST", ["books", "replace"]) => ok(told(app, replace::run(app, &r.json()?)?)),
+        ("POST", ["books", "bulk"]) => ok(told(app, bulk(app, &r.json()?)?)),
         // what is written almost like the words looked for
         ("GET", ["books", "near"]) => ok(near::near(&app.db(), r)?),
         // everything a search finds, to choose it all at once
         ("GET", ["books", "ids"]) => ok(json!({ "ids": catalog::ids(&app.db(), r)? })),
         // what "complete the library" goes through
         ("GET", ["books", "missing-media"]) => ok(fill::queue(&app.db())?),
-        ("POST", ["books", id, "fill-media"]) => ok(fill::one(app, num(id)?, &r.json()?)?),
+        ("POST", ["books", id, "fill-media"]) => ok(told(app, fill::one(app, num(id)?, &r.json()?)?)),
         ("GET", ["books", "specific"]) => ok(specific::queue(&app.db())?),
-        ("POST", ["books", id, "specific"]) => ok(specific::fill(app,num(id)?,&r.json()?)?),
+        ("POST", ["books", id, "specific"]) => ok(told(app, specific::fill(app,num(id)?,&r.json()?)?)),
         ("GET", ["books", "incomplete"]) => ok(tidy::incomplete(&app.db(), r.q("tutti") == "1")?),
         ("GET", ["tidy"]) => ok(tidy::overview(&app.db())?),
         ("POST", ["tidy", "apart"]) => { tidy::keep_apart(&app.db(), &numbers(&r.json()?["ids"]))?; ok(json!({})) }
-        ("POST", ["books", "merge"]) => ok(merge(app, &r.json()?)?),
+        ("POST", ["books", "merge"]) => ok(told(app, merge(app, &r.json()?)?)),
         ("GET", ["books", id]) => {
             let c = app.db();
             ok(dewey::with_name(&c, catalog::get(&c, num(id)?)?)?)
         }
-        ("PUT", ["books", id]) => ok(save_book(app, Some(num(id)?), &r.json()?)?),
+        ("PUT", ["books", id]) => {
+            let b = r.json()?;
+            // what was chosen among the answers of the catalogues says where it was found
+            story::found(b["fonti"].as_array().into_iter().flatten().filter_map(Value::as_str));
+            ok(told(app, save_book(app, Some(num(id)?), &b)?))
+        }
+        // the history of an item is of who keeps the library: home.rs shuts these to everybody else
+        ("GET", ["books", id, "history"]) => ok(story::list(&app.db(), num(id)?, r)?),
+        ("POST", ["books", id, "history", row, "restore"]) => put_back(app, Some(num(id)?), ("id", num(row)?), r),
+        ("POST", ["books", id, "history", "group", n, "restore"]) => put_back(app, Some(num(id)?), ("gruppo", num(n)?), r),
+        // an operation that went through many items, taken back in all of them
+        ("POST", ["books", "history", "group", n, "restore"]) => put_back(app, None, ("gruppo", num(n)?), r),
         ("DELETE", ["books", id]) => {
             tx(app, |c| catalog::delete(c, num(id)?))?;
             ok(json!({}))
@@ -471,33 +542,53 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["books", id, "description"]) => ok(description(app, num(id)?)?),
         ("PUT", ["books", id, "description"]) => {
             let (id, body) = (num(id)?, r.json()?);
-            ok(tx(app, |c| {
+            story::found(body["fonte"].as_str());
+            ok(told(app, tx(app, |c| {
                 let prev = catalog::get(c, id)?;
                 if prev["descrizione"] != body["precedente"] { return Err(Error::new(409, "La scheda è cambiata. Riaprila e riprova.")); }
                 let d = body["descrizione"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| Error::new(422, "Valore non valido."))?;
                 catalog::save(c, Some(id), &json!({"descrizione":d}))?;
                 Ok(json!({"salvato":true}))
-            })?)
+            })?))
         }
         ("GET", ["books", id, "compare"]) => ok(compare(app, num(id)?)?),
-        ("POST", ["books", id, "enrich"]) => ok(enrich(app, num(id)?, r.q("titolo") == "1")?),
+        ("POST", ["books", id, "enrich"]) => ok(told(app, enrich(app, num(id)?, r.q("titolo") == "1")?)),
         ("POST", ["books", id, "ratings"]) => { votes(app, num(id)?)?; ok(catalog::get(&app.db(), num(id)?)?) }
         ("GET", ["books", id, "market"]) => ok(discogs::market(app, &*web(app)?, &keys(app)?, num(id)?)?),
         // the folder is one of this computer: the home network never gets here, as with everything that imports
         ("POST", ["import", "calibre", rest @ ..]) => ok(crate::calibre::route(app, rest, r)?),
+        (m, ["import", "clippings", rest @ ..]) => ok(crate::clippings::route(app, m, rest, r)?),
         ("GET", ["import", "discogs"]) => ok(discogs::account(&*web(app)?, &keys(app)?)?),
         ("POST", ["import", "discogs"]) => ok(discogs::import(app, &*web(app)?, &keys(app)?, r)?),
-        ("POST", ["books", id, "cover"]) => ok(set_cover(app, num(id)?, &r.body)?),
+        ("POST", ["books", id, "cover"]) => ok(told(app, set_cover(app, num(id)?, &r.body)?)),
         ("POST", ["books", id, "cover-url"]) => {
             let request = r.json()?;
             let img = scrape::cover(&*web(app)?, request["url"].as_str().unwrap_or(""))?;
-            ok(save_cover(app, num(id)?, &img, request["mancante"] == true)?)
+            ok(told(app, save_cover(app, num(id)?, &img, request["mancante"] == true)?))
         }
         ("DELETE", ["books", id, "cover"]) => {
             let b = catalog::get(&app.db(), num(id)?)?;
-            tx(app, |c| Ok(c.execute("UPDATE main.libri SET copertina = NULL WHERE id = ?", [num(id)?])?))?;
-            drop_covers(app, &[&b["copertina"]]);
-            ok(catalog::get(&app.db(), num(id)?)?)
+            tx(app, |c| story::around(c, num(id)?, || Ok(c.execute("UPDATE main.libri SET copertina = NULL WHERE id = ?", [num(id)?])?)))?;
+            // kept on request for who changes their mind: young again, it goes an hour later with the pictures nobody names
+            if r.q("tieni") == "1" {
+                if let Some(n) = b["copertina"].as_str().filter(|n| exchange::safe_name(n)) {
+                    let _ = std::fs::File::options().write(true).open(app.dir.join("copertine").join(n)).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                }
+            } else {
+                drop_covers(app, &[&b["copertina"]]);
+            }
+            let b = catalog::get(&app.db(), num(id)?)?;
+            ok(told(app, b))
+        }
+        // the cover just taken away, while its file is still there: one of this book only, and only where there is none now
+        ("POST", ["books", id, "cover", "restore"]) => {
+            let (id, request) = (num(id)?, r.json()?);
+            let name = request["copertina"].as_str().unwrap_or("");
+            let gone = || Error::new(409, "La copertina non c'è più.");
+            if !(name.starts_with(&format!("{id}-")) && exchange::safe_name(name) && app.dir.join("copertine").join(name).is_file()) { return Err(gone()); }
+            if tx(app, |c| story::around(c, id, || Ok(c.execute("UPDATE main.libri SET copertina = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL AND copertina IS NULL", params![name, id])?)))? != 1 { return Err(gone()); }
+            let b = catalog::get(&app.db(), id)?;
+            ok(told(app, b))
         }
         // a cover found on the internet, shown before the book is saved
         ("GET", ["covers", "remote"]) => {
@@ -525,7 +616,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             let only = p.get(1).map(|i| num(i)).transpose()?;
             copies::make(app, &app.db(), "cestino")?;
             let gone = tx(app, |c| {
-                let mut x = catalog::rows(c, "SELECT id, copertina FROM main.libri WHERE deleted_at IS NOT NULL AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
+                let mut x = catalog::rows(c, "SELECT id, copertina FROM main.libri WHERE deleted_at IS NOT NULL AND uscito = 0 AND (?1 IS NULL OR id = ?1)", &[only.map(rusqlite::types::Value::Integer).unwrap_or(rusqlite::types::Value::Null)])?;
                 for b in &mut x {
                     b["foto"] = json!(catalog::rows(c, "SELECT file FROM foto WHERE libro_id = ?1 UNION ALL SELECT file FROM allegati WHERE libro_id = ?1", &[rusqlite::types::Value::Integer(b["id"].as_i64().unwrap_or(0))])?);
                     c.execute("DELETE FROM main.libri WHERE id = ?", [b["id"].as_i64()])?;
@@ -544,6 +635,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                 else if isbn::typed(code).is_none() && (isbn::normalize_ean(code).is_some() || r.q("tipo") == "disco") { items::by_code(&*web(app)?, code, &k)? }
                 else { scrape::by_isbn(&scrape::Hurried::new(web(app)?, std::time::Duration::from_secs(3)), code, &k)? };
             v["posseduto"] = owned(app, v["libro"]["ean"].as_str().unwrap_or(code))?;
+            v["altre_edizioni"] = json!(works::known(&app.db(), &v["libro"], v["posseduto"]["id"].as_i64())?);
             ok(v)
         }
         ("GET", ["lookup", "search"]) => {
@@ -611,17 +703,45 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["api", "openapi.json"]) => Ok(Reply::File { name: "pinakes-openapi.json".into(), mime: "application/json".into(), bytes: serde_json::to_vec_pretty(&crate::api::description(app))? }),
         (m, ["api", rest @ ..]) => ok(crate::api::route(app, m, rest, r)?),
         (m, ["net", rest @ ..]) => ok(crate::home::route(app, m, rest, r)?),
+        (m, ["moving", rest @ ..]) => crate::moving::route(app, m, rest, r),
+        (m, ["lock", rest @ ..]) => ok(crate::lock::route(app, m, rest, r)?),
         // a list of codes pasted from anywhere: which are good, wrong, written twice, already here
         ("POST", ["codes"]) => ok(codes(app, r.json()?["testo"].as_str().unwrap_or(""))?),
         ("GET", ["owned"]) => ok(json!({ "libro": owned(app, r.q("isbn"))? })),
         // ---- the diary of an item: readings, notes, photographs
         ("GET", ["books", id, "diary"]) => ok(diary::of(&app.db(), num(id)?)?),
+        // ---- a work and its editions
+        ("GET", ["books", id, "editions"]) => ok(works::editions(&app.db(), num(id)?)?),
+        ("PUT", ["books", id, "work"]) => { let (id, b) = (num(id)?, r.json()?); ok(tx(app, |c| works::decide(c, id, &b))?) }
+        ("GET", ["works", "known"]) => {
+            let b = json!({ "titolo": r.q("titolo"), "autori": [r.q("autore")], "tipo_media": Some(r.q("tipo_media")).filter(|m| !m.is_empty()).unwrap_or("libro"), "extra": { "titolo_originale": r.q("titolo_originale") } });
+            ok(json!({ "items": works::known(&app.db(), &b, r.q("salta").parse().ok())? }))
+        }
+        // ---- what is new from the authors and the series one follows: nothing is asked of a catalogue for who is not followed
+        ("GET", ["releases"]) => ok(releases::list(&app.db())?),
+        ("GET", ["releases", "count"]) => ok(releases::count(&app.db())?),
+        ("GET", ["releases", "follow"]) => ok(releases::following(&app.db(), r.q("autore").parse().ok(), r.q("collana").parse().ok())?),
+        ("POST", ["releases", "follow"]) => { let b = r.json()?; ok(tx(app, |c| releases::follow(c, &b))?) }
+        ("PUT", ["releases", "follow", id]) => { let (id, b) = (num(id)?, r.json()?); ok(tx(app, |c| releases::change(c, id, &b))?) }
+        ("DELETE", ["releases", "follow", id]) => { let id = num(id)?; ok(tx(app, |c| releases::unfollow(c, id))?) }
+        ("POST", ["releases", "check"]) => ok(releases::check(app, &r.json()?)?),
+        ("POST", ["releases", "due"]) => ok(releases::due(app)?),
+        ("PUT", ["releases", id]) => { let (id, b) = (num(id)?, r.json()?); ok(tx(app, |c| releases::set(c, id, &b))?) }
+        ("POST", ["releases", id, "wish"]) => { let id = num(id)?; ok(tx(app, |c| releases::wish(c, id))?) }
         ("POST", ["books", id, "readings"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::reading(c, Some(id), None, &b))? }))) }
         ("PUT", ["readings", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::reading(c, None, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["readings", id]) => { let id = num(id)?; tx(app, |c| diary::forget_reading(c, id))?; ok(json!({})) }
         ("POST", ["books", id, "sessions"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| reading::sitting(c, Some(id), None, &b))? }))) }
         ("PUT", ["sessions", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| reading::sitting(c, None, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["sessions", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "sedute", id))?; ok(json!({})) }
+        // ---- the habit of every day, the sittings behind its figures, and this day in other years
+        ("GET", ["reading", "habit"]) => ok(reading::habit(&app.db(), chrono::Local::now().date_naive())?),
+        ("PUT", ["reading", "habit"]) => { let (b, day) = (r.json()?, chrono::Local::now().date_naive()); ok(tx(app, |c| { reading::aim(c, &b, day)?; reading::habit(c, day) })?) }
+        ("GET", ["sessions"]) => ok(reading::list(&app.db(), r)?),
+        // the first look of a day chooses its quotation, and writes which
+        ("GET", ["overview", "today"]) => ok(tx(app, |c| crate::today::show(c, chrono::Local::now().date_naive()))?),
+        ("POST", ["overview", "today"]) => ok(tx(app, |c| crate::today::another(c, chrono::Local::now().date_naive()))?),
+        ("PUT", ["overview", "today"]) => { let yes = match &r.json()?["mostra"] { Value::Bool(b) => *b, v => [0, 1].contains(&v.as_i64().unwrap_or(-1)).then(|| v == 1).ok_or_else(|| Error::new(422, "Valore non valido."))? }; tx(app, |c| crate::today::keep(c, yes))?; ok(json!({})) }
         ("GET", ["timer"]) => ok(reading::timer(&app.db())?),
         ("POST", ["timer"]) => { let b = r.json()?; ok(tx(app, |c| reading::turn(c, &b))?) }
         ("POST", ["books", id, "notes"]) => { let (id, b) = (num(id)?, r.json()?); Ok(Reply::Json(201, json!({ "id": tx(app, |c| diary::note(c, Some(id), None, &b))? }))) }
@@ -662,7 +782,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("POST", ["tags", "merge"]) => { let b = r.json()?; let keep = b["tieni"].as_i64().ok_or_else(not_found)?; copies::make(app, &app.db(), "unione")?; tx(app, |c| tags::merge(c, keep, &list_of(&b, "altri")))?; ok(json!({ "id": keep })) }
         ("PUT", ["tags", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| tags::save(c, Some(id), &b))?; ok(json!({ "id": id })) }
         ("DELETE", ["tags", id]) => { let id = num(id)?; copies::make(app, &app.db(), "eliminazione")?; tx(app, |c| tags::delete(c, id))?; ok(json!({})) }
-        ("PUT", ["books", id, "tags"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| tags::set(c, id, &b["tag"]))?; ok(json!({ "tag": tags::of(&app.db(), id)? })) }
+        ("PUT", ["books", id, "tags"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| story::around(c, id, || tags::set(c, id, &b["tag"])))?; let now = tags::of(&app.db(), id)?; ok(told(app, json!({ "tag": now }))) }
         // ---- files kept with an item
         ("POST", ["books", id, "attachments"]) => Ok(Reply::Json(201, attachments::add(app, num(id)?, r.q("nome"), &r.body)?)),
         ("GET", ["attachments", id]) => { let (name, bytes) = attachments::read(app, num(id)?)?; Ok(Reply::File { name, mime: "application/octet-stream".into(), bytes }) }
@@ -679,13 +799,14 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("DELETE", ["exemplars", id]) => { let id = num(id)?; tx(app, |c| exemplars::delete(c, id))?; ok(json!({})) }
 
         // ---- collections and series
-        ("GET", ["collections"]) => ok(collections::list(&app.db())?),
-        ("POST", ["collections"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| { let i = collections::save(c, None, &b)?; collections::put(c, i, &list_of(&b, "libri"))?; Ok(i) })? }))) }
+        ("GET", ["collections"]) => ok(collections::list(&app.db(), r.q("pubblici") == "1")?),
+        ("POST", ["collections"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| { let (i, l) = (collections::save(c, None, &b)?, list_of(&b, "libri")); if !l.is_empty() { collections::put(c, i, &l)?; } Ok(i) })? }))) }
         ("PUT", ["collections", "order"]) => { let b = r.json()?; tx(app, |c| collections::order(c, &list_of(&b, "ids")))?; ok(json!({})) }
         ("GET", ["collections", id]) => ok(collections::get(&app.db(), num(id)?)?),
         ("PUT", ["collections", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::save(c, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["collections", id]) => { let id = num(id)?; tx(app, |c| collections::delete(c, id))?; ok(json!({})) }
         ("POST", ["collections", id, "books"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "aggiunti": tx(app, |c| collections::put(c, id, &list_of(&b, "ids")))? })) }
+        ("POST", ["collections", id, "fix"]) => { let id = num(id)?; ok(json!({ "libri": tx(app, |c| collections::fix(c, id))? })) }
         ("PUT", ["collections", id, "order"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| collections::arrange(c, id, &list_of(&b, "ids")))?; ok(json!({})) }
         ("PUT", ["collections", id, "books", x]) => { let (id, x, b) = (num(id)?, num(x)?, r.json()?); tx(app, |c| collections::note(c, id, x, &b))?; ok(json!({})) }
         ("DELETE", ["collections", id, "books", x]) => { let (id, x) = (num(id)?, num(x)?); tx(app, |c| collections::take(c, id, &[x]))?; ok(json!({})) }
@@ -713,6 +834,12 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("PUT", ["bookings", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| loans::book_edit(c, id, &b))?; ok(json!({})) }
         ("DELETE", ["bookings", id]) => { let id = num(id)?; tx(app, |c| loans::unbook(c, id))?; ok(json!({})) }
         ("GET", ["borrowed"]) => ok(loans::borrowed(&app.db(), r)?),
+        // what there is to say: the clock is read here and nowhere below
+        ("GET", ["notices"]) => ok(crate::notices::list(&app.db(), chrono::Local::now().naive_local())?),
+        ("POST", ["notices", "seen"]) => { let b = r.json()?; ok(tx(app, |c| crate::notices::seen(c, chrono::Local::now().naive_local(), &b))?) }
+        // for the window alone: what the system has to be told, and then what it took
+        ("POST", ["notices", "due"]) => ok(crate::notices::due(&app.db(), chrono::Local::now().naive_local())?),
+        ("POST", ["notices", "sent"]) => { let b = r.json()?; ok(tx(app, |c| crate::notices::sent(c, chrono::Local::now().naive_local(), &b))?) }
         ("POST", ["borrowed"]) => { let b = r.json()?; Ok(Reply::Json(201, json!({ "id": tx(app, |c| loans::borrow(c, None, &b))? }))) }
         ("PUT", ["borrowed", id]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| loans::borrow(c, Some(id), &b))?; ok(json!({})) }
         ("DELETE", ["borrowed", id]) => { let id = num(id)?; tx(app, |c| diary::drop_row(c, "presi", id))?; ok(json!({})) }
@@ -774,8 +901,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         // ---- by scanning
         ("GET", ["codes"]) => ok(desk::leads(&app.db(), r.q("c"))?),
         ("POST", ["desk"]) => { let b = r.json()?; ok(tx(app, |c| desk::desk(c, &b))?) }
-        ("POST", ["moves"]) => { let b = r.json()?; ok(tx(app, |c| desk::shelve(c, &b))?) }
-        ("POST", ["moves", "undo"]) => { let b = r.json()?; ok(tx(app, |c| desk::back(c, b["mosse"].as_array().map(Vec::as_slice).unwrap_or_default()))?) }
+        ("POST", ["moves"]) => { let b = r.json()?; ok(tx(app, |c| { let mut v = desk::shelve(c, &b)?; crate::moving::moved(c, &mut v)?; Ok(v) })?) }
+        ("POST", ["moves", "undo"]) => { let b = r.json()?; ok(tx(app, |c| { let v = desk::back(c, b["mosse"].as_array().map(Vec::as_slice).unwrap_or_default())?; crate::moving::settle(c)?; Ok(v) })?) }
         // ---- figures, files, settings
         ("GET", ["stats"]) => {
             use chrono::Datelike;
@@ -871,11 +998,25 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["backup"]) => {
             let tmp = copies::Temp(app.dir.join("copia-intera.tmp"));
-            exchange::backup_with(app, &tmp.0, r.q("digitali") == "1")?;
+            let found = exchange::backup_sealed(app, &tmp.0, r.q("digitali") == "1", None)?;
+            let name = format!("pinakes-backup-{}.zip", catalog::today());
+            copies::by_hand(app, &name, &found)?;
             let bytes = std::fs::read(&tmp.0)?;
-            Ok(Reply::File { name: format!("pinakes-backup-{}.zip", catalog::today()), mime: "application/zip".into(), bytes })
+            Ok(Reply::File { name, mime: "application/zip".into(), bytes })
         }
-        ("POST", ["restore"]) => ok(exchange::restore(app, std::io::Cursor::new(&r.body))?),
+        // the same, sealed with a passphrase: it travels in what is sent and never in an address
+        ("POST", ["backup"]) => {
+            let b = r.json()?;
+            let word = b["parola"].as_str().unwrap_or("");
+            let tmp = copies::Temp(app.dir.join("copia-intera.tmp"));
+            let found = exchange::backup_sealed(app, &tmp.0, b["digitali"] == true, Some(word))?;
+            let name = format!("pinakes-backup-{}.zip{}", catalog::today(), if word.is_empty() { "" } else { crate::sealed::END });
+            copies::by_hand(app, &name, &found)?;
+            let bytes = std::fs::read(&tmp.0)?;
+            Ok(Reply::File { name, mime: if word.is_empty() { "application/zip" } else { "application/octet-stream" }.into(), bytes })
+        }
+        // `prova`: nothing is replaced, the copy is opened as a restore would and what it holds is said. The passphrase is taken as it was typed
+        ("POST", ["restore"]) => ok(exchange::restore_sent(app, &r.body, r.query.get("parola").map(String::as_str), r.q("prova") == "1")?),
         // ---- the copies the program makes by itself
         // ---- extensions
         ("GET", ["extensions"]) => ok(crate::extensions::list(&app.db())?),
@@ -890,6 +1031,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         ("GET", ["copies"]) => ok(copies::list(app)),
         ("POST", ["copies", "restore"]) => ok(copies::restore(app, r.json()?["nome"].as_str().unwrap_or(""))?),
         ("POST", ["copies", "external"]) => ok(copies::external(app, r.json()?["ora"] == true)?),
+        ("GET", ["copies", "health"]) => ok(copies::health(&app.db())?),
+        ("POST", ["copies", "verify"]) => { let b = r.json()?; ok(copies::verify(app, b["nome"].as_str(), b["parola"].as_str())?) }
+        ("PUT", ["copies", "secret"]) => ok(copies::seal_with(app, r.json()?["parola"].as_str().unwrap_or(""))?),
         ("GET", ["settings"]) => {
             let mut v = settings(&app.db())?;
             v["versione"] = json!(env!("CARGO_PKG_VERSION"));
@@ -910,7 +1054,7 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                             return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                         }
                     }
-                    if k == "lingua" && !crate::extensions::language(c, v)? || !look_ok(k, v) || matches!(k.as_str(), "indici_automatici" | "completa_automatico" | "metadati_automatici") && !matches!(v, "0" | "1" | "") {
+                    if k == "lingua" && !crate::extensions::language(c, v)? || !look_ok(k, v) || !crate::notices::valid(k, v) || !crate::budget::valid(k, v) || !crate::lock::valid(k, v) || matches!(k.as_str(), "indici_automatici" | "completa_automatico" | "metadati_automatici" | releases::AUTO | crate::fulltext::SETTING) && !matches!(v, "0" | "1" | "") {
                         return Err(Error::new(422, "Valore non valido.").with(json!({ "field": k })));
                     }
                     if k == "custom_url" && !v.is_empty() && !scrape::custom_url_ok(v) {
@@ -930,6 +1074,8 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
                         db::seed_genres(c, v)?;
                         // each language has its alphabet
                         c.prepare("SELECT id FROM libri")?.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?.into_iter().try_for_each(|i| catalog::reindex(c, i))?;
+                        // the box of a move says where it goes in words, and they are written down
+                        crate::moving::tell(c)?;
                     }
                 }
                 Ok(())
@@ -989,6 +1135,11 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
             ok(json!({ "items": dewey::chain(code).iter().map(|c| json!({ "codice": c, "nome": dewey::name(c, &l) })).collect::<Vec<_>>() }))
         }
         // ---- order on the shelves
+        ("GET", ["shelves", "fit"]) => ok(places::fit(&app.db(), r)?),
+        ("GET", ["shelves", id, "room"]) => ok(places::room(&app.db(), num(id)?)?),
+        ("PUT", ["shelves", id, "width"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| places::widen(c, id, &b["larghezza_cm"]))?; ok(json!({})) }
+        ("POST", ["shelves", id, "check"]) => ok(places::check(&app.db(), num(id)?, &r.json()?)?),
+        ("PUT", ["shelves", id, "check"]) => { let (id, b) = (num(id)?, r.json()?); ok(tx(app, |c| places::conclude(c, id, &b))?) }
         ("GET", ["shelves", "suggest"]) => ok(json!({ "posizione": catalog::suggest_shelf(&app.db(), num(r.q("genere"))?)? })),
         ("PUT", ["shelves", "order"]) => {
             let b = r.json()?;
@@ -1121,7 +1272,9 @@ fn name_image(app: &App, kind: &str, id: i64, data: Option<&[u8]>) -> Res<Value>
 fn save_author(app: &App, id: i64, mut b: Value) -> Res<Value> {
     let old = catalog::entity_get(&app.db(), "authors", id)?;
     if let Some(url) = b["ritratto_url"].as_str().filter(|u| !u.is_empty()) {
-        let bytes = pictures::photo(&scrape::cover(&*web(app)?, url)?).ok_or_else(|| Error::new(422, "L'indirizzo non contiene un'immagine utilizzabile."))?;
+        // the address is the one Wikimedia gave, not one somebody wrote
+        let none = || Error::new(422, "Ritratto non trovato.");
+        let bytes = pictures::photo(&scrape::cover(&*web(app)?, url).map_err(|e| if e.status == 422 { none() } else { e })?).ok_or_else(none)?;
         let name = format!("r{id}-{}.jpg", chrono::Utc::now().timestamp_micros());
         std::fs::write(app.dir.join("copertine").join(&name), bytes)?;
         b["ritratto"] = json!(name);
