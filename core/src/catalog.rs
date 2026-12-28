@@ -734,20 +734,22 @@ pub fn list(c: &Connection, r: &Req, all: bool) -> Res<Value> {
     let name = r.q("collana").parse::<i64>().map_or("col.nome".into(), |s| format!("CASE WHEN EXISTS (SELECT 1 FROM libri_collane WHERE libro_id = l.id AND collana_id = {s}) THEN (SELECT nome FROM collane WHERE id = {s}) ELSE col.nome END"));
     // the orders on their way: the one expected first comes first, the ones that say no day last
     let expected = "l.atteso_il IS NULL, l.atteso_il, l.ordinato_il IS NULL, l.ordinato_il, l.id";
+    // an order says what it goes by: who only looks is not told when an order arrives, nor, without a name here, when a book was finished
+    let looks = r.q("pubblici") == "1";
     let order = match by.q("sort") {
-        "atteso" => expected.into(),
-        "" if r.q("pubblici") != "1" && !["", "nessuno"].contains(&r.q("acquisto")) => expected.into(),
+        "atteso" if !looks => expected.into(),
+        "" if !looks && !["", "nessuno"].contains(&r.q("acquisto")) => expected.into(),
         "raccolta" => format!("(SELECT ordine FROM raccolte_libri WHERE libro_id = l.id AND raccolta_id = {}) {desc}, l.ordine_titolo, l.id", r.q("raccolta").parse::<i64>().unwrap_or(0)),
         "titolo" => format!("l.ordine_titolo {desc}, l.id {desc}"),
         "autore" => format!("l.ordine_autore = '', l.ordine_autore {desc}, l.ordine_titolo, l.id"),
         "anno" => format!("l.anno_pubblicazione IS NULL, l.anno_pubblicazione {desc}, l.ordine_titolo, l.id"),
         "voto" => format!("l.rating IS NULL, l.rating {desc}, l.ordine_titolo, l.id"),
         "imdb" => format!("(SELECT valore FROM valutazioni v WHERE v.libro_id = l.id AND v.fonte = 'imdb') IS NULL, (SELECT valore FROM valutazioni v WHERE v.libro_id = l.id AND v.fonte = 'imdb') {desc}, l.ordine_titolo, l.id"),
-        "letto" => format!("l.date_read IS NULL, l.date_read {desc}, l.id"),
+        "letto" if !looks || crate::readers::id().is_some() => format!("l.date_read IS NULL, l.date_read {desc}, l.id"),
         "collana" => format!("{name} IS NULL, in_ordine({name}) {desc}, CASE WHEN {number} GLOB '[0-9]*' THEN 0 WHEN coalesce({number}, '') <> '' THEN 1 ELSE 2 END, CAST({number} AS REAL) {desc}, {number} {desc}, l.id"),
         "posizione" => format!("l.posizione_id IS NULL, in_ordine(posizione) {desc}, l.posizione_progressiva, l.ordine_autore, l.id"),
         "primi" => "l.id".into(),
-        k if r.q("pubblici") != "1" && crate::fields::sort(k, desc).is_some() => crate::fields::sort(k, desc).unwrap_or_default(),
+        k if !looks && crate::fields::sort(k, desc).is_some() => crate::fields::sort(k, desc).unwrap_or_default(),
         _ => "l.id DESC".into(),
     };
     let per: i64 = r.q("per").parse().unwrap_or(48).clamp(1, 200);

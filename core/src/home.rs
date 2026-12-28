@@ -851,6 +851,33 @@ mod tests {
         assert!(open > 45, "the library is open, and says what it may: {open}");
     }
     #[test]
+    fn the_order_of_a_list_does_not_tell_what_its_items_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path()).unwrap();
+        let own = |m: &str, p: &str, b: Value| match app.handle(Req::new(m, p, if b.is_null() { vec![] } else { b.to_string().into_bytes() })) { Reply::Json(s, v) => { assert!(s < 300, "{m} {p}: {v}"); v } _ => panic!() };
+        for (t, day) in [("Uno", "2003-03-03"), ("Due", "2001-01-01"), ("Tre", "2002-02-02")] { own("POST", "/api/books", json!({ "titolo": t, "stato_lettura": "letto", "date_read": day })); }
+        for (t, day) in [("Quattro", "2030-03-03"), ("Cinque", "2030-01-01"), ("Sei", "2030-02-02")] {
+            let w = own("POST", "/api/books", json!({ "titolo": t, "is_desiderata": 1 }))["id"].clone();
+            own("PUT", &format!("/api/books/{w}/order"), json!({ "acquisto": "in_arrivo", "atteso_il": day }));
+        }
+        let read = own("POST", "/api/collections", json!({ "nome": "Appena letti", "regole": "stato=letto&sort=letto" }))["id"].clone();
+        let anna = own("POST", "/api/readers", json!({ "nome": "Anna" }));
+        let titles = |v: &Value| v.as_array().unwrap().iter().map(|b| b["titolo"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let asked = |g: &Guest, p: &str| match answer(&app, g, Req::new("GET", p, vec![])) { Reply::Json(200, v) => v, _ => panic!("{p}") };
+        let nobody = Guest { id: String::new(), manages: false, reader: None };
+        for p in ["/api/books?stato=letto&desiderata=0&sort=letto".to_string(), "/api/books?stato=letto&desiderata=0&sort=letto&dir=desc".into(), format!("/api/books?raccolta={read}&sort=raccolta")] {
+            assert_eq!(titles(&asked(&nobody, &p)["items"]), ["Tre", "Due", "Uno"], "{p}: as they were added");
+        }
+        assert_eq!(titles(&asked(&nobody, "/api/collections")["items"][0]["facce"]), ["Tre", "Due", "Uno"]);
+        assert_eq!(titles(&asked(&nobody, "/api/books?desiderata=casa&sort=atteso")["items"]), ["Sei", "Cinque", "Quattro"]);
+        // at the computer the same words order the list, and whoever has a name here orders it by their own days
+        assert_eq!(titles(&own("GET", "/api/books?stato=letto&desiderata=0&sort=letto", Value::Null)["items"]), ["Due", "Tre", "Uno"]);
+        assert_eq!(titles(&own("GET", "/api/books?desiderata=1&sort=atteso", Value::Null)["items"]), ["Cinque", "Sei", "Quattro"]);
+        let anna = Guest { id: String::new(), manages: false, reader: Some(anna) };
+        for (id, day) in [(1, "2011-01-01"), (2, "2012-01-01")] { assert!(matches!(answer(&app, &anna, Req::new("PUT", &format!("/api/books/{id}"), json!({ "stato_lettura": "letto", "date_read": day }).to_string().into_bytes())), Reply::Json(200, _))); }
+        assert_eq!(titles(&asked(&anna, "/api/books?stato=letto&sort=letto")["items"]), ["Uno", "Due"]);
+    }
+    #[test]
     fn who_only_looks_is_not_told_how_a_collection_chooses_nor_how_a_shelf_was_found() {
         let dir = tempfile::tempdir().unwrap();
         let app = App::open(dir.path()).unwrap();
