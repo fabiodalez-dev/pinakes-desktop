@@ -317,3 +317,21 @@ fn discovery_and_pauses_follow_the_reader_and_the_current_reading() {
     l.put(&path, json!({ "stato_lettura": "da_leggere" }));
     assert_eq!(l.get("/api/browse")["queue"], json!([]));
 }
+
+#[test]
+fn the_lists_name_the_authors_as_their_pages_do() {
+    let l = lib();
+    let a = l.book(json!({ "titolo": "Il nome della rosa", "autori": [{ "nome": "Umberto Eco" }] }));
+    let b = l.book(json!({ "titolo": "Il vestito", "autori": [{ "nome": "Anna Neri" }, { "nome": "Ada Bianchi" }, { "nome": "Ugo Verdi", "ruolo": "traduttore" }] }));
+    l.put(&format!("/api/authors/{}", l.get(&format!("/api/books/{b}"))["autori"][0]["id"]), json!({ "nome": "Anna Neri", "pseudonimo": "A. N." }));
+    let c = l.book(json!({ "titolo": "Un fumetto", "autori": [{ "nome": "Leo Rossi", "ruolo": "sceneggiatore" }] }));
+    let d = l.book(json!({ "titolo": "Anonimo" }));
+    for id in [a, b, c, d] { l.put("/api/browse", json!({ "action": "add", "id": id })); }
+    let said = |v: &Value| v.as_array().unwrap().iter().map(|x| x["autore"].clone()).collect::<Vec<_>>();
+    let who = vec![json!("Umberto Eco"), json!("A. N., Ada Bianchi"), json!("Leo Rossi"), Value::Null];
+    assert_eq!(said(&l.get("/api/browse")["queue"]), who);
+    for id in [a, b, c, d] { l.put("/api/browse", json!({ "action": "remove", "id": id })); }
+    assert_eq!(said(&l.get("/api/browse/discover")["items"]), who);
+    l.post(&format!("/api/books/{b}/notes"), json!({ "testo": "Una frase", "citazione": 1 }));
+    assert_eq!(said(&l.get("/api/browse/quotes")["items"]), [json!("A. N., Ada Bianchi")]);
+}

@@ -1,5 +1,5 @@
 //! What happens to an item over the years: every time it was read, the notes taken, the photographs.
-use crate::{catalog, pictures, readers, text, App, Error, Res};
+use crate::{browse, catalog, pictures, readers, text, App, Error, Res};
 use rusqlite::{params, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -43,6 +43,40 @@ pub fn follow(c: &Connection, id: i64, old: Option<&Value>, voted: bool) -> Res<
         None => {}
     }
     Ok(())
+}
+
+/// The state of an item said by one button. The answer, given to `take_back`, puts everything as it was: a reading that begins or
+/// ends writes its dates, a row of the diary and leaves the lists, and the old state alone would undo none of that.
+pub fn choose(c: &Connection, id: i64, b: &Value) -> Res<Value> {
+    let own = catalog::get(c, id)?;
+    let rows = || catalog::rows(c, "SELECT id, inizio, fine, abbandonata, voto, nota FROM letture WHERE libro_id = ? ORDER BY id", &[Sql::Integer(id)]);
+    let (was, places) = (rows()?, browse::places(c, id)?);
+    catalog::save(c, Some(id), &json!({ "stato_lettura": b["stato_lettura"].as_str().ok_or_else(|| bad("Valore non valido.", "stato_lettura"))? }))?;
+    let now = rows()?;
+    let same = |l: &[Value], r: &Value| l.iter().any(|x| x["id"] == r["id"]);
+    Ok(json!({
+        "ora": b["stato_lettura"], "stato_lettura": own["stato_lettura"], "date_started": own["date_started"], "date_read": own["date_read"], "pagina_corrente": own["pagina_corrente"], "liste": places,
+        "nuove": now.iter().filter(|r| !same(&was, r)).map(|r| r["id"].clone()).collect::<Vec<_>>(),
+        "letture": was.iter().filter(|r| !now.contains(r)).collect::<Vec<_>>(),
+    }))
+}
+
+/// Puts back what `choose` said. What came after it is not thrown away: then nothing is touched.
+pub fn take_back(c: &Connection, id: i64, b: &Value) -> Res<()> {
+    let late = || Error::new(409, "Nel frattempo la lettura è cambiata.");
+    if catalog::get(c, id)?["stato_lettura"] != b["ora"] { return Err(late()); }
+    let state = b["stato_lettura"].as_str().filter(|s| ["da_leggere", "in_lettura", "letto", "abbandonato"].contains(s)).ok_or_else(|| bad("Valore non valido.", "stato_lettura"))?;
+    for r in b["nuove"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+        // something was written about it: it is no longer only the touch of a button
+        if c.execute("DELETE FROM main.letture WHERE id = ?1 AND nota IS NULL AND id IN (SELECT id FROM letture WHERE libro_id = ?2)", [r, id])? == 0 { return Err(late()); }
+    }
+    for r in b["letture"].as_array().into_iter().flatten() {
+        let (from, to, left, vote) = (date(r, "inizio")?, date(r, "fine")?, yes(&r["abbandonata"]), catalog::vote(&r["voto"], "voto")?);
+        let there = c.execute("UPDATE main.letture SET inizio = ?1, fine = ?2, abbandonata = ?3, voto = ?4 WHERE id = ?5 AND id IN (SELECT id FROM letture WHERE libro_id = ?6)", params![from, to, left, vote, r["id"].as_i64(), id])?;
+        if there == 0 { c.execute("INSERT INTO main.letture (libro_id, inizio, fine, abbandonata, voto, nota, lettore_id) VALUES (?,?,?,?,?,?,?)", params![id, from, to, left, vote, word(r, "nota"), readers::id()])?; }
+    }
+    readers::write(c, id, &["stato_lettura", "date_started", "date_read", "pagina_corrente"], vec![state.to_string().into(), date(b, "date_started")?.into(), date(b, "date_read")?.into(), b["pagina_corrente"].as_i64().into()])?;
+    browse::put_back(c, id, &b["liste"])
 }
 
 /// An item put in as already begun, of which nobody said when, is being read with nothing in the diary: the day it

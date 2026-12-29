@@ -1,4 +1,4 @@
-// The page to look at an item: everything about it, and nothing that changes it.
+// The page to look at an item: everything about it, and nothing that changes what it is.
 const { test, expect, sheet } = require('./lib.js');
 const fs = require('node:fs');
 test.use({ actionTimeout: 5000 });
@@ -61,7 +61,7 @@ test('author, series and words lead back to the catalogue, filtered', async ({ a
 test('a record says it in its own words', async ({ app }) => {
   await app.open(`/scheda/${ids[5]}`);
   await expect(app.locator('.tracce li')).toHaveCount(2);
-  await expect(app.locator('.segni')).toContainText('Da ascoltare');
+  await expect(app.locator('.stati [aria-pressed=true]')).toHaveText('Da ascoltare');
 });
 
 test('the parts of the page start on one line, with the covers under their title', async ({ app }) => {

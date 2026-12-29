@@ -1,5 +1,5 @@
-// One item to look at: nothing here changes anything. What changes it is in the other area, behind the switch.
-import { $, $$, arrow, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, money, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t } from './lib.js';
+// One item to look at, and what is done with it while looking: its reading, the heart, the vote, a loan (marks.js). What it is changes in the other area, behind the switch.
+import { $, $$, arrow, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, money, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t, waitFocus } from './lib.js';
 import { point } from './sessions.js';
 import { specificRows } from './special.js';
 import { detailRows } from './classify.js';
@@ -13,6 +13,7 @@ import { handle, paint } from './motion.js';
 import { libraryThing, links, votes, wireLibraryThing } from './services.js';
 import { files, wireDigital } from './digital.js';
 import { mineBox, wireMine } from './readers.js';
+import { collect, marks, mayMark, personal, wireMarks } from './marks.js';
 import { attachments, ownRows, tagChips, wireAttachments } from './mine.js';
 import { follow } from './sections.js';
 import { editionList, readElsewhere } from './works.js';
@@ -23,10 +24,11 @@ const DIARY = { disco: 'Diario di ascolto', audiolibro: 'Diario di ascolto', dvd
 export async function view(el, m) {
   const id = +m[1], [b, d, loans, works] = await Promise.all([get(`/books/${id}`), get(`/books/${id}/diary`), get('/loans', { libro: id }), get(`/books/${id}/editions`).catch(() => ({ items: [] }))]), own = await ownRows(b);
   const kind = b.tipo_media, media = kind === 'libro' ? {} : { media: kind }, first = people(b, 'principale'), author = first[0];
-  const none = { items: [] }, [same, series, around] = await Promise.all([
+  const none = { items: [] }, [same, series, around, lists] = await Promise.all([
     author ? get('/books', { autore: author.id, desiderata: 0, per: 13 }) : none,
     b.collana_id ? get('/books', { collana: b.collana_id, sort: 'collana', desiderata: 0, per: 13 }) : none,
     neighbours(id),
+    mayMark(b) && personal() ? get('/browse').catch(() => null) : null,
   ]);
   const inSeries = series.items.filter(x => x.id !== id).slice(0, 12), already = new Set(inSeries.map(x => x.id));
   const others = same.items.filter(x => x.id !== id && !already.has(x.id)).slice(0, 12);
@@ -83,13 +85,20 @@ export async function view(el, m) {
   ].filter(Boolean);
   // a book has its pages, a record comes out of its sleeve
   const disc = kind === 'disco' && !/cass|mc\b|tape|file|digital/i.test(b.formato || '') ? (/\bcd\b|compact/i.test(b.formato || '') ? 'cd' : 'vinile') : '';
+  // who marks the item sees its state, its vote and the heart on the buttons that change them
+  const mine = mayMark(b), signs = [
+    mine && !b.prestate ? '' : h`<li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>`,
+    works.letta ? h`<li>${readElsewhere(b, works, 'scheda')}</li>` : '', !mine && b.rating ? h`<li>${rating(b.rating)}</li>` : '', !mine && b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : '',
+    b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : '',
+  ].filter(Boolean);
+  const lend = inside.looks || b.is_desiderata || b.non_prestare || b.prestate >= b.copie_presenti ? '' : h`<button type="button" class="b" id="presta">${icon('mano')}${t('Presta')}</button>`;
   put(el, h`<section class="palco opera ${kind}"><nav class="vista-testa" aria-label="${t('Catalogo')}"><a class="b q" href="#/catalogo${around.at ? '?' + around.at : ''}">${icon('su')}${t('Catalogo')}</a><div class="azioni">${step(around.before, t('Precedente'), 'su')}${step(around.after, t('Successivo'), 'giu')}</div></nav>
       <div class="dentro"><div class="fronte"><div class="tomo ${kind}" data-id="${id}">${disc ? h`<div class="giro ${disc}" aria-hidden="true"><i ${b.copertina ? h`style="background-image:url('${coverUrl(b, true)}')"` : ''}></i></div>` : ''}${cover(b, true)}</div></div>
       <div class="dire">${kind !== 'libro' || b.genere_percorso.length ? h`<p class="ramo">${join([...(kind === 'libro' ? [] : [h`<a href="${to(media)}">${kindName(kind)}</a>`]), ...b.genere_percorso.map(g => h`<a href="${to({ ...media, genere: g.id })}">${g.nome}</a>`)])}</p>` : ''}
         <h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}
         ${first.length ? h`<p class="firme autori">${join(first.map(who))}</p>` : ''}
         ${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}${votes(b)}
-        <ul class="segni"><li>${state(b)}${out?.persona ? h` ${t('a {n}, dal {d}', { n: out.persona, d: day(out.data_prestito) })}` : ''}</li>${works.letta ? h`<li>${readElsewhere(b, works, 'scheda')}</li>` : ''}${b.rating ? h`<li>${rating(b.rating)}</li>` : ''}${b.preferito ? h`<li>${icon('cuore')}${t('Nei preferiti')}</li>` : ''}${b.posizione ? h`<li>${icon('luogo')}<a href="${to({ posizione: b.posizione_id })}">${place(b)}</a></li>` : ''}</ul>${inside.looks || b.is_desiderata || b.non_prestare || b.prestate >= b.copie_presenti ? '' : h`<p><button type="button" class="b" id="presta">${icon('mano')}${t('Presta')}</button></p>`}${out && !inside.looks ? h`<p><a class="link" href="#/prestiti/${out.id}">${t('Dettagli del prestito')}</a></p>` : ''}</div></div></section>
+        ${signs.length ? h`<ul class="segni">${signs}</ul>` : ''}${mine ? marks(b, lists, h`${inside.looks ? '' : collect()}${lend}`) : ''}${out && !inside.looks ? h`<p><a class="link" href="#/prestiti/${out.id}">${t('Dettagli del prestito')}</a></p>` : ''}</div></div></section>
     <div class="corpo"><nav class="indice tappe" aria-label="${t('Indice')}" hidden><div></div></nav>${mineBox(b)}<article class="dire interno ${story.length ? '' : 'breve'}">${story.length ? h`<div>${story}</div>` : ''}
       <aside>${part(rows.length, t('Edizione'), h`<dl>${rows.map(([k, v]) => h`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`, 'edizione')}${part(works.items.length, t('Altre edizioni'), editionList(works, 'scheda'), 'altre-edizioni')}${words.length ? h`<div class="chips">${words.map(k => h`<a class="chip" href="${to({ q: `"${k}"` })}">${k}</a>`)}</div>` : ''}${b.tag?.length ? h`<h2 class="sr">${t('Tag')}</h2>${tagChips(b.tag, x => to({ tag: x.id }))}` : ''}${part(b.digitali?.length, t('File da leggere e ascoltare'), files(b))}${part(b.documenti?.length, t('Allegati'), attachments(b))}${part(b.collegamenti.length, t('Su altri siti'), links(b))}${libraryThing(b)}</aside>
       ${more.length ? h`<div class="dati-copia">${more}</div>` : ''}</article>
@@ -114,6 +123,7 @@ export async function view(el, m) {
   wireLibraryThing(el, b, render);
   paint(b);
   handle(el); if (b.digitali) wireDigital(el, b); wireAttachments(el, b); wireMine(el, b);
+  wireMarks(el, b, from => { waitFocus(from); render(); });
   $('#presta', el)?.addEventListener('click', async () => { if (await lendDialog(b)) render(); });
   $$('[data-foto]', el).forEach(x => x.onclick = () => {
     const f = d.foto[x.dataset.foto], w = put(document.createElement('dialog'), h`<h2 class="sr">${said(f) || t('Foto')}</h2><img src="${photoUrl(f)}" alt="${said(f)}">${said(f) ? h`<p>${said(f)}</p>` : ''}<div class="azioni"><button class="b p">${t('Chiudi')}</button></div>`);

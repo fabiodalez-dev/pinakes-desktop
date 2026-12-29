@@ -16,6 +16,13 @@ struct Choices {
     views: Vec<(String, String)>,
 }
 
+/// Who wrote the item `l`, as its page says it: the pen name first. A comic without a first author has whoever else signed it.
+const BY: &str = "coalesce(
+        (SELECT group_concat(x.n, ', ') FROM (SELECT coalesce(nullif(au.pseudonimo, ''), au.nome) AS n FROM libri_autori la JOIN autori au ON au.id=la.autore_id
+            WHERE la.libro_id=l.id AND la.ruolo='principale' ORDER BY la.ordine, au.id) x),
+        (SELECT coalesce(nullif(au.pseudonimo, ''), au.nome) FROM libri_autori la JOIN autori au ON au.id=la.autore_id
+            WHERE la.libro_id=l.id ORDER BY la.ordine, au.id LIMIT 1)) AS autore";
+
 fn invalid() -> Error {
     Error::new(422, "Valore non valido.")
 }
@@ -33,9 +40,9 @@ fn reading_list(c: &Connection, ids: &[i64], state: &str) -> Res<Vec<Value>> {
     }
     catalog::rows(
         c,
-        "SELECT l.id, l.titolo, l.copertina, l.tipo_media, l.anno_pubblicazione, l.stato_lettura, l.ordine_autore
+        &format!("SELECT l.id, l.titolo, l.copertina, l.tipo_media, l.anno_pubblicazione, l.stato_lettura, {BY}
         FROM json_each(?1) q JOIN libri l ON l.id=q.value
-        WHERE l.deleted_at IS NULL AND l.is_desiderata=0 AND l.stato_lettura=?2 ORDER BY q.key",
+        WHERE l.deleted_at IS NULL AND l.is_desiderata=0 AND l.stato_lettura=?2 ORDER BY q.key"),
         &[Sql::Text(json!(ids).to_string()), Sql::Text(state.into())],
     )
 }
@@ -150,9 +157,7 @@ pub fn quotes(c: &Connection, q: &str, count_only: bool) -> Res<Value> {
     }
     let rows = catalog::rows(
         c,
-        &format!("SELECT a.id, a.testo, a.pagina, a.quando, a.da_file, l.id AS libro_id, l.titolo, l.copertina, l.tipo_media,
-        (SELECT au.nome FROM libri_autori la JOIN autori au ON au.id=la.autore_id
-        WHERE la.libro_id=l.id ORDER BY la.ordine, au.id LIMIT 1) AS autore
+        &format!("SELECT a.id, a.testo, a.pagina, a.quando, a.da_file, l.id AS libro_id, l.titolo, l.copertina, l.tipo_media, {BY}
         {source} ORDER BY a.quando DESC, a.id DESC"),
         &params,
     )?;
@@ -182,10 +187,29 @@ pub(crate) fn leave_lists(c: &Connection, id: i64) -> Res<()> {
     Ok(())
 }
 
+/// Where an item is in the lists of this reader, for who puts it back there.
+pub(crate) fn places(c: &Connection, id: i64) -> Res<Value> {
+    let current = load(c)?;
+    let at = |l: &[i64]| l.iter().position(|v| *v == id);
+    Ok(json!({ "queue": at(&current.queue), "paused": at(&current.paused), "dismissed": at(&current.dismissed) }))
+}
+pub(crate) fn put_back(c: &Connection, id: i64, places: &Value) -> Res<()> {
+    leave_lists(c, id)?;
+    let mut current = load(c)?;
+    let mut changed = false;
+    for (k, list) in [("queue", &mut current.queue), ("paused", &mut current.paused), ("dismissed", &mut current.dismissed)] {
+        let Some(at) = places[k].as_u64() else { continue };
+        list.insert((at as usize).min(list.len()), id);
+        changed = true;
+    }
+    if changed { db::set_setting(c, &readers::mine(c, "consulta")?, &json!(current).to_string())?; }
+    Ok(())
+}
+
 /// Only suggest available items from this reader's catalogue. Never call external services.
 pub fn discover(c: &Connection) -> Res<Value> {
     let current = load(c)?;
-    let sql = format!("SELECT l.id, l.titolo, l.copertina, l.tipo_media, l.ordine_autore, (SELECT nome FROM collane WHERE id=l.collana_id) AS collana, l.numero_serie,
+    let sql = format!("SELECT l.id, l.titolo, l.copertina, l.tipo_media, {BY}, (SELECT nome FROM collane WHERE id=l.collana_id) AS collana, l.numero_serie,
             CASE WHEN l.collana_id IS NOT NULL AND CAST(l.numero_serie AS INTEGER)>1
             AND EXISTS (SELECT 1 FROM libri p WHERE p.collana_id=l.collana_id AND p.deleted_at IS NULL
                 AND p.is_desiderata=0 AND p.stato_lettura='letto' AND CAST(p.numero_serie AS INTEGER)+1=CAST(l.numero_serie AS INTEGER))

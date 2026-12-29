@@ -127,6 +127,7 @@ test('as a list, and in a narrow window', async ({ app }) => {
   await app.getByRole('button', { name: 'Mostra copertine' }).click();
   await expect(app.locator('.volume').first()).toBeVisible();
   await app.setViewportSize({ width: 420, height: 800 });
+  await app.locator('[data-action=filtri]').click();
   for (const k of ['autore', 'posizione', 'voto']) {
     await box(app, k).locator('summary').click();
     await expect.poll(async () => { const b = await box(app, k).locator('> div').boundingBox(); return b.x >= 0 && b.x + b.width <= 420; }).toBe(true);
@@ -381,7 +382,7 @@ test('shelf, side panel, saved searches and personal queue', async ({ app, lib }
   await app.locator('dialog [name=nome]').fill('Ordinati');
   await app.locator('dialog .azioni .p').click();
   await app.locator('#apri-biblioteca').click();
-  await expect(app.locator('.ricerca-salvata a')).toHaveText('Ordinati');
+  await expect(app.locator('.ricerca-salvata a')).toHaveText('Ordinati, Togli il filtro');
   await app.locator('#biblioteca a[href="#/catalogo/prossimi"]').click();
   await expect(app.locator('.taccuino li b')).toHaveText('Volume 002');
   await app.locator('#apri-biblioteca').click();

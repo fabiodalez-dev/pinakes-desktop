@@ -68,7 +68,8 @@ test('each edition shows the others, where one manages and where one looks; what
   // the one that was read shows the other, and says nothing of another reading
   await app.open(`/scheda/${ids.old}`);
   await expect(app.locator('#s-altre-edizioni .edizioni a')).toHaveAttribute('href', `#/scheda/${ids.new}`);
-  await expect(app.locator('.segni')).not.toContainText('in un’altra edizione');
+  await expect(app.locator('.dire .stati [aria-pressed=true]')).toHaveText('Letto');
+  await expect(app.locator('.palco .dire')).not.toContainText('in un’altra edizione');
 });
 
 test('«Non è la stessa opera» parts them, «È la stessa opera di…» joins two that no title would, and both are taken back', async ({ app, lib }) => {

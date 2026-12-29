@@ -44,6 +44,9 @@ test('a phone reads the code, comes in and only looks', async ({ app, lib }) => 
   await phone.locator('.volume').first().click();
   await expect(phone.locator('main h1')).toHaveText('Il nome della rosa');
   await expect(phone.locator('main')).not.toContainText('Solo mio');
+  // who has no name here sees how the reading goes, and has nothing to mark it with
+  await expect(phone.locator('.segni')).toContainText('Da leggere');
+  await expect(phone.locator('.gesti, #presta')).toHaveCount(0);
   expect(await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 

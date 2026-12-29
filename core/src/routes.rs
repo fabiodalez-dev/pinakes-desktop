@@ -678,6 +678,9 @@ pub fn route(app: &App, r: &Req) -> Res<Reply> {
         }
         ("GET", ["books", id, "hidden"]) => ok(json!({ "items": readers::hidden(&app.db(), num(id)?)? })),
         ("PUT", ["books", id, "hidden"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::hide(c, &[id], &list_of(&b, "lettori")))?; ok(json!({})) }
+        // the state said by one button, and the way back
+        ("POST", ["books", id, "state"]) => { let (id, b) = (num(id)?, r.json()?); ok(json!({ "annulla": tx(app, |c| diary::choose(c, id, &b))? })) }
+        ("PUT", ["books", id, "state"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| diary::take_back(c, id, &b))?; ok(json!({})) }
         ("PUT", ["books", id, "wish"]) => { let (id, b) = (num(id)?, r.json()?); tx(app, |c| readers::wish(c, id, b["desidera"] == true))?; ok(catalog::get(&app.db(), id)?) }
         // the codes in a frame of the camera, or in a photograph
         ("GET", ["scan", "queue"]) => ok(scan::pending(&app.db(), None)?),

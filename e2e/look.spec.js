@@ -178,6 +178,8 @@ test('a language written from right to left turns the page, its arrows and its k
     }
     // a box of choices opens inside the window, whichever side it is on
     await app.open('/catalogo');
+    await app.locator('[data-action=filtri]').click();
+    await expect(app.locator('.tendina:visible').nth(2)).toBeVisible();
     for (const d of await app.locator('.tendina:visible').all()) {
       await d.locator('summary').click();
       await expect.poll(async () => { const r = await d.locator('summary + div').boundingBox(); return r.x >= 0 && r.x + r.width <= 420; }).toBe(true);

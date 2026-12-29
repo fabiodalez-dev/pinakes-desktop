@@ -266,3 +266,78 @@ fn a_picture_that_unfolds_beyond_the_memory_is_refused() {
     assert!(png.len() < 5_000_000, "{}", png.len());
     assert_eq!(l.send(&format!("/api/books/{id}/photos"), &png).0, 422);
 }
+
+/// All that a change of state touches: the item, its diary, the lists of who reads.
+fn standing(l: &Lib, id: i64) -> Value {
+    let (b, lists) = (l.get(&format!("/api/books/{id}")), l.get("/api/browse"));
+    let mut rows = l.get(&format!("/api/books/{id}/diary"))["letture"].clone();
+    // a reading that vanished comes back as a new row
+    for r in rows.as_array_mut().unwrap() { r.as_object_mut().unwrap().remove("id"); }
+    let ids = |k: &str| lists[k].as_array().unwrap().iter().map(|x| x["id"].clone()).collect::<Vec<_>>();
+    json!([b["stato_lettura"], b["date_started"], b["date_read"], b["pagina_corrente"], b["rating"], rows, ids("queue"), ids("paused")])
+}
+
+#[test]
+fn a_state_chosen_with_one_button_is_taken_back_with_all_it_wrote() {
+    let l = lib();
+    let other = l.book(json!({ "titolo": "Un altro in coda" }));
+    let from = [
+        json!({ "titolo": "Mai aperto" }), json!({ "titolo": "Letto, non si sa quando", "stato_lettura": "letto" }),
+        json!({ "titolo": "Letto nel 2024", "stato_lettura": "letto", "date_started": "2024-01-01", "date_read": "2024-02-01", "rating": 4 }),
+        json!({ "titolo": "A metà", "stato_lettura": "in_lettura", "date_started": "2024-05-01", "pagina_corrente": 40, "numero_pagine": 200 }),
+        json!({ "titolo": "Lasciato", "stato_lettura": "abbandonato", "date_started": "2024-05-01" }),
+    ];
+    for b in from { for to in ["da_leggere", "in_lettura", "letto", "abbandonato"] {
+        let id = l.book(b.clone()); let at = format!("/api/books/{id}/state");
+        let list = match b["stato_lettura"].as_str() { None => Some("add"), Some("in_lettura") => Some("pause"), _ => None };
+        if let Some(a) = list { l.put("/api/browse", json!({ "action": a, "id": id })); }
+        if list == Some("add") { l.put("/api/browse", json!({ "action": "add", "id": other })); }
+        let was = standing(&l, id);
+        let back = l.post(&at, json!({ "stato_lettura": to }))["annulla"].clone();
+        assert_eq!(l.get(&format!("/api/books/{id}"))["stato_lettura"], to);
+        l.put(&at, back);
+        assert_eq!(standing(&l, id), was, "{} → {to}", b["titolo"]);
+        if list == Some("add") { l.put("/api/browse", json!({ "action": "remove", "id": other })); l.put("/api/browse", json!({ "action": "remove", "id": id })); }
+    } }
+}
+
+#[test]
+fn what_came_after_a_change_of_state_is_not_thrown_away() {
+    let l = lib();
+    let id = l.book(json!({ "titolo": "Dune" })); let at = format!("/api/books/{id}/state"); let diary = format!("/api/books/{id}/diary");
+    let back = l.post(&at, json!({ "stato_lettura": "letto" }))["annulla"].clone();
+    // something was written about the reading that began with the button
+    let r = l.get(&diary)["letture"][0]["id"].clone();
+    l.put(&format!("/api/readings/{r}"), json!({ "nota": "In treno" }));
+    assert_eq!(l.no("PUT", &at, back).0, 409);
+    assert!(l.get(&diary)["letture"][0]["nota"] == "In treno" && l.get(&format!("/api/books/{id}"))["stato_lettura"] == "letto");
+    // or the state is already another
+    let b = l.book(json!({ "titolo": "Emma" })); let at = format!("/api/books/{b}/state");
+    let back = l.post(&at, json!({ "stato_lettura": "in_lettura" }))["annulla"].clone();
+    l.put(&format!("/api/books/{b}"), json!({ "stato_lettura": "letto" }));
+    let was = standing(&l, b);
+    assert_eq!(l.no("PUT", &at, back).0, 409);
+    assert_eq!(standing(&l, b), was);
+    // a state that is not one, an item that is not there
+    for x in [json!({}), json!({ "stato_lettura": "altro" }), json!({ "stato_lettura": 3 })] { assert_eq!(l.no("POST", &at, x).0, 422); }
+    assert_eq!(l.no("POST", "/api/books/999/state", json!({ "stato_lettura": "letto" })).0, 404);
+}
+
+#[test]
+fn taking_back_a_state_touches_only_the_readings_of_that_item_and_that_person() {
+    let l = lib();
+    let id = l.book(json!({ "titolo": "Dune", "stato_lettura": "letto", "date_started": "2024-01-01", "date_read": "2024-02-01" }));
+    let other = l.book(json!({ "titolo": "Emma", "stato_lettura": "letto", "date_started": "2023-01-01", "date_read": "2023-02-01" }));
+    let of = |b: i64| l.get(&format!("/api/books/{b}/diary"))["letture"].clone();
+    let (mine, theirs) = (of(id), of(other));
+    let anna = l.post("/api/readers", json!({ "nome": "Anna" }))["id"].clone();
+    l.put("/api/readers/now", json!({ "id": anna }));
+    let at = format!("/api/books/{id}/state");
+    let mut back = l.post(&at, json!({ "stato_lettura": "in_lettura" }))["annulla"].clone();
+    for r in [&mine[0]["id"], &theirs[0]["id"]] {
+        back["nuove"] = json!([r]);
+        assert_eq!(l.no("PUT", &at, back.clone()).0, 409);
+    }
+    l.put("/api/readers/now", json!({ "id": null }));
+    assert!(of(id) == mine && of(other) == theirs);
+}

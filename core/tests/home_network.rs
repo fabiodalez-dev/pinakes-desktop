@@ -551,6 +551,12 @@ fn a_person_does_from_their_phone_what_they_were_told_they_may() {
     // their own reading they write, and it is theirs alone
     assert_eq!(p.send("PUT", &format!("/api/books/{a}"), json!({ "rating": 3, "stato_lettura": "in_lettura", "private_comment": "Di Leo" })).0, 200);
     assert_eq!(p.send("POST", &format!("/api/books/{a}/notes"), json!({ "testo": "Che bello" })).0, 201);
+    // a touch of a button too, and the way back
+    let (s, v, _) = p.send("POST", &format!("/api/books/{a}/state"), json!({ "stato_lettura": "letto" }));
+    assert!(s == 200 && p.get(&format!("/api/books/{a}")).1["stato_lettura"] == "letto", "{v}");
+    assert_eq!(p.send("PUT", &format!("/api/books/{a}/state"), v["annulla"].clone()).0, 200);
+    assert_eq!(p.get(&format!("/api/books/{a}")).1["stato_lettura"], "in_lettura");
+    assert_eq!(p.send("POST", &format!("/api/books/{hidden}/state"), json!({ "stato_lettura": "letto" })).0, 404);
     assert!(p.get(&format!("/api/books/{a}")).1["private_comment"] == "Di Leo" && p.get(&format!("/api/books/{a}/diary")).1["appunti"][0]["testo"] == "Che bello");
     let mine = ask(&app, "GET", &format!("/api/books/{a}"), Value::Null);
     assert!(mine["rating"] == 5 && mine["private_comment"] == "Mio", "{mine}");

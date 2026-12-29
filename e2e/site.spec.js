@@ -19,7 +19,7 @@ test('one title is kept out from its own page, and the folder gets the others', 
   await app.open(`/libro/${items[0].id}/modifica`);
   await app.getByLabel('Fuori dalla pagina pubblica').check();
   await app.getByRole('button', { name: 'Salva', exact: true }).first().click();
-  await expect(app.getByText('Pagina pubblica')).toBeVisible();
+  await expect(app.getByText('Pagina pubblica', { exact: true })).toBeVisible();
   await app.open('/scambio');
   await app.getByRole('link', { name: 'Prepara la pagina' }).click();
   await expect(app.locator('#quanti')).toHaveText('Titoli nella pagina: 2 su 3.');

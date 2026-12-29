@@ -532,7 +532,7 @@ fn answer(app: &App, g: &Guest, mut r: Req) -> Reply {
     // somebody with a name here has a diary, votes and wishes of their own, and nothing else to change
     let own = g.reader.is_some() && match (r.method.as_str(), &p[..]) {
         ("GET" | "POST", ["timer"]) | ("GET", ["stats"] | ["stats", "reading"]) | ("PUT", ["goal", _] | ["books", _, "wish"]) => true,
-        ("POST", ["books", _, "readings" | "sessions" | "notes"]) | ("PUT" | "DELETE", ["readings" | "sessions" | "notes", _]) => true,
+        ("POST", ["books", _, "readings" | "sessions" | "notes"]) | ("PUT" | "DELETE", ["readings" | "sessions" | "notes", _]) | ("POST" | "PUT", ["books", _, "state"]) => true,
         ("PUT", ["books", _]) => r.json().ok().and_then(|b| b.as_object().map(|b| b.keys().all(|k| k != "desidera" && readers::OWN.iter().any(|x| x.0 == k)))).unwrap_or(false),
         _ => false,
     };

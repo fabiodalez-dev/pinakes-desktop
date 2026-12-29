@@ -90,9 +90,9 @@ test('invited by name: some titles are not there, the rest is read and voted for
   await expect(p.locator('.volume')).toHaveCount(1);
   await p.locator('.volume a').click();
   await expect(p.locator('main')).not.toContainText('Solo mio');
-  await expect(p.locator('#mia [name=stato_lettura]')).toHaveValue('in_lettura');
-  await p.locator('#mia').getByRole('button', { name: '4 su 5' }).click();
-  await expect(p.locator('#mia [data-voto="4"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(p.locator('.stati [aria-pressed=true]')).toHaveText('In lettura');
+  await p.locator('.gesti').getByRole('button', { name: '4 su 5' }).click();
+  await expect(p.locator('.gesti [data-voto="4"]')).toHaveAttribute('aria-pressed', 'true');
   await p.locator('#mia [name=private_comment]').fill('Di Anna');
   await p.locator('#mia [name=private_comment]').blur();
   await expect(p.locator('#toasts')).toContainText('Salvato.');
@@ -145,24 +145,24 @@ test('on the phone a choice made from the keyboard leaves the focus where it was
   await p.goto(url);
   await expect(p.locator('#lettore')).toHaveText('Bruno');
   await p.goto(door + `#/scheda/${dune}`);
-  await p.locator('#mia [data-voto="3"]').focus();
+  await p.locator('.gesti [data-voto="3"]').focus();
   await p.keyboard.press('Enter');
-  await expect(p.locator('#mia [data-voto="3"]')).toHaveAttribute('aria-pressed', 'true');
-  await expect(p.locator('#mia [data-voto="3"]')).toBeFocused();
-  await p.locator('#mia [name=stato_lettura]').focus();
-  await p.locator('#mia').evaluate(x => { x.dataset.prima = '1'; });
-  await p.locator('#mia [name=stato_lettura]').selectOption('in_lettura');
+  await expect(p.locator('.gesti [data-voto="3"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(p.locator('.gesti [data-voto="3"]')).toBeFocused();
+  await p.locator('[data-stato=in_lettura]').focus();
+  await p.locator('.gesti').evaluate(x => { x.dataset.prima = '1'; });
+  await p.keyboard.press('Enter');
   // the page drawn again, not the one that is about to go
-  await expect(p.locator('#mia[data-prima]')).toHaveCount(0);
-  await expect(p.locator('#mia [name=stato_lettura]')).toHaveValue('in_lettura');
-  await expect(p.locator('#mia [name=stato_lettura]')).toBeFocused();
+  await expect(p.locator('.gesti[data-prima]')).toHaveCount(0);
+  await expect(p.locator('[data-stato=in_lettura]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(p.locator('[data-stato=in_lettura]')).toBeFocused();
   // a note is saved on the way out of it: whatever took the focus keeps it
   await p.locator('#mia [name=private_comment]').fill('Di Bruno');
   const sent = p.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(`/books/${dune}`));
-  await p.locator('#mia [data-voto="1"]').focus();
+  await p.locator('.gesti [data-voto="1"]').focus();
   await sent;
   await p.waitForTimeout(400);
-  await expect(p.locator('#mia [data-voto="1"]')).toBeFocused();
+  await expect(p.locator('.gesti [data-voto="1"]')).toBeFocused();
   await expect(p.locator('#mia [name=private_comment]')).toHaveValue('Di Bruno');
   await p.goto(door + `#/scheda/${wish}`);
   await p.getByRole('button', { name: 'Togli dai miei desideri' }).focus();

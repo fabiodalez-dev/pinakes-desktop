@@ -2,7 +2,7 @@
 import { $, $$, count, fail, get, h, icon, put, rtl, t } from './lib.js';
 
 const rows = (k, list, on) => list.map(([id, label, n, over]) => h`<li><button type="button" data-k="${k}" data-v="${id}" aria-pressed="${String(String(id) === on)}"><span>${over ? h`<small>${over}</small>` : ''}${label}</span>${n == null ? '' : h`<b>${count(n)}</b>`}</button></li>`);
-export const pickBox = (k, label, on, list) => h`<details class="tendina" data-f="${k}"><summary class="${on ? 'on' : ''}">${label}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list, on) : ''}</ul></div></details>`;
+export const pickBox = (k, label, on, list) => h`<details class="tendina" data-f="${k}"><summary class="${on ? 'on' : ''}">${label}${on ? h`<span class="sr">, ${t('Filtro attivo')}</span>` : ''}${icon('sotto')}</summary><div>${list ? '' : h`<label class="cerca">${icon('cerca')}<span class="sr">${t('Cerca nell’elenco')}</span><input type="search" placeholder="${t('Cerca nell’elenco')}"></label>`}<ul>${list ? rows(k, list, on) : ''}</ul></div></details>`;
 
 /** `asked`: the filters of the page; `now`: the ones in the address, which may already be others; `choose` gets '' for a choice taken back. */
 export function wirePicks(el, { asked, now, choose }) {

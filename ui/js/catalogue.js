@@ -1,7 +1,8 @@
 // The front page of the area to look at things: the covers in front, then the whole collection with every filter one click away.
 import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, level, MAKER, place, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { suggestions } from './phrases.js';
-import { controls, jackets, saveButton, wireWall } from './shelf.js';
+import { controls, folder, jackets, saveButton, wireFolder, wireWall } from './shelf.js';
+import { mayMark } from './marks.js';
 import { parade } from './motion.js';
 import { go, KINDS } from './app.js';
 import { nearly, shelfGrid, table, view, views, switchView } from './books.js';
@@ -59,15 +60,21 @@ export async function catalogue(el, _m, q) {
   // short lists come with the page, long ones when their box is opened
   const SHORT = {
     posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
-    anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione'), videogioco: t('Stato'), gioco: t('Stato') }[media] ?? t('Lettura'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
+    anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione') }[media] ?? t('Stato'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
     voto: [t('Voto'), HALVES.map(n => [n, t('Almeno {n} stelle', { n: count(n) })])],
     ...(inside.looks && !inside.name ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
   };
   const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && (p.anno_a === p.anno_da ? p.anno_da : years(p.anno_da)), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), disponibili: t('Disponibili in casa'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
   const box = (k, label, list) => pickBox(k, label, p[k], list);
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
-  const none = h`<div class="vuoto"><h2>${chosen.length || media ? t('Nessun libro corrisponde') : t('Lo scaffale è ancora vuoto')}</h2><p>${chosen.length || media ? t('Prova con meno parole o togli qualche filtro.') : t('Bastano un ISBN o un titolo.')}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : inside.looks ? '' : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
+  // a list of one's own that is still empty says how to fill it
+  const own = chosen.length === 1 && !media && mayMark({}) && (p.preferiti ? [t('Ancora nessun preferito'), t('Il tasto «Preferito», nella pagina di ogni libro, lo aggiunge qui.')] : p.stato === 'in_lettura' ? [t('Nessun libro in lettura'), t('Il tasto «In lettura», nella pagina di ogni libro, lo aggiunge qui.')] : null);
+  const [empty, hint] = own || (chosen.length || media ? [t('Nessun libro corrisponde'), t('Prova con meno parole o togli qualche filtro.')] : [t('Lo scaffale è ancora vuoto'), t('Bastano un ISBN o un titolo.')]);
+  const none = h`<div class="vuoto"><h2>${empty}</h2><p>${hint}</p><div class="azioni">${chosen.length || media ? h`<a class="b" href="#/catalogo">${t('Mostra tutto')}</a>` : inside.looks ? '' : h`<a class="b p" href="#/aggiungi">${t('Aggiungi un libro')}</a>`}</div></div>`;
   const wall = view === 'scaffale';
+  // on the shelf the tabs of the kinds are folded away with the boxes: the kind chosen is said with the rest
+  const shown = wall && media ? ['media', ...chosen] : chosen;
+  said.media = kinds[media]?.[0];
   const draw = wall ? jackets : view === 'schede' ? records : view === 'lista' ? l => table(l, null, 'scheda') : l => shelfGrid(l, null, 'scheda');
   // A small library needs one place for the first book, not two copies of its cover.
   const only = first.total === 1 && !chosen.length && !media && !p.sort && view === 'griglia' ? items[0] : null;
@@ -86,10 +93,10 @@ export async function catalogue(el, _m, q) {
     ${front.length ? h`<section class="palco" aria-label="${t('Ultimi arrivi')}"><div class="dentro"><div class="insegna"></div><div class="giostra">${front.map(b => h`<a href="#/scheda/${b.id}" title="${b.titolo}">${cover(b, true)}</a>`)}</div></div></section>` : ''}
     <div class="corpo">${who?.html ?? ''}<nav class="generi-cat" aria-label="${t('Tipo')}">${Object.entries(kinds).filter(([k]) => k === '' || k === media || o.tipi_presenti.includes(k)).map(([k, [n, i]]) => h`<a href="#${to({ media: k })}" data-tipo="${k}" ${k === media ? h`aria-current="true"` : ''}>${icon(i)}<span>${k ? n : t('Tutti')}</span><b>${count(k ? here[k] ?? 0 : all)}</b></a>`)}</nav>
     <div class="cat-filtri"><div class="tendine" role="group" aria-label="${t('Filtri')}">${box('autore', t(MAKER[media] ?? 'Autore'))}${box('editore', t(HOUSE[media] ?? 'Editore'))}${o.generi.length || p.genere ? box('genere', t('Genere')) : ''}${T.in_collana || p.collana ? box('collana', t('Collana')) : ''}${T.in_raccolta || p.raccolta ? box('raccolta', t('Raccolta')) : ''}${T.con_tag || p.tag ? box('tag', t('Tag')) : ''}${Object.entries(SHORT).filter(([k, [, l]]) => l.length || p[k]).map(([k, [l, list]]) => box(k, l, list))}${flag('preferiti', t('Preferiti'), T.preferiti)}${flag('disponibili', t('Disponibili in casa'), T.disponibili)}${flag('prestati', t('In prestito'), T.prestati)}</div>
-      <div class="fila"><div class="chips"><p class="esiti" role="status">${proposal.hits ? t('Risultati suggeriti: {n}', { n: count(proposal.hits) }) : t('Risultati: {n}', { n: count(first.total) })}</p>${chosen.map(k => h`<button type="button" class="chip" data-off="${k}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${chosen.length ? h`<a class="link" href="#/catalogo${media ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}</div>
+      <div class="fila"><div class="chips">${folder()}<p class="esiti" role="status">${proposal.hits ? t('Risultati suggeriti: {n}', { n: count(proposal.hits) }) : t('Risultati: {n}', { n: count(first.total) })}</p>${shown.length ? h`<span class="attivi">${icon('filtro')}${t('Filtri attivi')}</span>` : ''}${shown.map(k => h`<button type="button" class="chip attivo" data-off="${k}" title="${t('Togli il filtro')}">${said[k]}${icon('x')}<span class="sr">${t('Rimuovi')}</span></button>`)}${shown.length ? h`<a class="link" href="#/catalogo${media && !wall ? '?media=' + media : ''}">${t('Rimuovi tutti i filtri')}</a>` : ''}${chosen.length || media || p.sort ? saveButton() : ''}</div>
       <form class="barra"><label><span class="sr">${t('Ordina per')}</span><select name="sort">${[['', t('Ultimi aggiunti')], ['titolo', t('Titolo')], ['autore', t('Autore')], ['anno', t('Anno')], ['collana', t('Collana')], ['voto', t('Voto')], ['letto', t('Data di lettura')], ['posizione', t('Posizione')], ...(p.raccolta ? [['raccolta', t('Ordine della raccolta')]] : []), ...(media === 'dvd' || p.sort === 'imdb' ? [['imdb', t('Voto su IMDb')]] : [])].map(([k, l]) => h`<option value="${k}" ${k === (p.sort || '') ? h`selected` : ''}>${l}</option>`)}</select></label>
       ${p.sort ? h`<button type="button" class="b ico" id="dir" aria-label="${p.dir === 'desc' ? t('Ordine crescente') : t('Ordine decrescente')}">${icon(p.dir === 'desc' ? 'sotto' : 'sopra')}</button>` : ''}
-      ${wall ? controls() : chosen.length || media || p.sort ? saveButton() : ''}${views(view)}</form></div></div>
+      ${wall ? controls() : ''}${views(view)}</form></div></div>
     ${proposal.html || ''}
     ${quotes?.total ? h`<p class="rimando-frasi"><a class="link" href="#/catalogo/citazioni?q=${encodeURIComponent(p.q)}">${t('Citazioni')} · ${count(quotes.total)}</a></p>` : ''}
     ${papers ? h`<p><a class="link" id="negli-archivi" href="#/catalogo/archivi?q=${encodeURIComponent(p.q)}">${t('Negli archivi: {n}', { n: count(papers) })}</a></p>` : ''}${press}
@@ -99,6 +106,7 @@ export async function catalogue(el, _m, q) {
   nearly($('.quasi', el), query(at), to, draw);
   who?.wire(el);
   const selection = left.at === at ? left.selection : {};
+  wireFolder(el);
   wireWall(el, items, p, selection);
   if (front.length) {
     const key = front.map(b => b.id).join(), at0 = seen.key === key ? seen.on : Math.min(2, Math.floor((front.length - 1) / 2));
