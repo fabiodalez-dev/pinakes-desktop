@@ -1,5 +1,5 @@
 // One item to look at, and what is done with it while looking: its reading, the heart, the vote, a loan (marks.js). What it is changes in the other area, behind the switch.
-import { $, $$, arrow, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, money, people, photoUrl, place, put, rating, ROLES, shelf, shown, state, t, waitFocus } from './lib.js';
+import { $, $$, arrow, count, cover, coverUrl, day, get, h, HOUSE, icon, inside, kindName, money, people, photoUrl, place, plural, put, rating, ROLES, shelf, shown, state, t, waitFocus } from './lib.js';
 import { point } from './sessions.js';
 import { specificRows } from './special.js';
 import { detailRows } from './classify.js';
@@ -34,7 +34,7 @@ export async function view(el, m) {
   const others = same.items.filter(x => x.id !== id && !already.has(x.id)).slice(0, 12);
   const who = a => h`<a href="#/catalogo?autore=${a.id}">${shown(a)}</a>`, join = l => l.map((x, i) => h`${i ? ', ' : ''}${x}`);
   const out = loans.items.find(l => !l.data_restituzione);
-  const facts = [b.anno_pubblicazione, b.editori.map(e => e.nome).join(', '), b.numero_pagine && t('{n} pagine', { n: count(b.numero_pagine) }), b.durata_minuti && length(b.durata_minuti)].filter(Boolean);
+  const facts = [b.anno_pubblicazione, b.editori.map(e => e.nome).join(', '), b.numero_pagine && plural(b.numero_pagine, '{n} pagina', '{n} pagine'), b.durata_minuti && length(b.durata_minuti)].filter(Boolean);
   const tracks = (b.tracce || '').split('\n').filter(Boolean), quotes = d.appunti.filter(x => x.citazione), notes = d.appunti.filter(x => !x.citazione);
   const rows = [
     ...Object.keys(ROLES).filter(r => r !== 'principale').map(r => [t(ROLES[r]), people(b, r).length ? join(people(b, r).map(who)) : null]),

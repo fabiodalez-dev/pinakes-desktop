@@ -18,7 +18,7 @@ export function leaveDialog(b) {
   return ask({
     title: t('Esce dalla biblioteca'), ok: t('Esce dalla biblioteca'),
     body: h`<p><b>${b.titolo}</b></p><p>${many ? t('Esce una copia, e la scheda resta; oppure escono tutte.') : t('Viene tolto dalla collezione e resta tra gli usciti, da dove può tornare.')}</p><div class="griglia">
-      ${field('motivo', t('Perché esce'), '', { options: [['', t('Scegli')], ...Object.entries(WHY())], attrs: 'required' })}${field('giorno', t('Quando'), today(), { type: 'date' })}
+      ${field('motivo', t('Perché esce'), '', { options: [['', t('Scegli il motivo')], ...Object.entries(WHY())], attrs: 'required' })}${field('giorno', t('Quando'), today(), { type: 'date' })}
       ${many ? field('copia', t('Quale copia'), '', { cls: 'due', options: [['', t('Una copia')], ...copies.map(k => [k.id, name(k)]), ['tutte', t('Tutte le copie: {n}', { n: count(copies.length) })]] }) : ''}
       ${field('a_chi', t('A chi è andato'), '', { sugg: 1, ph: t('Persona o negozio') })}${field('prezzo', t('Prezzo ottenuto'), '', { attrs: 'inputmode="decimal"' })}
       ${field('nota', t('Nota'), '', { cls: 'due', area: 1 })}</div>`,
@@ -85,7 +85,7 @@ export async function left(el, _m, q) {
 export async function leftOne(el, m) {
   const b = await get(`/left/${m[1]}`), u = b.uscita, kind = b.tipo_media;
   const rows = l => l.filter(r => r[1] || r[1] === 0).map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`);
-  const facts = [b.anno_pubblicazione, (b.editori ?? []).map(e => e.nome).join(', '), b.numero_pagine && t('{n} pagine', { n: count(b.numero_pagine) })].filter(Boolean);
+  const facts = [b.anno_pubblicazione, (b.editori ?? []).map(e => e.nome).join(', '), b.numero_pagine && plural(b.numero_pagine, '{n} pagina', '{n} pagine')].filter(Boolean);
   put(el, h`<div class="scheda"><div class="figura">${cover(b, true)}</div>
     <div class="dati"><h1>${b.titolo}</h1>${b.sottotitolo ? h`<p class="sotto">${b.sottotitolo}</p>` : ''}<p class="firme">${by(b)}</p>${facts.length ? h`<p class="fatti">${facts.join(', ')}</p>` : ''}
       <p class="avviso" id="uscita">${u.intero ? t('Non è più in biblioteca.') : t('Una copia non è più in biblioteca: la scheda è nella collezione.')} ${WHEN(u.motivo, day(u.giorno))}${u.intero ? '' : h` <a href="#/libro/${b.id}">${t('Apri la scheda')}</a>`}</p>

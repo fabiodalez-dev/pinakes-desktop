@@ -15,9 +15,9 @@ export function howLong(b, d) {
   if (!T?.totale || b.stato_lettura === 'letto' || b.stato_lettura === 'abbandonato') return '';
   const time = length(going ? T.resta : T.totale), n = count(T.pagine_ora);
   if (T.durata) return h`<p id="tempo">${going ? t('Restano {t}.', { t: time }) : t('Dura {t}.', { t: time })}</p>`;
-  return h`<p id="tempo">${going ? t('Restano circa {t}.', { t: time }) : t('Si legge in circa {t}.', { t: time })} ${T.stimato ? t('Stima basata su {n} pagine l’ora. Dopo mezz’ora di lettura registrata viene calcolata sul tuo ritmo.', { n }) : T.qui ? t('A {n} pagine l’ora, il tuo passo con questo titolo.', { n }) : t('A {n} pagine l’ora, il tuo passo.', { n })}</p>`;
+  return h`<p id="tempo">${going ? t('Restano circa {t}.', { t: time }) : t('Si legge in circa {t}.', { t: time })} ${T.stimato ? t('Stima basata su {n} pagine l’ora. Dopo mezz’ora di lettura registrata viene calcolata sul tuo ritmo.', { n }) : T.qui ? plural(T.pagine_ora, 'A {n} pagina l’ora, il tuo passo con questo titolo.', 'A {n} pagine l’ora, il tuo passo con questo titolo.') : plural(T.pagine_ora, 'A {n} pagina l’ora, il tuo passo.', 'A {n} pagine l’ora, il tuo passo.')}</p>`;
 }
-const much = s => [s.pagine && t('{n} pagine', { n: count(s.pagine) }), s.minuti && length(s.minuti)].filter(Boolean).join(' · ');
+const much = s => [s.pagine && plural(s.pagine, '{n} pagina', '{n} pagine'), s.minuti && length(s.minuti)].filter(Boolean).join(' · ');
 
 /** The sittings with an item: only once it has been begun, or when there are some. */
 export function sittings(b, d) {

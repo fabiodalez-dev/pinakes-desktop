@@ -1,8 +1,8 @@
 // The news as books: the feeds one follows, and the issues made of them.
-import { $, $$, api, ask, checkbox, count, day, fail, field, get, h, icon, locale, moment, put, save, sure, t, toast } from './lib.js';
+import { $, $$, api, ask, checkbox, count, day, fail, field, get, h, icon, locale, moment, plural, put, save, sure, t, toast } from './lib.js';
 import { weight } from './digital.js';
 
-const LIFE = () => [['1', t('1 giorno')], ...['3', '7', '14', '30'].map(n => [n, t('{n} giorni', { n })]), ['0', t('Mai')]];
+const LIFE = () => [...['1', '3', '7', '14', '30'].map(n => [n, plural(+n, '{n} giorno', '{n} giorni')]), ['0', t('Mai')]];
 /** Monday is 1: the 5th of January 2026 was one. */
 const DAYS = () => [1, 2, 3, 4, 5, 6, 7].map(n => [n, new Date(2026, 0, 4 + n).toLocaleDateString(locale, { weekday: 'long' })]);
 const how = m => m === 'posta' ? t('per posta') : t('con il cavo');

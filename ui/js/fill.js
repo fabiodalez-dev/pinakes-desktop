@@ -1,5 +1,5 @@
 // The queue belongs to the desktop window, not to the current page.
-import { $, api, checkbox, count, fail, get, h, icon, inside, mini, put, t, toast } from './lib.js';
+import { $, api, checkbox, count, fail, get, h, icon, inside, mini, plural, put, t, toast } from './lib.js';
 
 let job, panel, refresh, startup = 0;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -142,7 +142,7 @@ function update() {
   if (!panel || !job || job.done || !$('progress', panel)) return;
   const j = job;
   $('progress', panel).value = j.index;
-  $('[data-fase]', panel).textContent = j.stop ? t('Arresto in corso…') : j.offline ? t('Servizio non disponibile') : j.paused ? t('In pausa') : j.wait ? t('I cataloghi hanno limitato le richieste: la ricerca riprende tra {n} secondi.', { n: j.wait }) : t('{n} di {m}', { n: count(j.index), m: count(j.rows.length) });
+  $('[data-fase]', panel).textContent = j.stop ? t('Arresto in corso…') : j.offline ? t('Servizio non disponibile') : j.paused ? t('In pausa') : j.wait ? plural(j.wait, 'I cataloghi hanno limitato le richieste: la ricerca riprende tra {n} secondo.', 'I cataloghi hanno limitato le richieste: la ricerca riprende tra {n} secondi.') : t('{n} di {m}', { n: count(j.index), m: count(j.rows.length) });
   $('[data-bilancio]', panel).textContent = totals(j);
   const pause = $('[data-pausa]', panel);
   pause.textContent = j.paused ? t('Riprendi') : t('Pausa');

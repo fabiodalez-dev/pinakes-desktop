@@ -1,5 +1,5 @@
 // The front page of the area to look at things: the covers in front, then the whole collection with every filter one click away.
-import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, level, MAKER, place, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
+import { $, $$, by, count, cover, fail, get, h, HALVES, HOUSE, icon, inside, level, MAKER, place, plural, put, rating, shelf, state, statesOf, t, waitFocus } from './lib.js';
 import { suggestions } from './phrases.js';
 import { controls, folder, jackets, saveButton, wireFolder, wireWall } from './shelf.js';
 import { mayMark } from './marks.js';
@@ -61,10 +61,10 @@ export async function catalogue(el, _m, q) {
   const SHORT = {
     posizione: [t('Posizione'), o.posizioni.map(x => [x.id, shelf(x), x.n])], lingua: [t('Lingua'), o.lingue.map(x => [x.id, x.nome, x.n])],
     anno_da: [t('Epoca'), o.epoche.map(x => [x.id, years(x.id), x.n])], stato: [{ disco: t('Ascolto'), dvd: t('Visione') }[media] ?? t('Stato'), Object.keys(words).map(k => o.stati.find(x => x.id === k)).filter(Boolean).map(x => [x.id, t(words[x.id]), x.n])],
-    voto: [t('Voto'), HALVES.map(n => [n, t('Almeno {n} stelle', { n: count(n) })])],
-    ...(inside.looks && !inside.name ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, t('Entro {n} ore', { n })])] }),
+    voto: [t('Voto'), HALVES.map(n => [n, plural(n, 'Almeno {n} stella', 'Almeno {n} stelle')])],
+    ...(inside.looks && !inside.name ? {} : { ore: [t('Tempo'), [1, 2, 3, 5, 8, 12, 20].map(n => [n, plural(n, 'Entro {n} ora', 'Entro {n} ore')])] }),
   };
-  const said = { ...name, ore: p.ore && t('Entro {n} ore', { n: p.ore }), voto: p.voto && t('Almeno {n} stelle', { n: count(+p.voto) }), anno_da: p.anno_da && (p.anno_a === p.anno_da ? p.anno_da : years(p.anno_da)), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), disponibili: t('Disponibili in casa'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
+  const said = { ...name, ore: p.ore && plural(+p.ore, 'Entro {n} ora', 'Entro {n} ore'), voto: p.voto && plural(+p.voto, 'Almeno {n} stella', 'Almeno {n} stelle'), anno_da: p.anno_da && (p.anno_a === p.anno_da ? p.anno_da : years(p.anno_da)), stato: p.stato && t(words[p.stato] ?? p.stato), lingua: p.lingua, q: p.q && `“${p.q}”`, preferiti: t('Preferiti'), disponibili: t('Disponibili in casa'), prestati: t('In prestito'), posizione: SHORT.posizione[1].find(x => String(x[0]) === p.posizione)?.[1] ?? t('Posizione') };
   const box = (k, label, list) => pickBox(k, label, p[k], list);
   const flag = (k, l, n) => n || p[k] ? h`<button type="button" class="chip" data-flag="${k}" aria-pressed="${String(!!p[k])}">${l} <small>${count(n)}</small></button>` : '';
   // a list of one's own that is still empty says how to fill it

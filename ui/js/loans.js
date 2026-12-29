@@ -1,5 +1,5 @@
 // The loans: all of them with what one can do to several at once, the page of each, who waits, the days of a month, and what is here and belongs to others.
-import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, kindOptions, locale, native, openLink, photoUrl, put, save, suggest, sure, t, toast, today, undoable, values, waitFocus } from './lib.js';
+import { $, $$, api, ask, by, count, cover, day, fail, field, get, h, icon, inside, kindOptions, locale, native, openLink, photoUrl, plural, put, save, suggest, sure, t, toast, today, undoable, values, waitFocus } from './lib.js';
 import { go, render } from './app.js';
 import { requestsBox } from './requests.js';
 import { arrows, historyDialog, lendDialog, loanDays, loanTable, status, wireLoans } from './rest.js';
@@ -7,7 +7,7 @@ import { arrows, historyDialog, lendDialog, loanDays, loanTable, status, wireLoa
 /** The pages of the loans, one beside the other. */
 /** Who only lends has the loans of now: the rest is at the computer. */
 const pages = k => inside.lends ? '' : h`<nav class="chips" aria-label="${t('Prestiti')}">${[['', t('Prestiti')], ['attese', t('Prenotazioni')], ['calendario', t('Calendario')], ['presi', t('Ricevuti in prestito')]].map(([x, l]) => h`<a class="b ${x === k ? 'p' : ''}" href="#/prestiti${x && '/' + x}" ${x === k ? h`aria-current="page"` : ''}>${l}</a>`)}<a class="b" href="#/statistiche/prestiti">${t('Statistiche')}</a></nav>`;
-const days = n => n === 1 ? t('1 giorno') : t('{n} giorni', { n: count(n) });
+const days = n => plural(n, '{n} giorno', '{n} giorni');
 const FIELDS = ['stato', 'q', 'persona', 'gruppo', 'media', 'libro', 'dal', 'al', 'rientro_dal', 'rientro_al', 'sort'];
 
 export async function loans(el, _m, q) {

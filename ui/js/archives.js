@@ -6,7 +6,7 @@ import { saved, unsaved } from './books.js';
 import { arrows, sortable } from './rest.js';
 import { outside } from './services.js';
 
-const LEVELS = { fonds: 'Fondo', series: 'Serie', file: 'Fascicolo', item: 'Unità documentaria' };
+const LEVELS = { fonds: 'Fondo', series: 'Serie', file: 'Fascicolo d’archivio', item: 'Unità documentaria' };
 const FORMATS = { text: 'Carte e manoscritti', photograph: 'Fotografia', poster: 'Manifesto', postcard: 'Cartolina', drawing: 'Disegno', audio: 'Registrazione sonora', video: 'Video', map: 'Carta geografica', picture: 'Stampa o dipinto', object: 'Oggetto', film: 'Pellicola', microform: 'Microfilm', electronic: 'Documento digitale', mixed: 'Materiali misti', other: 'Altro' };
 const STATES = { unclassified: 'Da ordinare', cataloguing: 'In ordinamento', completed: 'Ordinato' };
 const ENTITY = { person: 'Persona', corporate: 'Ente', family: 'Famiglia', function: 'Funzione', activity: 'Attività', transaction: 'Transazione', task: 'Compito', mandate: 'Mandato', country: 'Paese', region: 'Regione', province: 'Provincia', municipality: 'Comune', locality: 'Località', building: 'Edificio', room: 'Stanza', geographic_feature: 'Elemento geografico', other: 'Altro' };
@@ -103,7 +103,7 @@ export async function unit(el, m) {
     [t('Materiale'), t(FORMATS[u.specific_material])], [t('Dimensioni'), u.dimensions], [t('Colore'), u.color_mode === 'bw' ? t('Bianco e nero') : u.color_mode === 'color' ? t('A colori') : u.color_mode ? t('Misto') : ''], [t('Fotografo'), u.photographer], [t('Editore'), u.publisher], [t('Collezione di provenienza'), u.collection_name], [t('Classificazione interna'), u.local_classification], [t('Lingue'), u.language_codes],
     [t('Dove si trova'), u.physical_location], [t('Stato'), look ? '' : t(STATES[u.material_status])], [t('Registrato il'), u.registration_date], ['ARK', u.ark_identifier]]);
   const texts = [['Che cosa contiene', u.scope_content], ['Storia delle carte', u.archival_history], ['Come è arrivato', u.acquisition_source], ['Che cosa si è scartato', u.appraisal], ['Com’è ordinato', u.arrangement_system], ['Chi può consultarlo', u.access_conditions], ['Riproduzione', u.reproduction_rules], ['Inventari e guide', u.finding_aids], ['Dove sono gli originali', u.originals_location], ['Dove sono le copie', u.copies_location], ['Documentazione collegata', u.related_units], ['Nota di versione', u.version_note]];
-  const next = { fonds: t('Aggiungi una serie'), series: t('Aggiungi un fascicolo'), file: t('Aggiungi un documento'), item: t('Aggiungi un documento') }[u.level];
+  const next = { fonds: t('Aggiungi una serie'), series: t('Aggiungi un fascicolo d’archivio'), file: t('Aggiungi un documento'), item: t('Aggiungi un documento') }[u.level];
   put(el, h`<div class="${look ? 'corpo' : ''}">${path('unita', u)}<div class="testa"><div><h1>${u.constructed_title}</h1>${u.formal_title && u.formal_title !== u.constructed_title ? h`<p>${t('Titolo originale')}: <i>${u.formal_title}</i></p>` : ''}<p>${[t(LEVELS[u.level]), u.reference_code, years(u)].filter(Boolean).join(' · ')}${hidden(u)}</p></div>
       ${look ? '' : h`<div class="azioni"><a class="b p" href="#/archivi/nuova?dentro=${id}">${icon('piu')}${next}</a><a class="b" href="#/archivi/${id}/modifica">${icon('matita')}${t('Modifica')}</a><button type="button" class="b" id="esp">${t('Esporta')}</button><button type="button" class="b d" id="via">${icon('cestino')}${t('Elimina')}</button></div>`}</div>
     <article class="dire interno archivio"><div>

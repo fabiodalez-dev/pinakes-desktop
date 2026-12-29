@@ -1,5 +1,5 @@
 // The people of the house: who they are and what they may do, chosen at the computer; and what each writes of their own.
-import { $, $$, api, ask, checkbox, count, fail, field, get, h, icon, inside, put, sure, t, toast, waitFocus } from './lib.js';
+import { $, $$, api, ask, checkbox, count, fail, field, get, h, icon, inside, plural, put, sure, t, toast, waitFocus } from './lib.js';
 import { render, restart } from './app.js';
 import { inviteTo } from './home.js';
 import { shelfGrid } from './books.js';
@@ -18,7 +18,7 @@ export async function readersBox(el) {
       <p>${t('Ogni persona ha letture, voti, note, obiettivi e desideri propri sugli stessi scaffali. I dati già presenti restano al proprietario.')}</p><br>
       ${items.length ? h`<div class="tabw"><table class="tab" id="lettori"><thead><tr><th>${t('Nome')}</th><th>${t('Dal suo telefono')}</th><th>${t('Non vede')}</th><th><span class="sr">${t('Azioni')}</span></th></tr></thead><tbody>
         <tr><td>${keeper(set)}</td><td>${t('Modifica tutto')}</td><td></td><td><div class="azioni"><button type="button" class="b ico" id="io" aria-label="${t('Cambia il tuo nome')}" title="${t('Cambia il tuo nome')}">${icon('matita')}</button></div></td></tr>
-        ${items.map(p => h`<tr data-id="${p.id}"><td>${p.nome}</td><td>${MAY()[p.livello]}</td><td>${p.livello === 'gestisce' ? '' : [p.eta != null && t('titoli oltre i {n} anni', { n: p.eta }), ...p.tag.map(x => x.nome), p.nascosti && t('{n} scelti a mano', { n: count(p.nascosti) })].filter(Boolean).join(', ')}</td><td><div class="azioni"><button type="button" class="b" data-invita>${icon('telefono')}${t('Invita')}</button><button type="button" class="b ico" data-mod aria-label="${t('Modifica')} ${p.nome}">${icon('matita')}</button><button type="button" class="b ico" data-via aria-label="${t('Elimina')} ${p.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div><br>
+        ${items.map(p => h`<tr data-id="${p.id}"><td>${p.nome}</td><td>${MAY()[p.livello]}</td><td>${p.livello === 'gestisce' ? '' : [p.eta != null && plural(p.eta, 'titoli oltre {n} anno', 'titoli oltre i {n} anni'), ...p.tag.map(x => x.nome), p.nascosti && t('{n} scelti a mano', { n: count(p.nascosti) })].filter(Boolean).join(', ')}</td><td><div class="azioni"><button type="button" class="b" data-invita>${icon('telefono')}${t('Invita')}</button><button type="button" class="b ico" data-mod aria-label="${t('Modifica')} ${p.nome}">${icon('matita')}</button><button type="button" class="b ico" data-via aria-label="${t('Elimina')} ${p.nome}">${icon('cestino')}</button></div></td></tr>`)}</tbody></table></div><br>
         <p>${t('Su questo computer la persona si cambia dal menu in alto, senza password e senza limiti. I limiti valgono sui telefoni invitati per nome. Con la password o con un codice senza nome sono visibili tutti i titoli.')}</p><br>` : ''}
       <div class="azioni"><button type="button" class="b ${items.length ? '' : 'p'}" id="nuova">${icon('piu')}${t('Aggiungi una persona')}</button></div>`);
     const edit = async p => {

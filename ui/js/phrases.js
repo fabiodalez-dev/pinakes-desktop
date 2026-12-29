@@ -1,6 +1,6 @@
 // Offer a second, structured search. Keep the literal results until a reader
 // chooses the proposed filters, especially when a title looks like a request.
-import { count, cover, get, h, icon, shelf, t } from './lib.js';
+import { count, cover, get, h, icon, plural, shelf, t } from './lib.js';
 
 const fold = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const prep = /\b(?:in|nella|nello|nelle|negli|nel|sulla|sullo|sul|on)\s+(?:the\s+)?/gi;
@@ -24,7 +24,7 @@ export async function suggestions(input, to, noMatches) {
   take(/\b(disponibil[ei](?: in casa)?|available)\b/i, () => { filters.disponibili = 1; names.push(t('Disponibili in casa')); });
   if (!filters.disponibili) take(/\b(in prestito|prestat[ioe]|on loan)\b/i, () => { filters.prestati = 1; names.push(t('In prestito')); });
   take(/\b(?:con )?(?:almeno |at least )?([1-5]) (?:stelle|stars?)\b/i, m => {
-    filters.voto = m[1]; names.push(t('Almeno {n} stelle', { n: count(+m[1]) }));
+    filters.voto = m[1]; names.push(plural(+m[1], 'Almeno {n} stella', 'Almeno {n} stelle'));
   });
   take(/\b(?:pubblicat[ioe] nel|del|published in|from) ((?:1|2)\d{3})\b/i, m => {
     filters.anno_da = filters.anno_a = m[1]; names.push(m[1]);

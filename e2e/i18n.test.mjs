@@ -1,6 +1,7 @@
 // Every sentence of the interface and of the library exists in every language, with its blanks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { check, languages, read } from '../tools/translations.mjs';
 
 for (const l of languages) test(`all sentences are in ${l}`, () => assert.deepEqual(check(JSON.parse(read(`ui/i18n/${l}.json`)), l), { missing: [], blanks: [], unused: [] }));
@@ -20,6 +21,14 @@ test('no text speaks in the first person', () => {
   // what the person says: the buttons they press, the reminder they send
   const theirs = ['Ho capito', 'Ho finito', 'Ho finito con {p}', 'L’ho comprato', 'Non ce l’ho ancora: è un desiderio', 'Ciao {p}, ti ricordi di «{t}»? Te l’ho prestato il {d} e lo aspettavo per il {s}. Grazie!', 'Ciao {p}, ti ricordi di queste cose che ti ho prestato?'];
   assert.deepEqual(Object.keys(JSON.parse(read('ui/i18n/en.json'))).filter(k => said.test(k) && !theirs.includes(k)), []);
+});
+
+// «3 giorni» is said in one way, «11 giorni» in another where a language tells them apart: only `plural` knows which
+test('what is counted goes through plural', () => {
+  // beside these the number is always the same
+  const still = ['Avanti di {n} secondi', 'Indietro di {n} secondi', 'Vale per un solo dispositivo e per {n} minuti. Il telefono deve essere sulla stessa rete.', 'Stima basata su {n} pagine l’ora. Dopo mezz’ora di lettura registrata viene calcolata sul tuo ritmo.'];
+  const said = readdirSync(new URL('../ui/js', import.meta.url)).flatMap(f => [...read('ui/js/' + f).matchAll(/\bt\('([^']*)'/g)].map(m => m[1]));
+  assert.deepEqual([...new Set(said)].filter(k => /\{n\} (secondi|minuti|ore|giorni|settimane|mesi|anni|pagine|stelle)(?!\p{L})/u.test(k) && !still.includes(k)), []);
 });
 
 test('Arabic and Simplified Chinese keep the same genre tree and macOS resources', () => {
