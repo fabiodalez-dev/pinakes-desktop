@@ -336,8 +336,8 @@ Five settings and nothing else in the library file: `blocco` (the password, stre
 Not finished or not verified:
 
 - **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. 0.2.0 is published. 0.3.0 has no release: its checks found a defect (the cursor taken away from who was already writing), corrected in 0.4.0, which holds all of it. For 0.4.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
-- **0.7.0** carries everything after 0.6.1: the section on the review of December 2026, the notifications, the lock and the icon, what leaves and what is spent. `quick-xml` stays at 0.41, the first version with the corrections: 0.42 reads text instead of bytes, and every reader of XML here would have to be rewritten.
-- **Notifications of the system**: on macOS a development build only; the Linux part was compiled and never run, the Windows part was never compiled.
+- **0.7.0** is published. It carries everything after 0.6.1: the section on the review of December 2026, the notifications, the lock and the icon, what leaves and what is spent. `quick-xml` stays at 0.41, the first version with the corrections: 0.42 reads text instead of bytes, and every reader of XML here would have to be rewritten.
+- **Notifications of the system**: seen on macOS with a development build only. The packages of 0.7.0 carry them for Windows and Linux and open there, but nobody has seen a notification on either.
 - **The password of the sealed weekly copies** is kept in the library file, as it must be to make them unattended: who has the file has the password. [BACKUPS.md](BACKUPS.md) says it.
 - **What is new from who is followed**: Open Library was asked for real; Google Books with a key never was, and its test answer is written from the documentation.
 - **Discogs, TMDB and OMDb with a real key** were never tried: only the owner can enter theirs. A wrong one is refused correctly.
