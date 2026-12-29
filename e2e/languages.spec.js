@@ -69,18 +69,20 @@ test('one, two, a few, many: each language counts in its own way', async ({ app,
 
 test('days, hours, stars and pages are counted on their pages as the language counts them', async ({ app, lib }) => {
   const day = n => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  // WebKit on Linux writes Arabic with the digits of Arabic, the other engines with ours: both are right
+  const said = s => new RegExp(s.replace(/\./g, '[.٫]').replace(/\d/g, d => `[${d}${'٠١٢٣٤٥٦٧٨٩'[d]}]`));
   await lib.api('PUT', '/settings', { lingua: 'ar' });
   try {
     const { id } = await lib.api('POST', '/books', { titolo: 'Cinque pagine', numero_pagine: 5, voto: 4 });
     const loan = await lib.api('POST', '/loans', { libro_id: id, persona: 'Gino', data_scadenza: day(3) });
     await app.open(`/prestiti/${loan.id}`);
-    await expect(app.locator('main')).toContainText('بعد 3 أيام');
+    await expect(app.locator('main')).toContainText(said('بعد 3 أيام'));
     await app.open(`/libro/${id}`);
-    await expect(app.locator('main')).toContainText('5 صفحات');
+    await expect(app.locator('main')).toContainText(said('5 صفحات'));
     await app.open('/catalogo');
-    await expect(app.locator('[data-f=ore] button')).toHaveText([/خلال ساعة واحدة/, /خلال ساعتين/, /خلال 3 ساعات/, /خلال 5 ساعات/, /خلال 8 ساعات/, /خلال 12 ساعة/, /خلال 20 ساعة/]);
+    await expect(app.locator('[data-f=ore] button')).toHaveText(['خلال ساعة واحدة', 'خلال ساعتين', 'خلال 3 ساعات', 'خلال 5 ساعات', 'خلال 8 ساعات', 'خلال 12 ساعة', 'خلال 20 ساعة'].map(said));
     const votes = await app.locator('[data-f=voto] button').allTextContents();
-    for (const v of ['5 نجوم على الأقل', '3.5 نجمة على الأقل', 'نجمتان على الأقل', 'نجمة واحدة على الأقل']) expect(votes.some(x => x.includes(v)), v).toBe(true);
+    for (const v of ['5 نجوم على الأقل', '3.5 نجمة على الأقل', 'نجمتان على الأقل', 'نجمة واحدة على الأقل']) expect(votes.some(x => said(v).test(x)), v).toBe(true);
     // one hour is one hour in Italian too
     await lib.api('PUT', '/settings', { lingua: 'it' });
     await app.open('/catalogo');

@@ -38,8 +38,12 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Retry browser installation
         if: steps.browsers.outcome == 'failure'
-        timeout-minutes: 5
-        run: npx playwright install --with-deps chromium webkit
+        timeout-minutes: 10
+        # the one that ran out of time goes on by itself and keeps apt locked; what it has downloaded is not lost
+        run: |
+          while sudo pkill -x apt-get || pgrep -x dpkg; do sleep 1; done
+          sudo dpkg --configure -a
+          npx playwright install --with-deps chromium webkit
       - run: npm test -- --shard=${{ matrix.shard }}/2
       # the window of the program on Linux is a WebKitGTK one, and only with a window does Playwright use that
       - name: Dates written by hand, in WebKitGTK
