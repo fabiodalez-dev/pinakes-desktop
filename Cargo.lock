@@ -4151,7 +4151,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinakes-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "age",
  "barcoders",
@@ -4194,7 +4194,7 @@ dependencies = [
 
 [[package]]
 name = "pinakes-desktop"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "glib",
  "notify-rust",
@@ -4214,7 +4214,7 @@ dependencies = [
 
 [[package]]
 name = "pinakes-devserver"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "pinakes-core",
 ]

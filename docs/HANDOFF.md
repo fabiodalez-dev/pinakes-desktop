@@ -89,7 +89,7 @@ node tools/screenshots.js /tmp
 
 Here a tag is the right way (on the web project it is forbidden):
 
-1. Write the version in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and rewrite the first paragraph of `docs/RELEASE-NOTES.md`.
+1. Write the version in `Cargo.toml`, run `cargo update --workspace --offline` so that `Cargo.lock` follows without building anything, and rewrite the first paragraph of `docs/RELEASE-NOTES.md`.
 2. Commit, push, wait for CI.
 3. `git tag -a v0.2.0 -m "Pinakes Desktop 0.2.0"` and `git push origin v0.2.0`. `release.yml` checks that the tag is the version, tests, builds the four targets and publishes with the checksums.
 4. `gh workflow run smoke.yml -f tag=v0.2.0`. It installs the published packages and opens them on Windows (exe and msi), macOS Intel, Ubuntu, Debian and Fedora, on macOS Apple silicon too, and leaves screenshots.
@@ -339,7 +339,7 @@ Not finished or not verified:
 
 - **0.1.8** is published, and `smoke.yml` opened all its packages, Apple silicon included. 0.2.0 is published. 0.3.0 has no release: its checks found a defect (the cursor taken away from who was already writing), corrected in 0.4.0, which holds all of it. For 0.4.0 see the releases page and the last run of `smoke.yml`. The tags v0.1.4, v0.1.5 and v0.1.6 have no release: their builds were stopped because the next version followed with all of it.
 - **0.7.0** is published. It carries everything after 0.6.1: the section on the review of December 2026, the notifications, the lock and the icon, what leaves and what is spent. `quick-xml` stays at 0.41, the first version with the corrections: 0.42 reads text instead of bytes, and every reader of XML here would have to be rewritten.
-- **After 0.7.0, not released yet**: the active filters in sight, the buttons to mark an item while looking at it, names of the authors as written in the lists of what to read, and some words of Arabic and Chinese (the condition of a copy, the states, the favourites). Nobody who speaks them has read the two languages whole.
+- **0.7.1** carries what came after 0.7.0, on the same library file: the active filters in sight, the buttons to mark an item while looking at it, names of the authors as written in the lists of what to read, Arabic and Chinese read through from the first entry to the last, and numbers said with the plural of each language. No native speaker has read the two languages.
 - **Notifications of the system**: seen on macOS with a development build only. The packages of 0.7.0 carry them for Windows and Linux and open there, but nobody has seen a notification on either.
 - **The password of the sealed weekly copies** is kept in the library file, as it must be to make them unattended: who has the file has the password. [BACKUPS.md](BACKUPS.md) says it.
 - **What is new from who is followed**: Open Library was asked for real; Google Books with a key never was, and its test answer is written from the documentation.
